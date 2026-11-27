@@ -1,5 +1,12 @@
 # FB POST PRO implementation status
 
+## Owner-requested extension test package — 2026-11-28
+
+Packaged Companion 1.1.0 into ignored .cache/releases/FB-POST-PRO-Extension-1.1.0.zip with bundled popup/background/composer, manifest and Vietnamese installation guide. Added a stable public manifest key (no private key retained), ID jfpdjcolhdoepjofifnjfhpfmlcdlnhh. Added exactly this extension origin to the production allowlist, preserving existing local configured origins; API default prefilled with the canonical Vercel /api URL. No credentials or environment files are included in the ZIP.
+
+Packaging build explicitly authorized by owner. System Bun 1.3.10 could not parse the lockfile; Bun 1.4.5 restoration encountered Windows copyfile/empty package target and unrelated Prisma lifecycle failures. Built successfully with Vite 8.4.0, plugin-react 6.3.0 and React/ReactDOM 19.3.1 installed into an isolated ignored directory, matching locked versions, without another lockfile. Package entry files were checked for presence. Local repository dependencies may still need repair before other local commands. No functional/browser/Facebook tests performed. Facebook identity detection remains unimplemented; extension uses the logged-in identity in the same Chrome profile and requires explicit start per item.
+
+
 ## Owner-approved temporary free launch — 2026-11-28
 
 Owner explicitly requested free access for all users until the product stabilizes, with billing/expiry notices removed. Added server-controlled FREE_ACCESS=true policy for active existing/new users, shared by API, worker and extension authorization. Free access replaces only paid-subscription eligibility; live user/session/device checks, ownership, validation, Meta permissions and task-state safeguards remain. Operational per-user limits: 30 Facebook accounts, 2,000 saved groups and 200 scheduled tasks. No paid subscription, payment or DEMO records are invented or seeded.

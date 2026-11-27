@@ -25,5 +25,6 @@
   },
   "optional_permissions": [
     "scripting"
-  ]
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn+6KmZEB3zpHQOnzQZavYRrLZrFyPy4xFWuTrLpKTxqJX8+/fnsxSZvl7M0/4RWlG/SRueuqKQPlW9q1X5QebzO8Y/T39YLOIgEiVB2hjWi1uuZpmKVR0sCIRhs1aVqBUkd4baY6D8M+31ow+Fgy9YfxLm6Tfmcz8fV3CL5DHf6RK3nRih/UcXKML1jaziBwGpm0oaDiEeoae72cC6up1ZrvEgwRIeFCyaVtrcZsNCGr+iiD2CAxfIKPew5mC899pPpZ2Pfqi+LlPbm2tY3vOUOxZXN0JTZbcXQaxwIZtwrvthzz4AZClMn5pyDwoUZ4SNfkL30Wa03wn/ZDLZKzCwIDAQAB"
 }

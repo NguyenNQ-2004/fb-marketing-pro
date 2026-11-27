@@ -4,7 +4,7 @@ import { getTaskProgress, normalizeFacebookGroupUrl, type PublishingTask } from 
 import './style.css';
 const send=async(body:any)=>{const result=await chrome.runtime.sendMessage(body);if(!result?.ok)throw Error(result?.error??'Extension service worker unavailable.');return result.data;};
 function Popup(){
-  const [state,setState]=useState<any>({paired:false,tasks:[]}),[base,setBase]=useState('https://'),[code,setCode]=useState('');
+  const [state,setState]=useState<any>({paired:false,tasks:[]}),[base,setBase]=useState('https://fb-marketing-pro.vercel.app/api'),[code,setCode]=useState('');
   const [error,setError]=useState(''),[pending,setPending]=useState(false),[confirm,setConfirm]=useState(false);
   const [status,setStatus]=useState('SUCCESS'),[resultUrl,setResultUrl]=useState(''),[note,setNote]=useState('');
   const reload=async()=>{try{setState(await send({action:'state'}));setError('');}catch(e){setError((e as Error).message);}};
