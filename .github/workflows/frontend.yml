@@ -1,0 +1,33 @@
+name: Frontend
+on:
+  push:
+    branches: [main, feature/import-frontend-v3]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck:web
+      - run: bun run test:web
+      - name: Verify production build is blocked
+        shell: bash
+        run: |
+          if VITE_DEMO_MODE=false bun run build:web > /tmp/production-guard.log 2>&1; then
+            cat /tmp/production-guard.log
+            exit 1
+          fi
+          grep -F 'Backend authentication is not implemented' /tmp/production-guard.log
+      - run: bun run build:web
+        env:
+          VITE_DEMO_MODE: 'true'
