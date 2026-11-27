@@ -9,7 +9,7 @@ interface LayoutShellProps {
 }
 
 export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
-  const { currentUser, currentPlan, usageSummary, devices, logout, resetDemoData, addToast } =
+  const { freeAccess, currentUser, currentPlan, usageSummary, devices, logout, resetDemoData, addToast } =
     useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -50,7 +50,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     { to: '/post', label: 'Đăng bài', icon: 'edit_square' },
     { to: '/dashboard', label: 'Tổng quan & Lịch', icon: 'calendar_month' },
     { to: '/accounts', label: 'Tài khoản', icon: 'manage_accounts' },
-    { to: '/pricing', label: 'Gói dịch vụ', icon: 'workspace_premium' },
+    ...(!freeAccess ? [{ to: '/pricing', label: 'Gói dịch vụ', icon: 'workspace_premium' }] : []),
     ...(isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: 'admin_panel_settings' }] : []),
   ];
 
@@ -161,7 +161,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                       {currentUser.displayName}
                     </p>
                     <p className="text-[11px] text-slate-500 truncate">
-                      {usageSummary.isActive && currentPlan
+                      {freeAccess ? 'Miễn phí' : usageSummary.isActive && currentPlan
                         ? currentPlan.name
                         : 'Gói hết hạn / Chưa kích hoạt'}
                     </p>
@@ -192,7 +192,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                               : 'bg-rose-50 text-rose-700'
                           }`}
                         >
-                          {usageSummary.isActive && currentPlan
+                          {freeAccess ? 'Miễn phí' : usageSummary.isActive && currentPlan
                             ? `${currentPlan.code} (${usageSummary.daysRemaining} ngày)`
                             : 'Hết hạn gói'}
                         </span>

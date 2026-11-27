@@ -9,6 +9,7 @@ import React, {
 import { appService as mockAppService } from '../services/appService';
 import { apiAppService } from '../services/apiService';
 import { IS_DEMO_MODE } from '../config/demoConfig';
+import { FREE_ACCESS_LIMITS } from '@fb-marketing-pro/shared';
 import type {
   AdminConfirmPaymentRequest,
   AdminUpdateUserRequest,
@@ -56,6 +57,7 @@ import {
 } from '../utils/formatters';
 
 interface AppContextValue {
+  freeAccess: boolean;
   connectionLoading: boolean;
   connectionError: string | null;
   networkPending: boolean;
@@ -166,7 +168,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mockAppService.getStoreSnapshot
   );
   const { db, currentUserId, schemaMigrationNotice } = storeSnapshot;
-  const network = storeSnapshot as typeof storeSnapshot & { loading?: boolean; error?: string | null; pending?: number; adminStats?: any };
+  const network = storeSnapshot as typeof storeSnapshot & { freeAccess?: boolean; loading?: boolean; error?: string | null; pending?: number; adminStats?: any };
+  const freeAccess = !IS_DEMO_MODE && network.freeAccess === true;
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -268,14 +271,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const usageSummary = useMemo(
     () =>
-      computeSubscriptionUsage({
+      ({ ...computeSubscriptionUsage({
         subscription,
         plan: currentPlan,
         accounts,
         groups,
         tasks,
-      }),
-    [subscription, currentPlan, accounts, groups, tasks]
+      }), ...(freeAccess ? { isActive: true, accountsLimit: FREE_ACCESS_LIMITS.maxFacebookAccounts,
+        groupsLimit: FREE_ACCESS_LIMITS.maxSavedGroups, scheduledTasksLimit: FREE_ACCESS_LIMITS.maxScheduledTasks } : {}) }),
+    [subscription, currentPlan, accounts, groups, tasks, freeAccess]
   );
 
   const isAdmin = currentUser?.role === 'ADMIN';
@@ -645,6 +649,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     subscription,
     currentPlan,
     usageSummary,
+    freeAccess,
     allUsers: isAdmin ? db.users : [],
     allSubscriptions: isAdmin ? db.subscriptions : [],
     allOrders: isAdmin ? db.orders : [],

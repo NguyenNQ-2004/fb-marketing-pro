@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
@@ -16,6 +17,7 @@ const ORDER_STATUS_META: Record<PaymentOrderStatus, { label: string; badgeClass:
 
 export const PricingPage: React.FC = () => {
   const {
+    freeAccess,
     activePlans,
     plans,
     orders,
@@ -92,6 +94,8 @@ export const PricingPage: React.FC = () => {
 
   const pct = (used: number, limit: number) =>
     limit <= 0 ? 0 : Math.min(100, Math.round((used / limit) * 100));
+
+  if (freeAccess) return <Navigate to="/post" replace />;
 
   return (
     <div className="space-y-6">

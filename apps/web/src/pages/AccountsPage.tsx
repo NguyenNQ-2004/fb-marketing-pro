@@ -109,7 +109,7 @@ export const AccountsPage: React.FC = () => {
             Tài khoản Facebook, Fanpage &amp; Thiết bị Extension
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Quản lý hồ sơ kết nối ({usageSummary.accountsUsed}/{usageSummary.accountsLimit} theo gói
+            Quản lý hồ sơ kết nối ({usageSummary.accountsUsed}/{usageSummary.accountsLimit}
             hiện tại), quyền đăng Fanpage và thiết bị tiện ích mở rộng.
           </p>
         </div>

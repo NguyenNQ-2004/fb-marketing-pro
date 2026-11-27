@@ -28,6 +28,7 @@ const SCENARIOS: { id: ExtensionPreviewScenario; label: string; desc: string }[]
 
 export const ExtensionPopupPage: React.FC = () => {
   const {
+    freeAccess,
     currentUser,
     currentPlan,
     tasks,
@@ -164,7 +165,7 @@ export const ExtensionPopupPage: React.FC = () => {
                   {currentUser?.displayName ?? 'Chưa đăng nhập'}
                 </p>
                 <p className="text-slate-500 truncate">
-                  {usageSummary.isActive && currentPlan ? currentPlan.name : 'Gói chưa kích hoạt'}
+                  {freeAccess ? 'Miễn phí' : usageSummary.isActive && currentPlan ? currentPlan.name : 'Gói chưa kích hoạt'}
                 </p>
               </div>
               <button

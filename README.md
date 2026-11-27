@@ -44,3 +44,4 @@ Build/test/typecheck scripts are declared for later use. **Do not execute verifi
 - [Frontend provenance](docs/FRONTEND_IMPORT.md): NguyenNQ-2004/GIAODIENTOOLFB c8f508a6be903d717dbd3506f9a7df99168c13db.
 
 No production infrastructure has been provisioned or deployed. External integrations require owner configuration and acceptance.
+The owner-approved hosted launch uses `FREE_ACCESS=true`: active users can use publishing workflows without a paid subscription. The server advertises this mode to the frontend; billing navigation/paywall warnings are hidden and new payment orders are disabled. Free operational limits are 30 Facebook accounts, 2,000 groups and 200 scheduled tasks per user. Authentication, ownership and provider permissions still apply. Set `FREE_ACCESS=false` to restore paid subscription enforcement; this does not create, alter or delete payment/subscription records.

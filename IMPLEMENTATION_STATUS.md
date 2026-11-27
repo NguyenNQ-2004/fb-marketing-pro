@@ -1,5 +1,14 @@
 # FB POST PRO implementation status
 
+## Owner-approved temporary free launch — 2026-11-28
+
+Owner explicitly requested free access for all users until the product stabilizes, with billing/expiry notices removed. Added server-controlled FREE_ACCESS=true policy for active existing/new users, shared by API, worker and extension authorization. Free access replaces only paid-subscription eligibility; live user/session/device checks, ownership, validation, Meta permissions and task-state safeguards remain. Operational per-user limits: 30 Facebook accounts, 2,000 saved groups and 200 scheduled tasks. No paid subscription, payment or DEMO records are invented or seeded.
+
+Workspace advertises freeAccess, frontend retains reactive state and derives usable free limits without a synthetic subscription. Hidden billing navigation, /pricing redirects to /post, removed expired-plan labels/banners during free mode; user menu shows Miễn phí. New payment orders are disabled server-side during free mode. Existing billing code/history remains available for later activation using FREE_ACCESS=false. This changes the owner's earlier paid-access policy explicitly; does not grant administrator privileges or fake provider success.
+
+IMPLEMENTED_NOT_TESTED: no automated tests, lint, typecheck, local verification builds or browser QA. Hosted deployment requested as continuation of the active deployment task; deployment bundling only. No Facebook post performed.
+
+
 ## Reported registration failure — 2026-11-28
 
 Owner reported API unavailable and registration Request failed on the public site. Reproduced HTTP 500 on a credential-free refresh request through both Vercel and direct Supabase. Safe cloud diagnostics located raw-body's stream-not-readable failure: authentication requests passed through both auth JSON parser and global JSON parser. Changed middleware to select exactly one parser per request, retaining the 16 KiB auth limit, 512 KiB application limit, strict JSON and webhook raw bytes. Structured logs now use Edge-supported console output with safe error classification/stack frames; no messages, SQL, request bodies or credentials logged.
