@@ -1,0 +1,448 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+enum UserStatus {
+  ACTIVE
+  LOCKED
+}
+enum AuthChallengePurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  DEVICE_PAIRING
+}
+enum FacebookConnectionType {
+  META_OAUTH
+  MANUAL_PROFILE
+}
+enum FacebookAccountStatus {
+  CONNECTED
+  DISCONNECTED
+  EXPIRED
+  ERROR
+  UNVERIFIED
+}
+enum PostStatus {
+  DRAFT
+  SAVED
+}
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+enum MediaStatus {
+  PENDING
+  READY
+  FAILED
+}
+enum TaskTargetType {
+  GROUP
+  PAGE
+}
+enum TaskExecutionMode {
+  MANUAL_GROUP
+  META_PAGE_API
+}
+enum TaskStatus {
+  SCHEDULED
+  QUEUED
+  RUNNING
+  WAITING_CONFIRMATION
+  PAUSED
+  COMPLETED
+  PARTIAL_FAILED
+  FAILED
+  NEEDS_REVIEW
+  CANCELLED
+}
+enum TaskItemStatus {
+  PENDING
+  PROCESSING
+  WAITING_CONFIRMATION
+  SUCCESS
+  FAILED
+  NEEDS_REVIEW
+  CANCELLED
+}
+enum ConfirmationType {
+  USER
+  API
+}
+enum BillingPeriod {
+  MONTHLY
+  YEARLY
+}
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+enum PaymentOrderStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+enum PaymentMethod {
+  BANK_TRANSFER
+  VIETQR
+}
+
+model User {
+  id              String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  displayName     String @map("display_name")
+  email           String @unique
+  passwordHash    String @map("password_hash")
+  avatarUrl       String? @map("avatar_url")
+  role            UserRole @default(CUSTOMER)
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(3)
+  lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sessions AuthSession[]
+  challenges AuthChallenge[]
+  accounts FacebookAccount[]
+  pages FacebookPage[]
+  groups FacebookGroup[]
+  collections GroupCollection[]
+  posts Post[]
+  media MediaFile[]
+  tasks PublishingTask[]
+  devices ExtensionDevice[]
+  subscriptions Subscription[]
+  orders PaymentOrder[]
+  auditLogs AuditLog[]
+  @@map("users")
+}
+
+model AuthSession {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  refreshTokenHash String @unique @map("refresh_token_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, expiresAt])
+  @@map("auth_sessions")
+}
+
+model AuthChallenge {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  purpose AuthChallengePurpose
+  tokenHash String @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  usedAt DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, purpose, expiresAt])
+  @@map("auth_challenges")
+}
+
+model FacebookAccount {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  facebookUid String? @map("facebook_uid")
+  displayName String @map("display_name")
+  avatarUrl String? @map("avatar_url")
+  connectionType FacebookConnectionType @map("connection_type")
+  status FacebookAccountStatus @default(UNVERIFIED)
+  credentialEncrypted String? @map("credential_encrypted")
+  lastConnectedAt DateTime? @map("last_connected_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  pages FacebookPage[]
+  tasks PublishingTask[]
+  @@unique([id, userId])
+  @@index([userId, status])
+  @@map("facebook_accounts")
+}
+
+model FacebookPage {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  facebookAccountId String @map("facebook_account_id") @db.Uuid
+  pageUid String @map("page_uid")
+  pageName String @map("page_name")
+  avatarUrl String? @map("avatar_url")
+  pageUrl String @map("page_url")
+  canPublish Boolean @default(false) @map("can_publish")
+  credentialEncrypted String? @map("credential_encrypted")
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account FacebookAccount @relation(fields: [facebookAccountId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  taskItems PublishingTaskItem[]
+  @@unique([id, userId])
+  @@unique([userId, pageUid])
+  @@index([facebookAccountId, userId])
+  @@map("facebook_pages")
+}
+
+model FacebookGroup {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  groupUid String? @map("group_uid")
+  groupName String @map("group_name")
+  groupUrl String @map("group_url")
+  avatarUrl String? @map("avatar_url")
+  memberCount Int? @map("member_count")
+  requiresApproval Boolean? @map("requires_approval")
+  notes String?
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  collectionItems GroupCollectionItem[]
+  taskItems PublishingTaskItem[]
+  @@unique([id, userId])
+  @@unique([userId, groupUid])
+  @@unique([userId, groupUrl])
+  @@index([userId, groupName])
+  @@map("groups")
+}
+
+model GroupCollection {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  name String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  items GroupCollectionItem[]
+  @@unique([id, userId])
+  @@index([userId, createdAt])
+  @@map("group_collections")
+}
+
+model GroupCollectionItem {
+  collectionId String @map("collection_id") @db.Uuid
+  groupId String @map("group_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  collection GroupCollection @relation(fields: [collectionId, userId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  group FacebookGroup @relation(fields: [groupId, userId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  @@id([collectionId, groupId])
+  @@index([groupId, userId])
+  @@map("group_collection_items")
+}
+
+model Post {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  slotNumber Int? @map("slot_number")
+  savedName String? @map("saved_name")
+  content String @default("")
+  linkUrl String? @map("link_url")
+  status PostStatus @default(DRAFT)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  media PostMedia[]
+  taskItems PublishingTaskItem[]
+  @@unique([id, userId])
+  @@unique([userId, slotNumber])
+  @@index([userId, status, createdAt])
+  @@map("posts")
+}
+
+model MediaFile {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  originalName String @map("original_name")
+  storageKey String @unique @map("storage_key")
+  mimeType String @map("mime_type")
+  sizeBytes BigInt @map("size_bytes")
+  mediaType MediaType @map("media_type")
+  status MediaStatus @default(PENDING)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  posts PostMedia[]
+  taskItems TaskItemMedia[]
+  @@unique([id, userId])
+  @@index([userId, createdAt])
+  @@map("media_files")
+}
+
+model PostMedia {
+  postId String @map("post_id") @db.Uuid
+  mediaId String @map("media_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  sortOrder Int @map("sort_order")
+  post Post @relation(fields: [postId, userId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  media MediaFile @relation(fields: [mediaId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  @@id([postId, mediaId])
+  @@unique([postId, sortOrder])
+  @@index([mediaId, userId])
+  @@map("post_media")
+}
+
+model PublishingTask {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  facebookAccountId String? @map("facebook_account_id") @db.Uuid
+  targetType TaskTargetType @map("target_type")
+  executionMode TaskExecutionMode @map("execution_mode")
+  scheduledAt DateTime? @map("scheduled_at") @db.Timestamptz(3)
+  status TaskStatus @default(QUEUED)
+  idempotencyKey String @map("idempotency_key")
+  startedAt DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account FacebookAccount? @relation(fields: [facebookAccountId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  items PublishingTaskItem[]
+  @@unique([id, userId])
+  @@unique([userId, idempotencyKey])
+  @@index([userId, status, createdAt])
+  @@index([status, scheduledAt])
+  @@index([facebookAccountId, userId])
+  @@map("publishing_tasks")
+}
+
+model PublishingTaskItem {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  taskId String @map("task_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  sourcePostId String? @map("source_post_id") @db.Uuid
+  groupId String? @map("group_id") @db.Uuid
+  pageId String? @map("page_id") @db.Uuid
+  contentSnapshot String @map("content_snapshot")
+  linkSnapshot String? @map("link_snapshot")
+  destinationNameSnapshot String @map("destination_name_snapshot")
+  destinationUrlSnapshot String @map("destination_url_snapshot")
+  status TaskItemStatus @default(PENDING)
+  confirmationType ConfirmationType? @map("confirmation_type")
+  resultPostUrl String? @map("result_post_url")
+  externalPostId String? @map("external_post_id")
+  errorCode String? @map("error_code")
+  errorMessage String? @map("error_message")
+  attemptCount Int @default(0) @map("attempt_count")
+  startedAt DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  task PublishingTask @relation(fields: [taskId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  sourcePost Post? @relation(fields: [sourcePostId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+  group FacebookGroup? @relation(fields: [groupId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  page FacebookPage? @relation(fields: [pageId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  media TaskItemMedia[]
+  @@unique([id, userId])
+  @@index([taskId, status])
+  @@index([sourcePostId])
+  @@index([groupId, userId])
+  @@index([pageId, userId])
+  @@map("publishing_task_items")
+}
+
+model TaskItemMedia {
+  taskItemId String @map("task_item_id") @db.Uuid
+  mediaId String @map("media_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  sortOrder Int @map("sort_order")
+  taskItem PublishingTaskItem @relation(fields: [taskItemId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  media MediaFile @relation(fields: [mediaId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  @@id([taskItemId, mediaId])
+  @@unique([taskItemId, sortOrder])
+  @@index([mediaId, userId])
+  @@map("task_item_media")
+}
+
+model ExtensionDevice {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  deviceName String @map("device_name")
+  extensionVersion String @map("extension_version")
+  deviceTokenHash String @unique @map("device_token_hash")
+  lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, lastSeenAt])
+  @@map("extension_devices")
+}
+
+model Plan {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name String
+  code String @unique
+  monthlyPriceVnd Int @map("monthly_price_vnd")
+  yearlyPriceVnd Int @map("yearly_price_vnd")
+  maxFacebookAccounts Int @map("max_facebook_accounts")
+  maxSavedGroups Int @map("max_saved_groups")
+  maxScheduledTasks Int @map("max_scheduled_tasks")
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  subscriptions Subscription[]
+  orders PaymentOrder[]
+  @@map("plans")
+}
+
+model Subscription {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  billingPeriod BillingPeriod @map("billing_period")
+  startsAt DateTime @map("starts_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  status SubscriptionStatus
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, expiresAt])
+  @@index([planId])
+  @@map("subscriptions")
+}
+
+model PaymentOrder {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  planId String @map("plan_id") @db.Uuid
+  orderCode String @unique @map("order_code")
+  amountVnd Int @map("amount_vnd")
+  billingPeriod BillingPeriod @map("billing_period")
+  paymentMethod PaymentMethod @map("payment_method")
+  providerReference String? @map("provider_reference")
+  status PaymentOrderStatus @default(PENDING)
+  paidAt DateTime? @map("paid_at") @db.Timestamptz(3)
+  subscriptionAppliedAt DateTime? @map("subscription_applied_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  plan Plan @relation(fields: [planId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([planId])
+  @@map("payment_orders")
+}
+
+model AuditLog {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUserId String? @map("actor_user_id") @db.Uuid
+  action String
+  entityType String @map("entity_type")
+  entityId String? @map("entity_id") @db.Uuid
+  metadata Json @default("{}") @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([actorUserId, createdAt])
+  @@map("audit_logs")
+}

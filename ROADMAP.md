@@ -2,8 +2,8 @@
 
 Only completed work is checked. Phase 01 imports the approved prototype; it does not make the product production ready.
 
-- [ ] PHASE 01 — Import Frontend V3 & Monorepo Integration. Import source, documents, workspace, verify checks and submit for owner acceptance. See `docs/FRONTEND_IMPORT.md` for actual results.
-- [ ] PHASE 02 — PostgreSQL, Prisma Schema & Database Migration. Map all 19 logical tables against the canonical contract before creating a schema or migration.
+- [x] PHASE 01 — Import Frontend V3 & Monorepo Integration. Owner accepted; PR #1 merged at `496a4a311e967bd4889dd4d6f3a9db43256b1aea`. See `docs/FRONTEND_IMPORT.md` for import results.
+- [ ] PHASE 02 — PostgreSQL, Prisma Schema & Database Migration. Database foundation implemented and tested locally; owner acceptance pending. See `docs/database/TEST_REPORT.md` for actual checks, CI status and limitations.
 - [ ] PHASE 03 — Authentication, Authorization & Data Isolation.
 - [ ] PHASE 04 — Backend API Contracts & Core Business Logic.
 - [ ] PHASE 05 — Frontend API Integration.
@@ -13,4 +13,4 @@ Only completed work is checked. Phase 01 imports the approved prototype; it does
 - [ ] PHASE 09 — Integration Testing, Security & Production Readiness.
 - [ ] PHASE 10 — VPS Deployment, Docker, HTTPS & Release.
 
-No backend, database package, production migration or real extension existed before this import. These remain future work; no empty applications have been created.
+The database package is implemented in Phase 02; it is not connected to the frontend. No backend API, production migration/deployment or real extension is implemented. No Phase 03 work has started.
