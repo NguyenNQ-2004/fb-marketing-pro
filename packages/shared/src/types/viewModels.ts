@@ -8,7 +8,7 @@ import type {
   TaskItemStatus,
   TaskStatus,
   User,
-} from './domain';
+} from './domain.ts';
 
 /**
  * UI-only view models and derived state shapes.

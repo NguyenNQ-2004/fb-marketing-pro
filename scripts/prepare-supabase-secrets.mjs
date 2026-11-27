@@ -19,7 +19,7 @@ if (process.env.JWT_SECRET.length < 43 || new Set(process.env.JWT_SECRET).size <
 if (Buffer.from(process.env.CREDENTIAL_ENCRYPTION_KEY, 'base64').length !== 32) throw new Error('Encryption key must encode 32 random bytes.');
 if (process.env.EMAIL_PROVIDER !== 'resend' || process.env.NODE_ENV !== 'production' || process.env.COOKIE_SECURE !== 'true')
   throw new Error('Hosted configuration requires production, Secure cookies and configured Resend.');
-const allowed = [...required, 'NODE_ENV', 'COOKIE_SECURE', 'EMAIL_PROVIDER', 'MEDIA_STORAGE_PROVIDER', 'MEDIA_MAX_BYTES', 'MEDIA_BUCKET',
+const allowed = [...required, 'NODE_ENV', 'COOKIE_SECURE', 'DATABASE_POOL_MAX', 'TRUST_PROXY_HOPS', 'EMAIL_PROVIDER', 'MEDIA_STORAGE_PROVIDER', 'MEDIA_MAX_BYTES', 'MEDIA_BUCKET',
   'EXTENSION_ORIGINS', 'META_APP_ID', 'META_APP_SECRET', 'META_GRAPH_VERSION', 'META_REDIRECT_URI', 'PAYMENT_PROVIDER',
   'ALLOW_MANUAL_PAYMENT_CONFIRMATION', 'ALLOW_ADMIN_SUBSCRIPTION_GRANTS'];
 const lines = allowed.filter(key => process.env[key]).map(key => {

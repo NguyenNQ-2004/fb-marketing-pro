@@ -1,9 +1,9 @@
 import { Buffer } from 'node:buffer';
-import process from 'node:process';
 
 // Read platform secrets only on the server. Do not derive them from request
 // headers/Origin and never publish them to Vite's environment.
 export function configureEdgeEnvironment(kind: 'api' | 'worker') {
+  const env = Deno.env.toObject();
   for (const name of ['DATABASE_URL', 'APP_ORIGIN', 'JWT_SECRET', 'CREDENTIAL_ENCRYPTION_KEY', 'WORKER_CRON_SECRET']) {
     if (!Deno.env.get(name)) throw new Error(`Missing Edge Function secret: ${name} (value omitted)`);
   }
@@ -15,14 +15,14 @@ export function configureEdgeEnvironment(kind: 'api' | 'worker') {
   const key = Buffer.from(Deno.env.get('CREDENTIAL_ENCRYPTION_KEY')!, 'base64');
   if (key.length !== 32) throw new Error('CREDENTIAL_ENCRYPTION_KEY must encode 32 random bytes');
   if (Deno.env.get('WORKER_CRON_SECRET')!.length < 43) throw new Error('WORKER_CRON_SECRET requires at least 43 random characters');
-  process.env.NODE_ENV = 'production';
-  process.env.COOKIE_SECURE = 'true';
-  process.env.DATABASE_POOL_MAX = '2';
-  process.env.MEDIA_STORAGE_PROVIDER = 'supabase';
-  process.env.MEDIA_MAX_BYTES ??= '16777216';
-  if (Number(process.env.MEDIA_MAX_BYTES) > 16777216) throw new Error('Edge upload limit is 16 MiB per file');
+  // Hosted Edge environment is read-only. Validate uploaded configuration;
+  // never assign process.env / Deno.env at function boot.
+  if (env.NODE_ENV !== 'production' || env.COOKIE_SECURE !== 'true' || env.MEDIA_STORAGE_PROVIDER !== 'supabase' || env.DATABASE_POOL_MAX !== '2')
+    throw new Error('Edge requires production, Secure cookies, Supabase Storage and database pool size 2');
+  if (!Number.isSafeInteger(Number(env.MEDIA_MAX_BYTES)) || Number(env.MEDIA_MAX_BYTES) < 1 || Number(env.MEDIA_MAX_BYTES) > 16777216) throw new Error('Edge upload limit must be between 1 byte and 16 MiB');
   // Conservative per-client throttling: never trust a caller-supplied XFF chain.
   // With no trusted IP proxy contract, requests share a bucket per edge peer.
-  process.env.TRUST_PROXY_HOPS = '0';
-  if (kind === 'api' && process.env.EMAIL_PROVIDER !== 'resend') throw new Error('Edge API requires EMAIL_PROVIDER=resend and configured HTTP mail credentials');
+  if (env.TRUST_PROXY_HOPS !== '0') throw new Error('Edge requires an explicit untrusted proxy configuration');
+  if (kind === 'api' && env.EMAIL_PROVIDER !== 'resend') throw new Error('Edge API requires EMAIL_PROVIDER=resend and configured HTTP mail credentials');
+  return env;
 }

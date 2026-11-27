@@ -2,6 +2,8 @@
 
 Trạng thái: IMPLEMENTED_NOT_TESTED. Đây là hướng triển khai được chủ dự án chọn mới nhất. Chưa deploy Edge Functions, chạy migration cloud hay kiểm thử. Không cần API service hoặc Background Worker trên Render cho hướng này.
 
+Cập nhật vận hành: owner đã yêu cầu triển khai trực tiếp; frontend đã deploy, schema 001–007 và bucket private đã tạo trên project đích. Xem IMPLEMENTATION_STATUS.md để phân biệt trạng thái thực tế của từng phần. Việc deploy không thay thế nghiệm thu nghiệp vụ.
+
 ## Kiến trúc
 
 - Vercel phục vụ giao diện V3 hiện tại, không đổi màn hình.
@@ -63,6 +65,8 @@ node --env-file=.env.deploy packages/database/node_modules/prisma/build/index.js
 ```
 
 Giữ toàn bộ migrations 001–006; không `db push`, reset, truncate hay chạy DEMO seed. Backup trước nếu database đã có dữ liệu. Database local không tự động chuyển lên Supabase.
+
+Migration 007 cũng bắt buộc trên Supabase: bật RLS và thu hồi quyền anon/authenticated cho các bảng custom-auth, kể cả khi Data API vô tình được bật. Backend dùng database owner và kiểm tra tenant ở API. Client pg nhận Supabase CA công khai đã pin trong packages/database/src/supabaseRootCa.ts, xác minh CA/hostname; không dùng rejectUnauthorized=false.
 
 ## 4. Upload secrets và deploy Functions
 

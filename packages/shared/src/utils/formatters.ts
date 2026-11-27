@@ -6,8 +6,8 @@ import type {
   Plan,
   PublishingTask,
   Subscription,
-} from '../types/domain';
-import type { PaymentOrderIntent, SubscriptionUsageSummary } from '../types/viewModels';
+} from '../types/domain.ts';
+import type { PaymentOrderIntent, SubscriptionUsageSummary } from '../types/viewModels.ts';
 
 export const DEVICE_ONLINE_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
 

@@ -16,7 +16,7 @@ import type {
   User,
   UserRole,
   UserStatus,
-} from './domain';
+} from './domain.ts';
 
 /**
  * Request & Response DTOs mapped 1-to-1 with planned backend REST endpoints.

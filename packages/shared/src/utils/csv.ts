@@ -1,10 +1,10 @@
-import type { CsvImportRowResult } from '../types/api';
-import type { FacebookGroup } from '../types/domain';
+import type { CsvImportRowResult } from '../types/api.ts';
+import type { FacebookGroup } from '../types/domain.ts';
 import {
   extractNumericGroupUid,
   findDuplicateGroup,
   normalizeFacebookGroupUrl,
-} from './validation';
+} from './validation.ts';
 
 export const EXPECTED_CSV_HEADERS = [
   'group_name',

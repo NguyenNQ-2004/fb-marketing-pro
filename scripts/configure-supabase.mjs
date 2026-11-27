@@ -28,7 +28,7 @@ if (!existsSync(secretsFile)) {
     `JWT_SECRET=${randomBytes(48).toString('base64url')}`,
     `CREDENTIAL_ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
     `WORKER_CRON_SECRET=${randomBytes(48).toString('base64url')}`,
-    'NODE_ENV=production', 'COOKIE_SECURE=true', 'EMAIL_PROVIDER=resend',
+    'NODE_ENV=production', 'COOKIE_SECURE=true', 'DATABASE_POOL_MAX=2', 'TRUST_PROXY_HOPS=0', 'EMAIL_PROVIDER=resend',
     'RESEND_API_KEY=REPLACE_WITH_RESEND_KEY', 'EMAIL_FROM=REPLACE_WITH_VERIFIED_SENDER_EMAIL',
     'MEDIA_BUCKET=fb-post-media', 'MEDIA_STORAGE_PROVIDER=supabase',
     'MEDIA_MAX_BYTES=16777216', 'PAYMENT_PROVIDER=unconfigured',

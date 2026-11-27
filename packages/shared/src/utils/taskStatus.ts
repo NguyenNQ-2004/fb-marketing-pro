@@ -4,13 +4,13 @@ import type {
   PublishingTaskItem,
   TaskItemStatus,
   TaskStatus,
-} from '../types/domain';
+} from '../types/domain.ts';
 import type {
   TaskItemStatusMeta,
   TaskProgress,
   TaskStatusMeta,
-} from '../types/viewModels';
-import { computeDeviceConnectionStatus } from './formatters';
+} from '../types/viewModels.ts';
+import { computeDeviceConnectionStatus } from './formatters.ts';
 
 export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
   SCHEDULED: {

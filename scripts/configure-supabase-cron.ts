@@ -17,6 +17,7 @@ if (!['require', 'verify-ca', 'verify-full'].includes(database.searchParams.get(
 const secret = process.env.WORKER_CRON_SECRET;
 if (!secret || secret.length < 43) throw new Error('WORKER_CRON_SECRET is missing or too short.');
 const db = createDatabaseClient(database.href, 1);
+let stage = 'extensions';
 try {
   // Intentionally separate from Prisma migrations: these are managed Supabase
   // extensions and must be enabled explicitly by the project owner first.
@@ -28,16 +29,22 @@ try {
       (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'fb_worker_key')),
     body := '{}'::jsonb, timeout_milliseconds := 75000);`;
   await db.$transaction(async tx => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(731461, 2)`;
+    stage = 'transaction-lock';
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(731461, 2)::text`;
     for (const [name, value] of [['fb_worker_url', `${url.origin}/functions/v1/fb-worker`], ['fb_worker_key', secret]]) {
+      stage = 'vault-' + name;
       const existing = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM vault.secrets WHERE name = ${name}`;
-      if (existing[0]) await tx.$queryRaw`SELECT vault.update_secret(${existing[0].id}::uuid, ${value})`;
+      if (existing[0]) await tx.$queryRaw`SELECT vault.update_secret(${existing[0].id}::uuid, ${value})::text`;
       else await tx.$queryRaw`SELECT vault.create_secret(${value}, ${name}, 'FB POST PRO scheduled worker')`;
     }
+    stage = 'schedule';
     await tx.$queryRaw`SELECT cron.schedule('fb-post-pro-worker', '* * * * *', ${command})`;
   });
   process.stdout.write('Configured fb-post-pro-worker Cron once per minute. Secrets remain in Vault.\n');
-} catch {
+} catch (error) {
   // SQL errors may echo bind parameters. Never print them for this operation.
-  throw new Error('Cron setup failed. Check project target, extension availability and operator permissions; values omitted.');
+  const code = (error as { code?: string; meta?: { code?: string } }).meta?.code ?? (error as { code?: string }).code ?? 'UNKNOWN';
+  const details = JSON.stringify((error as { meta?: unknown }).meta ?? {});
+  const category = /certificate|self.signed|CERT_/i.test(details) ? 'TLS_CERTIFICATE' : /password authentication failed/i.test(details) ? 'DATABASE_AUTH' : /timed out|timeout/i.test(details) ? 'TIMEOUT' : 'DATABASE_OPERATION';
+  throw new Error(`Cron setup failed at ${stage}, code ${/^[A-Z0-9_]+$/.test(code) ? code : 'UNKNOWN'}, category ${category}; values omitted.`);
 } finally { await db.$disconnect(); }
