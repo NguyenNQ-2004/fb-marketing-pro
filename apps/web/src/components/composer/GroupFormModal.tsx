@@ -64,7 +64,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
 
   const detectedUid = extractNumericGroupUid(groupUrl);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -88,7 +88,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       parsedMembers = Number.parseInt(cleaned, 10);
     }
 
-    const res = onSubmit(
+    const res = await onSubmit(
       {
         groupName: groupName.trim(),
         groupUrl: normalized,

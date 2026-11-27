@@ -32,10 +32,10 @@ export const CollectionModal: React.FC<CollectionModalProps> = ({
 
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = onSubmit(name, editingCollection?.id);
+    const res = await onSubmit(name, editingCollection?.id);
     if (!res.ok) {
       setError(res.error ?? 'Không thể lưu bộ sưu tập.');
       return;

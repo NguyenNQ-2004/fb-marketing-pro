@@ -11,10 +11,11 @@ interface ExtensionGuideModalProps {
 export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, onClose }) => {
   const { connectExtensionDevice, addToast } = useApp();
   const [deviceName, setDeviceName] = useState('');
+  const [pairingCode, setPairingCode] = useState('');
 
   useEffect(() => {
     if (!open) {
-      setDeviceName('');
+      setDeviceName(''); setPairingCode('');
       return;
     }
     const handleKey = (e: KeyboardEvent) => {
@@ -26,18 +27,21 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
 
   if (!open) return null;
 
-  const handleAddDemoDevice = (e: React.FormEvent) => {
+  const handleAddDemoDevice = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = connectExtensionDevice(deviceName);
+    const res = await connectExtensionDevice(deviceName);
     if (!res.ok) {
       addToast('error', 'Không thể thêm thiết bị', res.error);
       return;
     }
+    if (!IS_DEMO_MODE) { setPairingCode(String((res.data as any)?.pairingCode ?? '')); return; }
     addToast('success', 'Đã đăng ký thiết bị Extension (DEMO)', res.data?.deviceName);
     onClose();
   };
 
   return (
+    <>
+
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4"
       role="dialog"
@@ -87,6 +91,7 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
             token ngầm và không tự động giả lập thao tác gõ phím/bấm nút đăng ẩn.
           </div>
 
+          {!IS_DEMO_MODE && <div className="rounded-lg border border-slate-200 p-3 text-xs"><button className="rounded-lg bg-blue-600 px-3 py-2 text-white" type="button" onClick={() => void handleAddDemoDevice({ preventDefault() {} } as React.FormEvent)}>Tạo mã ghép nối dùng một lần</button>{pairingCode && <p className="mt-2 break-all">Mở Extension và dán mã (hết hạn sau 5 phút): <code>{pairingCode}</code></p>}</div>}
           {IS_DEMO_MODE && (
             <form onSubmit={handleAddDemoDevice} className="pt-2 border-t border-slate-100 space-y-3">
               <label className="block text-xs font-semibold text-slate-700">
@@ -123,7 +128,7 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
               </Link>
             ) : (
               <span className="text-xs text-slate-500">
-                Cài đặt từ Chrome Web Store sau khi triển khai Extension thật.
+                Cài từ apps/extension/dist bằng Chrome Load unpacked sau khi build.
               </span>
             )}
             <button
@@ -136,6 +141,6 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
           </div>
         </div>
       </div>
-    </div>
+    </div></>
   );
 };

@@ -6,7 +6,9 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { mockAppService } from '../services/mockService';
+import { appService as mockAppService } from '../services/appService';
+import { apiAppService } from '../services/apiService';
+import { IS_DEMO_MODE } from '../config/demoConfig';
 import type {
   AdminConfirmPaymentRequest,
   AdminUpdateUserRequest,
@@ -54,6 +56,11 @@ import {
 } from '../utils/formatters';
 
 interface AppContextValue {
+  connectionLoading: boolean;
+  connectionError: string | null;
+  networkPending: boolean;
+  adminStats: any;
+  retryConnection: () => Promise<void>;
   // Session & schema migration status
   currentUser: User | null;
   schemaMigrationNotice: string | null;
@@ -159,6 +166,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mockAppService.getStoreSnapshot
   );
   const { db, currentUserId, schemaMigrationNotice } = storeSnapshot;
+  const network = storeSnapshot as typeof storeSnapshot & { loading?: boolean; error?: string | null; pending?: number; adminStats?: any };
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -281,42 +289,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Auth actions
-  const login = useCallback((req: LoginRequest): ServiceResult<User> => {
-    const res = mockAppService.login(req);
+  const login = useCallback(async (req: LoginRequest): Promise<ServiceResult<User>> => {
+    const res = await mockAppService.login(req);
     if (!res.ok || !res.data) return { ok: false, error: res.error, code: res.code };
     return { ok: true, data: res.data.user };
   }, []);
 
-  const loginAsDemoUser = useCallback((targetUserId: string): ServiceResult<User> => {
-    const res = mockAppService.loginAsDemoUser(targetUserId);
+  const loginAsDemoUser = useCallback(async (targetUserId: string): Promise<ServiceResult<User>> => {
+    const res = await mockAppService.loginAsDemoUser(targetUserId);
     if (!res.ok || !res.data) return { ok: false, error: res.error, code: res.code };
     return { ok: true, data: res.data.user };
   }, []);
 
-  const register = useCallback((req: RegisterRequest): ServiceResult<User> => {
-    const res = mockAppService.register(req);
+  const register = useCallback(async (req: RegisterRequest): Promise<ServiceResult<User>> => {
+    const res = await mockAppService.register(req);
     if (!res.ok || !res.data) return { ok: false, error: res.error, code: res.code };
     return { ok: true, data: res.data.user };
   }, []);
 
-  const forgotPassword = useCallback((req: ForgotPasswordRequest) => {
-    return mockAppService.forgotPassword(req);
+  const forgotPassword = useCallback(async (req: ForgotPasswordRequest) => {
+    return await mockAppService.forgotPassword(req);
   }, []);
 
-  const resetPassword = useCallback((req: ResetPasswordRequest) => {
-    return mockAppService.resetPassword(req);
+  const resetPassword = useCallback(async (req: ResetPasswordRequest) => {
+    return await mockAppService.resetPassword(req);
   }, []);
 
   const changePassword = useCallback(
-    (req: ChangePasswordRequest) => {
+    async (req: ChangePasswordRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.changePassword(userId, req);
+      return await mockAppService.changePassword(userId, req);
     },
     [userId]
   );
 
-  const logout = useCallback(() => {
-    mockAppService.logout();
+  const logout = useCallback(async () => {
+    await mockAppService.logout();
   }, []);
 
   const resetDemoData = useCallback(() => {
@@ -326,294 +334,299 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Post actions
   const updateDraftSlot = useCallback(
-    (
+    async (
       slotNumber: number,
       patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
     ) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.updateDraftSlot(userId, slotNumber, patch);
+      return await mockAppService.updateDraftSlot(userId, slotNumber, patch);
     },
     [userId]
   );
 
   const resetDraftSlot = useCallback(
-    (slotNumber: number) => {
+    async (slotNumber: number) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.resetDraftSlot(userId, slotNumber);
+      return await mockAppService.resetDraftSlot(userId, slotNumber);
     },
     [userId]
   );
 
   const savePostTemplate = useCallback(
-    (req: SavePostTemplateRequest) => {
+    async (req: SavePostTemplateRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.savePostTemplate(userId, req);
+      return await mockAppService.savePostTemplate(userId, req);
     },
     [userId]
   );
 
   const deleteSavedPost = useCallback(
-    (postId: string) => {
+    async (postId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.deleteSavedPost(userId, postId);
+      return await mockAppService.deleteSavedPost(userId, postId);
     },
     [userId]
   );
 
   // Group & Collection actions
   const createGroup = useCallback(
-    (req: UpsertGroupRequest) => {
+    async (req: UpsertGroupRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createGroup(userId, req);
+      return await mockAppService.createGroup(userId, req);
     },
     [userId]
   );
 
   const updateGroup = useCallback(
-    (groupId: string, req: UpsertGroupRequest) => {
+    async (groupId: string, req: UpsertGroupRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.updateGroup(userId, groupId, req);
+      return await mockAppService.updateGroup(userId, groupId, req);
     },
     [userId]
   );
 
   const deleteGroup = useCallback(
-    (groupId: string) => {
+    async (groupId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.deleteGroup(userId, groupId);
+      return await mockAppService.deleteGroup(userId, groupId);
     },
     [userId]
   );
 
   const importGroups = useCallback(
-    (rows: UpsertGroupRequest[]) => {
+    async (rows: UpsertGroupRequest[]) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.importGroups(userId, rows);
+      return await mockAppService.importGroups(userId, rows);
     },
     [userId]
   );
 
   const createCollection = useCallback(
-    (name: string, groupIds: string[]) => {
+    async (name: string, groupIds: string[]) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createCollection(userId, name, groupIds);
+      return await mockAppService.createCollection(userId, name, groupIds);
     },
     [userId]
   );
 
   const renameCollection = useCallback(
-    (collectionId: string, name: string) => {
+    async (collectionId: string, name: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.renameCollection(userId, collectionId, name);
+      return await mockAppService.renameCollection(userId, collectionId, name);
     },
     [userId]
   );
 
   const setCollectionGroups = useCallback(
-    (collectionId: string, groupIds: string[]) => {
+    async (collectionId: string, groupIds: string[]) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.setCollectionGroups(userId, collectionId, groupIds);
+      return await mockAppService.setCollectionGroups(userId, collectionId, groupIds);
     },
     [userId]
   );
 
   const deleteCollection = useCallback(
-    (collectionId: string) => {
+    async (collectionId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.deleteCollection(userId, collectionId);
+      return await mockAppService.deleteCollection(userId, collectionId);
     },
     [userId]
   );
 
   // Task actions
   const createTask = useCallback(
-    (req: CreatePublishingTaskRequest) => {
+    async (req: CreatePublishingTaskRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createTask(userId, req);
+      return await mockAppService.createTask(userId, req);
     },
     [userId]
   );
 
   const rescheduleTask = useCallback(
-    (req: RescheduleTaskRequest) => {
+    async (req: RescheduleTaskRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.rescheduleTask(userId, req);
+      return await mockAppService.rescheduleTask(userId, req);
     },
     [userId]
   );
 
   const triggerDueScheduledTaskDemo = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.triggerDueScheduledTaskDemo(userId, taskId);
+      return await mockAppService.triggerDueScheduledTaskDemo(userId, taskId);
     },
     [userId]
   );
 
   const pauseTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.pauseTask(userId, taskId);
+      return await mockAppService.pauseTask(userId, taskId);
     },
     [userId]
   );
 
   const resumeTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.resumeTask(userId, taskId);
+      return await mockAppService.resumeTask(userId, taskId);
     },
     [userId]
   );
 
   const cancelTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.cancelTask(userId, taskId);
+      return await mockAppService.cancelTask(userId, taskId);
     },
     [userId]
   );
 
   const confirmTaskItem = useCallback(
-    (req: ConfirmTaskItemRequest) => {
+    async (req: ConfirmTaskItemRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.confirmTaskItem(userId, req);
+      return await mockAppService.confirmTaskItem(userId, req);
     },
     [userId]
   );
 
   const retryTaskItem = useCallback(
-    (taskId: string, itemId: string) => {
+    async (taskId: string, itemId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.retryTaskItem(userId, taskId, itemId);
+      return await mockAppService.retryTaskItem(userId, taskId, itemId);
     },
     [userId]
   );
 
   const retryFailedItems = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.retryFailedItems(userId, taskId);
+      return await mockAppService.retryFailedItems(userId, taskId);
     },
     [userId]
   );
 
   // Account & Device actions
   const createManualProfile = useCallback(
-    (req: CreateManualProfileRequest) => {
+    async (req: CreateManualProfileRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createManualProfile(userId, req);
+      return await mockAppService.createManualProfile(userId, req);
     },
     [userId]
   );
 
   const simulateDemoOAuthConnect = useCallback(
-    (displayName: string) => {
+    async (displayName: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.simulateDemoOAuthConnect(userId, displayName);
+      return await mockAppService.simulateDemoOAuthConnect(userId, displayName);
     },
     [userId]
   );
 
   const refreshAccountStatus = useCallback(
-    (accountId: string) => {
+    async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.refreshAccountStatus(userId, accountId);
+      return await mockAppService.refreshAccountStatus(userId, accountId);
     },
     [userId]
   );
 
   const disconnectAccount = useCallback(
-    (accountId: string) => {
+    async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.disconnectAccount(userId, accountId);
+      return await mockAppService.disconnectAccount(userId, accountId);
     },
     [userId]
   );
 
   const syncPages = useCallback(
-    (accountId: string) => {
+    async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.syncPages(userId, accountId);
+      return await mockAppService.syncPages(userId, accountId);
     },
     [userId]
   );
 
   const connectExtensionDevice = useCallback(
-    (deviceName: string) => {
+    async (deviceName: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.connectExtensionDevice(userId, deviceName);
+      return await mockAppService.connectExtensionDevice(userId, deviceName);
     },
     [userId]
   );
 
   const checkDeviceConnection = useCallback(
-    (deviceId: string) => {
+    async (deviceId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.checkDeviceConnection(userId, deviceId);
+      return await mockAppService.checkDeviceConnection(userId, deviceId);
     },
     [userId]
   );
 
   const revokeDevice = useCallback(
-    (deviceId: string) => {
+    async (deviceId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.revokeDevice(userId, deviceId);
+      return await mockAppService.revokeDevice(userId, deviceId);
     },
     [userId]
   );
 
   // Billing actions
   const createPaymentOrder = useCallback(
-    (req: CreatePaymentOrderRequest) => {
+    async (req: CreatePaymentOrderRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createPaymentOrder(userId, req);
+      return await mockAppService.createPaymentOrder(userId, req);
     },
     [userId]
   );
 
   const checkOrderStatus = useCallback(
-    (orderId: string) => {
+    async (orderId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.checkOrderStatus(userId, orderId);
+      return await mockAppService.checkOrderStatus(userId, orderId);
     },
     [userId]
   );
 
   const cancelPaymentOrder = useCallback(
-    (orderId: string) => {
+    async (orderId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.cancelPaymentOrder(userId, orderId);
+      return await mockAppService.cancelPaymentOrder(userId, orderId);
     },
     [userId]
   );
 
   // Admin actions
   const adminUpdateUser = useCallback(
-    (req: AdminUpdateUserRequest) => {
+    async (req: AdminUpdateUserRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.updateUser(userId, req);
+      return await mockAppService.updateUser(userId, req);
     },
     [userId]
   );
 
   const adminUpsertPlan = useCallback(
-    (req: UpsertPlanRequest) => {
+    async (req: UpsertPlanRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.upsertPlan(userId, req);
+      return await mockAppService.upsertPlan(userId, req);
     },
     [userId]
   );
 
   const adminConfirmPaymentDemo = useCallback(
-    (req: AdminConfirmPaymentRequest) => {
+    async (req: AdminConfirmPaymentRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.confirmPaymentOrderDemo(userId, req);
+      return await mockAppService.confirmPaymentOrderDemo(userId, req);
     },
     [userId]
   );
 
   const value: AppContextValue = {
+    connectionLoading: !IS_DEMO_MODE && Boolean(network.loading),
+    connectionError: !IS_DEMO_MODE ? network.error ?? null : null,
+    networkPending: !IS_DEMO_MODE && Boolean(network.pending),
+    adminStats: network.adminStats,
+    retryConnection: async () => { await apiAppService.flushDrafts(); await apiAppService.reload(); },
     currentUser,
     schemaMigrationNotice,
     dismissSchemaMigrationNotice,

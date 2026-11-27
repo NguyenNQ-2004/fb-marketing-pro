@@ -53,8 +53,8 @@ export const PricingPage: React.FC = () => {
     [activeOrder, tickNow]
   );
 
-  const handleCreateOrder = (planId: string) => {
-    const res = createPaymentOrder({
+  const handleCreateOrder = async (planId: string) => {
+    const res = await createPaymentOrder({
       planId,
       billingPeriod,
       paymentMethod: 'VIETQR',
@@ -71,8 +71,8 @@ export const PricingPage: React.FC = () => {
     );
   };
 
-  const handleCheckStatus = (order: PaymentOrder) => {
-    const res = checkOrderStatus(order.id);
+  const handleCheckStatus = async (order: PaymentOrder) => {
+    const res = await checkOrderStatus(order.id);
     if (!res.ok || !res.data) {
       addToast('error', 'Không thể kiểm tra trạng thái đơn', res.error);
       return;
@@ -81,7 +81,7 @@ export const PricingPage: React.FC = () => {
       addToast(
         'info',
         'Đơn hàng vẫn đang Chờ thanh toán (PENDING)',
-        'Chế độ DEMO không tự đánh dấu PAID từ phía khách hàng. Hãy đăng nhập Admin → tab Thanh toán để xác nhận mô phỏng.'
+        IS_DEMO_MODE ? 'Chế độ DEMO không tự đánh dấu PAID từ phía khách hàng.' : 'Chưa có kết quả thanh toán đã xác minh. Đơn không tự chuyển thành PAID khi kiểm tra trạng thái.'
       );
     } else if (res.data.status === 'EXPIRED') {
       addToast('warning', 'Đơn hàng đã hết hạn', 'Vui lòng tạo đơn thanh toán mới nếu cần.');
@@ -369,16 +369,15 @@ export const PricingPage: React.FC = () => {
                   <div className="w-32 h-32 mx-auto rounded-xl bg-white border border-slate-200 flex flex-col items-center justify-center text-slate-400">
                     <span className="material-symbols-outlined text-[40px]">qr_code_2</span>
                     <span className="text-[10px] font-bold uppercase tracking-wide mt-1">
-                      QR DEMO
+                      {IS_DEMO_MODE ? 'QR DEMO' : 'Chưa có QR thanh toán'}
                     </span>
                   </div>
                   <p className="text-[11px] font-semibold text-slate-700">
-                    Mã QR minh họa — Không chuyển khoản thật
+                    {IS_DEMO_MODE ? 'Mã QR minh họa — Không chuyển khoản thật' : 'Nhà cung cấp thanh toán chưa được cấu hình — Không chuyển khoản'}
                   </p>
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Nội dung chuyển khoản mẫu: <code className="font-mono font-bold">{activeOrder.orderCode}</code>.
-                    Xác nhận thanh toán thật sẽ do Webhook backend xử lý; trong chế độ DEMO, tài
-                    khoản Admin có thể xác nhận đơn tại mục Quản trị → Thanh toán.
+                    Mã tham chiếu: <code className="font-mono font-bold">{activeOrder.orderCode}</code>.
+                    {IS_DEMO_MODE ? 'Admin có thể xác nhận mô phỏng trong DEMO.' : 'Chỉ kích hoạt gói sau kết quả đã xác minh hoặc đối soát quản trị được phép.'}
                   </p>
                 </div>
               )}
@@ -476,9 +475,9 @@ export const PricingPage: React.FC = () => {
         description={`Đơn hàng ${cancelTargetOrder?.orderCode ?? ''} sẽ chuyển sang trạng thái Đã hủy (CANCELLED).`}
         confirmLabel="Hủy đơn hàng"
         onCancel={() => setCancelTargetOrder(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (cancelTargetOrder) {
-            const res = cancelPaymentOrder(cancelTargetOrder.id);
+            const res = await cancelPaymentOrder(cancelTargetOrder.id);
             if (!res.ok) {
               addToast('error', 'Không thể hủy đơn hàng', res.error);
             } else {

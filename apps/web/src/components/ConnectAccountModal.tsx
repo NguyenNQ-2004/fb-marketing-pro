@@ -28,10 +28,10 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
 
   if (!open) return null;
 
-  const handleSubmitOAuthDemo = (e: React.FormEvent) => {
+  const handleSubmitOAuthDemo = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = simulateDemoOAuthConnect(displayName);
+    const res = await simulateDemoOAuthConnect(displayName);
     if (!res.ok) {
       setError(res.error ?? 'Không thể tạo hồ sơ Meta OAuth DEMO.');
       return;
@@ -44,10 +44,10 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
     onClose();
   };
 
-  const handleSubmitManual = (e: React.FormEvent) => {
+  const handleSubmitManual = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = createManualProfile({
+    const res = await createManualProfile({
       displayName,
       facebookUid: facebookUid.trim() || null,
     });
@@ -107,7 +107,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
                 tab === 'oauth' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'
               }`}
             >
-              Meta OAuth (DEMO)
+              {IS_DEMO_MODE ? 'Meta OAuth (DEMO)' : 'Meta OAuth'}
             </button>
             <button
               type="button"
@@ -174,10 +174,10 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
             ) : (
               <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
-                  Chức năng kết nối Meta OAuth thật yêu cầu Backend API và cấu hình Meta App đang hoạt
-                  động. Vui lòng hoàn tất tích hợp <code className="font-mono">POST /api/facebook-accounts/oauth/start</code>.
+                  Kết nối qua Meta OAuth chính thức. Bạn cấp quyền trên Meta; hệ thống sẽ thông báo nếu cấu hình hoặc quyền chưa sẵn sàng.
                 </div>
                 <div className="flex justify-end">
+                  <button type="button" className="mr-2 h-9 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white" onClick={() => void handleSubmitOAuthDemo({ preventDefault() {} } as React.FormEvent)}>Kết nối Meta chính thức</button>
                   <button
                     type="button"
                     onClick={onClose}

@@ -76,10 +76,10 @@ export const ExtensionPopupPage: React.FC = () => {
     }
   };
 
-  const handleSubmitConfirm = (e: React.FormEvent) => {
+  const handleSubmitConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTask || !activeItem) return;
-    const res = confirmTaskItem({
+    const res = await confirmTaskItem({
       taskId: activeTask.id,
       itemId: activeItem.id,
       status: outcome,
@@ -403,8 +403,8 @@ export const ExtensionPopupPage: React.FC = () => {
                         {canPauseTask(activeTask) && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const res = pauseTask(activeTask.id);
+                            onClick={async () => {
+                              const res = await pauseTask(activeTask.id);
                               if (!res.ok) {
                                 addToast('error', 'Không thể tạm dừng', res.error);
                                 return;
@@ -419,8 +419,8 @@ export const ExtensionPopupPage: React.FC = () => {
                         {canResumeTask(activeTask) && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const res = resumeTask(activeTask.id);
+                            onClick={async () => {
+                              const res = await resumeTask(activeTask.id);
                               if (!res.ok) {
                                 addToast('error', 'Không thể tiếp tục', res.error);
                                 return;
@@ -435,8 +435,8 @@ export const ExtensionPopupPage: React.FC = () => {
                         {canCancelTask(activeTask) && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const res = cancelTask(activeTask.id);
+                            onClick={async () => {
+                              const res = await cancelTask(activeTask.id);
                               if (!res.ok) {
                                 addToast('error', 'Không thể hủy tác vụ', res.error);
                                 return;

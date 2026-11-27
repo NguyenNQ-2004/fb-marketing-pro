@@ -10,6 +10,8 @@ import { ExtensionPopupPage } from './pages/ExtensionPopupPage';
 import { PostComposerPage } from './pages/PostComposerPage';
 import { PricingPage } from './pages/PricingPage';
 import { IS_DEV_OR_DEMO } from './config/demoConfig';
+import { IS_DEMO_MODE } from './config/demoConfig';
+import { apiClient } from './services/apiClient';
 import { AppProvider, useApp } from './state/AppContext';
 
 const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -67,15 +69,28 @@ const GuestOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 const AppRoutes: React.FC = () => {
   const {
+    connectionLoading, connectionError, networkPending, retryConnection,
     currentUser,
     toasts,
     dismissToast,
     schemaMigrationNotice,
-    dismissSchemaMigrationNotice,
+    dismissSchemaMigrationNotice, addToast,
   } = useApp();
+
+  React.useEffect(() => {
+    const token = new URLSearchParams(location.hash.slice(1)).get('verify');
+    if (!IS_DEMO_MODE && token) {
+      history.replaceState(null, '', location.pathname + location.search);
+      void apiClient.request('/auth/verify-email', 'POST', { token }).then(() => addToast('success', 'Email đã được xác minh')).catch(error => addToast('error', 'Không thể xác minh email', error.message));
+    }
+  }, []);
+
+  if (connectionLoading) return <div role="status" className="p-8 text-center text-slate-600">Đang kết nối...</div>;
 
   return (
     <>
+      {connectionError && <div role="alert" className="bg-amber-50 p-3 text-sm text-amber-900">{connectionError} <button type="button" onClick={() => void retryConnection().catch(() => {})}>Thử lại</button></div>}
+      {networkPending && <div role="status" className="fixed bottom-3 right-3 z-50 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white">Đang lưu...</div>}
       {schemaMigrationNotice && (
         <div
           role="status"
@@ -99,7 +114,7 @@ const AppRoutes: React.FC = () => {
         </div>
       )}
 
-      <Routes>
+      <div inert={networkPending || undefined}><Routes>
         {/* Root redirect */}
         <Route
           path="/"
@@ -201,7 +216,7 @@ const AppRoutes: React.FC = () => {
           path="*"
           element={<Navigate to={currentUser ? '/post' : '/login'} replace />}
         />
-      </Routes>
+      </Routes></div>
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>

@@ -66,7 +66,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!preview || !preview.validHeader) return;
     const validRows: UpsertGroupRequest[] = preview.rows
       .filter((r) => r.status === 'VALID')
@@ -79,7 +79,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
         notes: r.notes,
       }));
     if (validRows.length === 0) return;
-    onConfirmImport(validRows);
+    await onConfirmImport(validRows);
     onClose();
   };
 

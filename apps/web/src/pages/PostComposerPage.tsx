@@ -10,6 +10,8 @@ import {
 import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { demoMediaStorage } from '../services/mediaStorage';
+import { apiClient } from '../services/apiClient';
+import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
 import type {
   FacebookGroup,
@@ -33,6 +35,7 @@ import {
 } from '../utils/validation';
 
 export const PostComposerPage: React.FC = () => {
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const navigate = useNavigate();
   const {
     currentUser,
@@ -253,6 +256,12 @@ export const PostComposerPage: React.FC = () => {
         continue;
       }
       const mediaId = generateId();
+      if (!IS_DEMO_MODE) {
+        try { setUploadProgress(0); const uploaded = await apiClient.upload(file, setUploadProgress); nextItems.push({ ...uploaded, sortOrder: currentMedia.length + nextItems.length }); }
+        catch (error) { addToast('error', 'Tải tệp thất bại', (error as Error).message); }
+        finally { setUploadProgress(null); }
+        continue;
+      }
       await demoMediaStorage.saveMediaBlob(mediaId, file, {
         mimeType: file.type,
         originalName: file.name,
@@ -271,34 +280,34 @@ export const PostComposerPage: React.FC = () => {
     }
 
     if (nextItems.length > 0) {
-      updateDraftSlot(activeSlotNumber, {
+      await updateDraftSlot(activeSlotNumber, {
         media: [...currentMedia, ...nextItems],
       });
     }
   };
 
-  const handleRemoveMedia = (mediaId: string) => {
+  const handleRemoveMedia = async (mediaId: string) => {
     if (!activeDraft) return;
     const nextMedia = activeDraft.media.filter((m) => m.id !== mediaId);
     // mockAppService checks isMediaReferenced() across all drafts, saved posts, and task snapshots
     // before deleting the underlying blob from demoMediaStorage.
-    updateDraftSlot(activeSlotNumber, { media: nextMedia });
+    await updateDraftSlot(activeSlotNumber, { media: nextMedia });
   };
 
-  const handleReorderMedia = (index: number, direction: -1 | 1) => {
+  const handleReorderMedia = async (index: number, direction: -1 | 1) => {
     if (!activeDraft) return;
     const nextIndex = index + direction;
     if (nextIndex < 0 || nextIndex >= activeDraft.media.length) return;
     const copy = [...activeDraft.media];
     const [moved] = copy.splice(index, 1);
     copy.splice(nextIndex, 0, moved);
-    updateDraftSlot(activeSlotNumber, { media: copy });
+    await updateDraftSlot(activeSlotNumber, { media: copy });
   };
 
-  const handleSaveTemplate = (e: React.FormEvent) => {
+  const handleSaveTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeDraft) return;
-    const res = savePostTemplate({
+    const res = await savePostTemplate({
       savedName: templateName,
       content: activeDraft.content,
       linkUrl: activeDraft.linkUrl,
@@ -313,12 +322,13 @@ export const PostComposerPage: React.FC = () => {
     setSaveTemplateOpen(false);
   };
 
-  const handleLoadSavedPost = (saved: Post) => {
-    updateDraftSlot(activeSlotNumber, {
+  const handleLoadSavedPost = async (saved: Post) => {
+    const result = await updateDraftSlot(activeSlotNumber, {
       content: saved.content,
       linkUrl: saved.linkUrl,
       media: saved.media,
     });
+    if (!result.ok) { addToast('error', 'Chưa tải được bài mẫu', result.error); return; }
     if (activeDraft && !selectedDraftIds.includes(activeDraft.id)) {
       setSelectedDraftIds((prev) => [...prev, activeDraft.id]);
     }
@@ -552,8 +562,8 @@ export const PostComposerPage: React.FC = () => {
     setConfirmModalOpen(true);
   };
 
-  const handleConfirmCreateTask = (finalPairs: PreviewPublishPair[]) => {
-    const res = createTask({
+  const handleConfirmCreateTask = async (finalPairs: PreviewPublishPair[]) => {
+    const res = await createTask({
       facebookAccountId: selectedAccount?.id ?? null,
       targetType,
       executionMode: targetType === 'GROUP' ? 'MANUAL_GROUP' : 'META_PAGE_API',
@@ -600,6 +610,8 @@ export const PostComposerPage: React.FC = () => {
     filteredGroups.length > 0 && filteredGroups.every((g) => selectedGroupIds.includes(g.id));
 
   return (
+    <>
+    {uploadProgress !== null && <div role="status" className="fixed bottom-4 right-4 z-[100] rounded-lg bg-slate-900 px-4 py-2 text-xs text-white">Đang tải tệp: {uploadProgress}%</div>}
     <div className="space-y-4">
       {/* Expired / Inactive Subscription Guard Banner */}
       {!usageSummary.isActive && (
@@ -819,7 +831,7 @@ export const PostComposerPage: React.FC = () => {
                       <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-100">
                         <button
                           type="button"
-                          onClick={() => deleteSavedPost(sp.id)}
+                          onClick={async () => await deleteSavedPost(sp.id)}
                           className="h-7 px-2 rounded text-[11px] font-medium text-rose-600 hover:bg-rose-50"
                         >
                           Xóa
@@ -930,8 +942,8 @@ export const PostComposerPage: React.FC = () => {
                   id="draft-content"
                   rows={6}
                   value={activeDraft.content}
-                  onChange={(e) =>
-                    updateDraftSlot(activeSlotNumber, { content: e.target.value })
+                  onChange={async (e) =>
+                    await updateDraftSlot(activeSlotNumber, { content: e.target.value })
                   }
                   placeholder="Nhập nội dung bài viết Facebook của bạn tại đây..."
                   className="w-full p-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 resize-y"
@@ -951,8 +963,8 @@ export const PostComposerPage: React.FC = () => {
                   id="draft-link"
                   type="url"
                   value={activeDraft.linkUrl ?? ''}
-                  onChange={(e) =>
-                    updateDraftSlot(activeSlotNumber, {
+                  onChange={async (e) =>
+                    await updateDraftSlot(activeSlotNumber, {
                       linkUrl: e.target.value || null,
                     })
                   }
@@ -1525,8 +1537,8 @@ export const PostComposerPage: React.FC = () => {
         open={groupModalOpen}
         editingGroup={editingGroup}
         onClose={() => setGroupModalOpen(false)}
-        onSubmit={(req, editingId) => {
-          const res = editingId ? updateGroup(editingId, req) : createGroup(req);
+        onSubmit={async (req, editingId) => {
+          const res = editingId ? await updateGroup(editingId, req) : await createGroup(req);
           if (res.ok) {
             addToast(
               'success',
@@ -1542,8 +1554,8 @@ export const PostComposerPage: React.FC = () => {
         open={csvModalOpen}
         existingGroups={groups}
         onClose={() => setCsvModalOpen(false)}
-        onConfirmImport={(rows) => {
-          const res = importGroups(rows);
+        onConfirmImport={async (rows) => {
+          const res = await importGroups(rows);
           if (res.ok && res.data) {
             addToast(
               'success',
@@ -1561,10 +1573,10 @@ export const PostComposerPage: React.FC = () => {
         editingCollection={editingCollection}
         selectedGroupCount={selectedGroupIds.length}
         onClose={() => setCollectionModalOpen(false)}
-        onSubmit={(name, editingId) => {
+        onSubmit={async (name, editingId) => {
           const res = editingId
-            ? renameCollection(editingId, name)
-            : createCollection(name, selectedGroupIds);
+            ? await renameCollection(editingId, name)
+            : await createCollection(name, selectedGroupIds);
           if (res.ok) {
             addToast(
               'success',
@@ -1593,9 +1605,9 @@ export const PostComposerPage: React.FC = () => {
         description={`Xóa "${deletingGroup?.groupName ?? ''}" chỉ xóa khỏi danh sách quản lý trong công cụ này, KHÔNG tự động rời nhóm Facebook của bạn.`}
         confirmLabel="Xóa khỏi công cụ"
         onCancel={() => setDeletingGroup(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (deletingGroup) {
-            deleteGroup(deletingGroup.id);
+            await deleteGroup(deletingGroup.id);
             addToast('info', 'Đã xóa nhóm khỏi danh sách', deletingGroup.groupName);
           }
           setDeletingGroup(null);
@@ -1608,9 +1620,9 @@ export const PostComposerPage: React.FC = () => {
         description={`Xóa bộ sưu tập "${deletingCollection?.name ?? ''}" sẽ KHÔNG xóa các nhóm Facebook nằm bên trong bộ sưu tập này.`}
         confirmLabel="Xóa bộ sưu tập"
         onCancel={() => setDeletingCollection(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (deletingCollection) {
-            deleteCollection(deletingCollection.id);
+            await deleteCollection(deletingCollection.id);
             if (activeCollectionId === deletingCollection.id) setActiveCollectionId('ALL');
             addToast('info', 'Đã xóa bộ sưu tập', deletingCollection.name);
           }
@@ -1624,12 +1636,13 @@ export const PostComposerPage: React.FC = () => {
         description="Nội dung văn bản, liên kết và tệp media đang soạn trong khung bài nháp này sẽ bị xóa."
         confirmLabel="Xóa trắng"
         onCancel={() => setResetSlotConfirmOpen(false)}
-        onConfirm={() => {
-          resetDraftSlot(activeSlotNumber);
+        onConfirm={async () => {
+          await resetDraftSlot(activeSlotNumber);
           setResetSlotConfirmOpen(false);
           addToast('info', `Đã xóa trắng Bài nháp #${activeSlotNumber}`);
         }}
       />
     </div>
+    </>
   );
 };

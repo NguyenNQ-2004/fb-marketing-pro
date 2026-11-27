@@ -1,0 +1,8 @@
+FROM node:24-bookworm-slim AS compile
+RUN npm install --global bun@1.4.5
+WORKDIR /app
+COPY . .
+RUN bun install --frozen-lockfile
+RUN bun run build:extension
+FROM scratch AS package
+COPY --from=compile /app/apps/extension/dist /

@@ -143,7 +143,7 @@ test('DB-25: implemented scoped Prisma query returns only requested user posts/m
 });
 test('DB-26: migrations applied and exactly 19 application tables exist', async () => {
   const rows=(await pool.query('SELECT migration_name,finished_at FROM _prisma_migrations WHERE rolled_back_at IS NULL')).rows;
-  assert.equal(rows.length,2);assert(rows.every(r=>r.finished_at));
+  assert.deepEqual(rows.map(r=>r.migration_name).sort(),['202611270001_initial','202611270002_integrity','202611270003_session_family','202611270004_queue_lease','202611270005_integrations']);assert(rows.every(r=>r.finished_at));
   assert.equal((await pool.query("SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name <> '_prisma_migrations'")).rows[0].n,19);
 });
 test('DB-27: every custom CHECK, partial index and trigger exists', async () => {

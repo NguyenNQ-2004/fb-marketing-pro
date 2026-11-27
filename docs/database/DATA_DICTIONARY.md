@@ -330,3 +330,11 @@ UI mapping: Admin audit projection.
 | entityId | entity_id | Uuid | yes | none | - | Related entity UUID; see foreign key inventory | PRIVATE / owner or authorized Admin DTO |
 | metadata | metadata | JsonB | no | "{}" | - | Allowlisted audit context; exclude secrets | PRIVATE / owner or authorized Admin DTO |
 | createdAt | created_at | Timestamptz(3) | no | now() | audit_logs_actor_user_id_created_at_idx | Absolute UTC event timestamp | PRIVATE / owner or authorized Admin DTO |
+
+## Phase 03 technical addition
+
+AuthSession.familyId -> auth_sessions.family_id: UUID, NOT NULL, default gen_random_uuid(), internal-only refresh lineage identifier. Indexed with user_id; never exposed to UI. Rotation retains this identifier across replacement sessions so replay can revoke only the affected device family. See migration 202611270003_session_family and docs/backend/AUTHENTICATION.md.
+
+## Full-stack technical additions (unapplied, not verified)
+
+004 adds nullable publishing_task_items.lease_owner (text), lease_expires_at and lease_heartbeat_at (timestamptz(3)) for worker fencing/recovery; progress remains derived. 005 adds META_OAUTH_STATE purpose and extension_devices.token_expires_at (timestamptz(3), default now()+30 days). Nineteen tables retained. No migration executed.

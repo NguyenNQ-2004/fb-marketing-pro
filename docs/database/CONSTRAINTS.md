@@ -199,3 +199,11 @@ Unique email supports normalized login. Account user/status supports account lis
 ## Backend-only rules
 
 See CONTRACT_AUDIT and TEST_REPORT deferred specifications. Authentication/authorization, quota locking, plan-change policy, content/media readiness, task aggregate state, transition guards, live Meta permission validation and payment webhook verification require services/transactions. Database shape constraints do not provide those services. Partial indexes, triggers and CHECK constraints are not fully represented by Prisma; db:drift checks Prisma-visible structure only. DB-27 checks custom object presence; behavior tests cover integrity and concurrency.
+
+## Phase 03 incremental migration
+
+202611270003_session_family adds auth_sessions.family_id UUID NOT NULL DEFAULT gen_random_uuid() and index auth_sessions_user_id_family_id_idx on (user_id, family_id). No existing constraint is removed or weakened; the catalog inventory above records the Phase 02 baseline. No new table is introduced.
+
+## Queue/device additions (not applied or verified)
+
+004 adds partial items_expired_lease index for PROCESSING items and lease_shape CHECK (owner/expiry both null or both nonnull). Conditional updates and task/user locks fence worker results. 005 adds purpose-specific OAuth state and bounded device expiry checked per request. Existing checks/triggers/history protections retained. DB-26 expects all five migration names. Above catalogs remain historical Phase 02 evidence.

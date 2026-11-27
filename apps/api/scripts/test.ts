@@ -1,0 +1,10 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { loadRootEnv, assertTestDatabase } from '../../../packages/database/src/environment.ts';
+loadRootEnv();
+const url = assertTestDatabase(process.env.TEST_DATABASE_URL);
+const env = { ...process.env, DATABASE_URL: url, NODE_ENV: 'test' };
+const cwd = fileURLToPath(new URL('../', import.meta.url));
+const result = spawnSync('node', ['--import', 'tsx', '--test', 'tests/auth.test.ts'], { cwd, env, stdio: 'inherit' });
+if (result.error) throw result.error;
+process.exit(result.status ?? 1);

@@ -54,8 +54,8 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     ...(isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: 'admin_panel_settings' }] : []),
   ];
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     addToast('info', 'Đã đăng xuất', 'Phiên làm việc hiện tại đã được xóa.');
     navigate('/login', { replace: true });
   };

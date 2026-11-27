@@ -66,8 +66,8 @@ export const AccountsPage: React.FC = () => {
 
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
 
-  const handleRefreshAccount = (acc: FacebookAccount) => {
-    const res = refreshAccountStatus(acc.id);
+  const handleRefreshAccount = async (acc: FacebookAccount) => {
+    const res = await refreshAccountStatus(acc.id);
     if (!res.ok || !res.data) {
       addToast('error', 'Không thể kiểm tra trạng thái', res.error);
       return;
@@ -82,8 +82,8 @@ export const AccountsPage: React.FC = () => {
     );
   };
 
-  const handleSyncPages = (acc: FacebookAccount) => {
-    const res = syncPages(acc.id);
+  const handleSyncPages = async (acc: FacebookAccount) => {
+    const res = await syncPages(acc.id);
     if (!res.ok || !res.data) {
       addToast('error', 'Không thể đồng bộ Fanpage', res.error);
       return;
@@ -91,8 +91,8 @@ export const AccountsPage: React.FC = () => {
     addToast('info', 'Kiểm tra Fanpage hoàn tất', res.data.message);
   };
 
-  const handleCheckDevice = (deviceId: string, deviceName: string) => {
-    const res = checkDeviceConnection(deviceId);
+  const handleCheckDevice = async (deviceId: string, deviceName: string) => {
+    const res = await checkDeviceConnection(deviceId);
     if (!res.ok) {
       addToast('error', 'Không thể kiểm tra kết nối', res.error);
       return;
@@ -392,9 +392,9 @@ export const AccountsPage: React.FC = () => {
         description={`Hồ sơ "${disconnectTarget?.displayName ?? ''}" sẽ chuyển sang trạng thái Đã ngắt kết nối (DISCONNECTED) và vẫn giữ lại lịch sử các tác vụ cũ.`}
         confirmLabel="Ngắt kết nối"
         onCancel={() => setDisconnectTarget(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (disconnectTarget) {
-            const res = disconnectAccount(disconnectTarget.id);
+            const res = await disconnectAccount(disconnectTarget.id);
             if (!res.ok) {
               addToast('error', 'Không thể ngắt kết nối', res.error);
             } else {
@@ -411,9 +411,9 @@ export const AccountsPage: React.FC = () => {
         description={`Thiết bị "${revokeTarget?.deviceName ?? ''}" sẽ chuyển sang trạng thái Đã thu hồi (REVOKED) và không thể kết nối lại bằng phiên cũ.`}
         confirmLabel="Thu hồi thiết bị"
         onCancel={() => setRevokeTarget(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (revokeTarget) {
-            const res = revokeDevice(revokeTarget.id);
+            const res = await revokeDevice(revokeTarget.id);
             if (!res.ok) {
               addToast('error', 'Không thể thu hồi thiết bị', res.error);
             } else {

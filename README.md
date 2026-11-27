@@ -1,63 +1,44 @@
-# FB POST PRO — fb-marketing-pro
+# FB POST PRO
 
-Công cụ thương mại hỗ trợ soạn nội dung và điều phối lịch đăng Facebook. Frontend V3 dùng React, TypeScript, Vite và Tailwind; hiện vẫn chạy bằng `MockAppService`, localStorage và IndexedDB. Phase 02 bổ sung nền tảng PostgreSQL/Prisma phía server, chưa kết nối frontend với database hay triển khai API xác thực, Meta API, thanh toán hoặc Extension runtime.
+Facebook publishing SaaS built on the accepted React TypeScript Frontend V3 and PostgreSQL 17.12 / Prisma 7.10.1 foundation. Full-stack source includes Express APIs, a PostgreSQL task worker and a Manifest V3 companion. **New implementation is IMPLEMENTED_NOT_TESTED.** No test, lint, typecheck, build, migration or CI has been run for these changes under the owner's manual-test-only instruction.
 
-Frontend chính thức lấy từ [GIAODIENTOOLFB](https://github.com/NguyenNQ-2004/GIAODIENTOOLFB), branch `main`, baseline `c8f508a6be903d717dbd3506f9a7df99168c13db`. Mã nguồn được import trực tiếp, không dùng submodule hay cần clone repository nguồn khi chạy.
+The approved layout and 13 screens remain the UI baseline. MANUAL_GROUP prepares content for the user to post and confirm. META_PAGE_API uses official Meta permissions. Copying content or opening a group never marks a post successful.
 
-```text
-apps/web/                       React Frontend V3, assets, contracts và tests
-packages/database/              Prisma schema, migrations, client, seed và tests PostgreSQL
-docs/database/                  Audit, ERD, dictionary, constraints và hướng dẫn vận hành
-docs/frontend/                  Tài liệu nguồn được bảo toàn
-docs/design/archive/stitch-v1/   HTML Stitch cũ, chỉ dùng tham khảo
-docs/FRONTEND_IMPORT.md          Nguồn import, manifest và kết quả kiểm tra
-AGENTS.md                       Quy tắc phát triển
-ROADMAP.md                      Phase 01–10
-bun.lock                        Lockfile duy nhất của workspace
-```
+## Workspace
 
-Yêu cầu: **Node.js >=22.12** (đã kiểm tra với 24.14.1), **Bun 1.4.5**. Chạy lệnh từ root repository:
+| Path | Purpose |
+|---|---|
+| apps/web | React/Vite frontend; isolated DEMO or real asynchronous API facade |
+| apps/api | Express auth, tenant-owned business APIs, S3/Meta/payment adapters |
+| apps/worker | PostgreSQL queue, fenced leases, schedule and recovery |
+| apps/extension | MV3 background worker and 385 × 560 popup |
+| packages/database | Sole Prisma schema/client, 19 tables and additive migrations |
+| packages/shared | Canonical DTOs, validation, transitions and progress |
+| infrastructure | Dockerfiles, Compose production template and Nginx configs |
+| scripts | Explicit initial Admin bootstrap and orphan-media cleanup |
 
-```sh
-bun install --frozen-lockfile
-bun run dev:web
-bun run typecheck:web
-bun run test:web
-```
+Use Node >=22.12 (containers use Node 24), Bun 1.4.5 and root bun.lock only. Install with `bun install --frozen-lockfile`; generate Prisma Client with `bun run db:generate`. These commands do not apply migrations.
 
-Development server: `http://localhost:3000`. DEMO được bật mặc định khi phát triển; màn hình `/login` có tài khoản mẫu khách hàng Pro, hết hạn và Admin. Không nhập mật khẩu hay thông tin Facebook thật. Dữ liệu mô phỏng lưu riêng trên trình duyệt; blob media lưu trong IndexedDB.
+## Local setup
 
-Để build bản **DEMO**, bật cờ rõ ràng. PowerShell:
+1. Copy .env.example to .env. Supply local DB password, random JWT secret and a separately generated 32-byte base64 encryption key. Keep secrets outside Git. Use API_HOST=127.0.0.1 for host development.
+2. Copy apps/web/.env.example to apps/web/.env.local. Set VITE_DEMO_MODE=false and VITE_API_BASE_URL=/api for API mode. Vite proxies /api to port 4000. Explicit true opts into browser DEMO; sample credentials are not real backend logins.
+3. When authorized to operate local data, `bun run db:up` starts only loopback-bound dev/test databases; `bun run db:migrate:deploy` applies migrations to guarded local dev DB. Seed requires ALLOW_DEMO_SEED=true and never belongs in production.
+4. Start separately: `bun run dev:api`, `bun run dev:worker`, `bun run dev:web`. On Windows set WORKER_HEARTBEAT_FILE to a file in an existing writable temporary directory.
+5. Alternatively configure MinIO image/credentials and a private bucket, then `bun run dev` starts the local app Compose profile. Docker build commands are declared for later use; no images were built in this delivery. Apply migrations from the host through the guarded local URL before using containers.
+6. Register a user. No paid trial is invented. Use the explicit initial Admin bootstrap in the deployment guide, create plans through Admin and activate subscriptions by an approved grant or verified/allowed payment confirmation.
 
-```powershell
-$env:VITE_DEMO_MODE = 'true'
-bun run build:web
-Remove-Item Env:VITE_DEMO_MODE
-```
+Capture email mode records bounded in-process messages for an injected development harness. It does not send email or expose tokens through an API/log. Configure SMTP for real verification/reset delivery. Production requires authenticated TLS SMTP, HTTPS and Secure cookies.
 
-Trên POSIX: `VITE_DEMO_MODE=true bun run build:web`. Có thể sao chép `apps/web/.env.example` thành `apps/web/.env.local` để cấu hình cục bộ. Vite đọc env trong `apps/web/`, không phải env cấp root. Bundle xuất tại `apps/web/dist/`; không commit bundle.
+Build/test/typecheck scripts are declared for later use. **Do not execute verification without a separate owner request.** CI is workflow_dispatch only; branch protection is unchanged.
 
-Build bị chặn khi thiếu `VITE_DEMO_MODE=true` hoặc đặt `false`: backend xác thực thật chưa có. Cờ `false` của prototype chỉ ẩn một số điều khiển DEMO, không biến mock thành xác thực an toàn. Không triển khai bundle DEMO như sản phẩm thương mại. Không có secrets nào được phép đưa vào biến `VITE_*`.
+## Documentation
 
-Đã tích hợp 13 màn hình: 4 Customer (`/post`, `/dashboard`, `/accounts`, `/pricing`), 4 Authentication (`/login`, `/register`, `/forgot-password`, `/reset-password`), 4 tab Admin tại `/admin`, và `/extension-preview` trong DEMO. Giữ nguyên 10 tab soạn bài, gán đích từng bài, CSV, bộ sưu tập nhóm, snapshots, tiến trình tác vụ, subscription và quản lý thiết bị trong mock.
+- [Implementation status](IMPLEMENTATION_STATUS.md), [roadmap](ROADMAP.md), [open decisions](OPEN_QUESTIONS.md).
+- [API contract](docs/backend/API_CONTRACT.md), [security](docs/backend/SECURITY.md), [verification status](docs/backend/TEST_REPORT.md).
+- [Deployment, configuration, backup and rollback](docs/DEPLOYMENT.md), [extension installation](docs/EXTENSION.md).
+- [Frontend contract](docs/frontend/DATA_CONTRACT.md), [API mapping](docs/frontend/API_MAPPING.md), [task state machine](docs/frontend/TASK_STATE_MACHINE.md).
+- [Database dictionary](docs/database/DATA_DICTIONARY.md), [constraints](docs/database/CONSTRAINTS.md), [historical test report](docs/database/TEST_REPORT.md).
+- [Frontend provenance](docs/FRONTEND_IMPORT.md): NguyenNQ-2004/GIAODIENTOOLFB c8f508a6be903d717dbd3506f9a7df99168c13db.
 
-Kiến trúc frontend: components/pages → AppContext với `useSyncExternalStore` → service contracts/MockAppService → localStorage + IndexedDB media. Database package phía server dùng Prisma 7.10.1, pg adapter và PostgreSQL 17.12; browser không import Prisma. Backend API và Extension runtime chưa triển khai.
-
-Nền tảng database gồm 19 bảng logic, 17 enums, migrations SQL, ownership constraints, snapshot preservation và seed DEMO. Cần Docker Compose v2 để chạy PostgreSQL local thông thường. Sao chép `.env.example` thành `.env`, chọn mật khẩu local và cập nhật cả hai URL trước khi chạy:
-
-```sh
-bun run db:up
-bun run db:validate
-bun run db:generate
-bun run db:migrate:deploy
-bun run db:migrate:status
-bun run db:test
-bun run typecheck:database
-bun run db:drift
-```
-
-Seed chỉ chạy khi bật `ALLOW_DEMO_SEED=true` rõ ràng trên database local dev/test. `db:down` giữ named volumes. Không có lệnh reset hoặc production deployment. Xem [Database README](packages/database/README.md), [Contract Audit](docs/database/CONTRACT_AUDIT.md), [ERD](docs/database/ERD.md), [Data Dictionary](docs/database/DATA_DICTIONARY.md), [Migration Guide](docs/database/MIGRATION_GUIDE.md), [Backup/Restore](docs/database/BACKUP_RESTORE.md) và [kết quả kiểm thử Phase 02](docs/database/TEST_REPORT.md).
-
-Tham chiếu [Data Contract](docs/frontend/DATA_CONTRACT.md) cho 19 bảng logic, [API Mapping](docs/frontend/API_MAPPING.md), [Actions](docs/frontend/ACTIONS.md), [Screen Mapping](docs/frontend/SCREEN_MAPPING.md) và [Task State Machine](docs/frontend/TASK_STATE_MACHINE.md). Tài liệu nguồn giữ nguyên đường dẫn cũ để đối chiếu: `src/` nay là `apps/web/src/`, `docs/` nay là `docs/frontend/`, `design/` nay là `docs/design/archive/stitch-v1/`.
-
-Phase 01 đã được chủ dự án nghiệm thu và merge qua PR #1. Phase 02 được gửi review riêng; chỉ bắt đầu Phase 03 (authentication/authorization) sau khi nghiệm thu. Các phase API thật, scheduler, Chrome Extension MV3, thanh toán, bảo mật và deployment vẫn là công việc tương lai; xem [ROADMAP.md](ROADMAP.md).
+No production infrastructure has been provisioned or deployed. External integrations require owner configuration and acceptance.

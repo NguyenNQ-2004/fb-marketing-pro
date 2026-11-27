@@ -36,6 +36,85 @@ services:
       timeout: 5s
       retries: 15
     restart: unless-stopped
+  object-storage:
+    profiles: [app]
+    image: ${MINIO_IMAGE:-configuration-required}
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    ports: ['127.0.0.1:9000:9000', '127.0.0.1:9001:9001']
+    volumes: [media_dev:/data]
+    networks: [app]
+    restart: unless-stopped
+  api:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.server
+      args: {SERVICE: api}
+    env_file: .env
+    environment:
+      NODE_ENV: development
+      API_HOST: 0.0.0.0
+      TRUST_PROXY_HOPS: 1
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fb_post_pro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fb_post_pro_dev}
+      S3_ENDPOINT: http://object-storage:9000
+      S3_SIGNING_ENDPOINT: http://localhost:9000
+    networks: [default, app]
+    depends_on:
+      postgres: {condition: service_healthy}
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+  worker:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.server
+      args: {SERVICE: worker}
+    env_file: .env
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fb_post_pro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fb_post_pro_dev}
+      S3_ENDPOINT: http://object-storage:9000
+      S3_SIGNING_ENDPOINT: http://localhost:9000
+    networks: [default, app]
+    depends_on:
+      postgres: {condition: service_healthy}
+    init: true
+    stop_grace_period: 90s
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('fs').statSync('/tmp/fb-worker-heartbeat');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+  web:
+    profiles: [app]
+    build: {context: ., dockerfile: infrastructure/Dockerfile.web}
+    networks: [app]
+    restart: unless-stopped
+  nginx:
+    profiles: [app]
+    image: nginx:1.28-alpine
+    ports: ['127.0.0.1:3000:80']
+    volumes: ['./infrastructure/nginx/dev.conf:/etc/nginx/conf.d/default.conf:ro']
+    networks: [app]
+    depends_on: [api, web]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1/healthz || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  app:
 volumes:
   postgres_dev:
   postgres_test:
+  media_dev:

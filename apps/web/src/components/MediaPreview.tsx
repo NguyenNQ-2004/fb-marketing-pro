@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { demoMediaStorage } from '../services/mediaStorage';
+import { IS_DEMO_MODE } from '../config/demoConfig';
+import { MediaService } from '../services/domainServices';
 import type { MediaAttachment } from '../types/domain';
 
 interface MediaPreviewProps {
@@ -17,13 +19,14 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
 }) => {
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const renewed = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
+    renewed.current = false;
 
-    demoMediaStorage
-      .getMediaPreviewUrl(media.id)
+    (IS_DEMO_MODE ? demoMediaStorage.getMediaPreviewUrl(media.id) : media.previewUrl ? Promise.resolve(media.previewUrl) : MediaService.signed(media.id).then(result => result.url as string))
       .then((url) => {
         if (cancelled) return;
         if (url) {
@@ -47,7 +50,14 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [media.id, media.previewUrl]);
+  }, [media.id, media.status, IS_DEMO_MODE ? media.previewUrl : Boolean(media.previewUrl)]);
+
+  const refreshPreview = async () => {
+    if (IS_DEMO_MODE || renewed.current) { setStatus('unavailable'); return; }
+    renewed.current = true;
+    try { const result = await MediaService.signed(media.id); if (result.url === resolvedUrl) { setStatus('unavailable'); return; } setResolvedUrl(result.url); setStatus('ready'); }
+    catch { setStatus('unavailable'); }
+  };
 
   if (status === 'loading') {
     return (
@@ -75,6 +85,7 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
         controls
         className={className}
         preload="metadata"
+        onError={() => void refreshPreview()}
       />
     );
   }
@@ -84,7 +95,7 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
       src={resolvedUrl}
       alt={media.originalName}
       className={className}
-      onError={() => setStatus('unavailable')}
+      onError={() => void refreshPreview()}
     />
   );
 };

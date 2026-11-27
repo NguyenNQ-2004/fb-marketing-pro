@@ -85,14 +85,14 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
     setRescheduleOpen(true);
   };
 
-  const handleSubmitReschedule = (e: React.FormEvent) => {
+  const handleSubmitReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextIso = vietnamDatetimeLocalToIso(rescheduleLocal);
     if (!nextIso) {
       addToast('error', 'Thời gian lịch mới không hợp lệ.');
       return;
     }
-    const res = rescheduleTask({ taskId: task.id, scheduledAt: nextIso });
+    const res = await rescheduleTask({ taskId: task.id, scheduledAt: nextIso });
     if (!res.ok) {
       addToast('error', 'Không thể đổi lịch tác vụ', res.error);
       return;
@@ -108,10 +108,10 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
     setErrorMessage(item.errorMessage ?? '');
   };
 
-  const handleSubmitItemConfirmation = (e: React.FormEvent) => {
+  const handleSubmitItemConfirmation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmingItem) return;
-    const res = confirmTaskItem({
+    const res = await confirmTaskItem({
       taskId: task.id,
       itemId: confirmingItem.id,
       status: itemOutcome,
@@ -242,9 +242,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                 schedule
               </span>
               <span>
-                Tác vụ này đã quá thời điểm hẹn giờ nhưng chưa được backend scheduler kích hoạt (chế độ
-                DEMO không có cron server chạy nền). Bạn có thể đổi lịch mới hoặc kích hoạt mô phỏng bên
-                dưới.
+                {IS_DEMO_MODE ? 'Tác vụ đã quá giờ hẹn. DEMO không có scheduler chạy nền; bạn có thể đổi lịch hoặc kích hoạt mô phỏng bên dưới.' : 'Tác vụ đã quá giờ hẹn và đang chờ worker xử lý. Kiểm tra kết nối worker hoặc đổi lịch nếu cần.'}
               </span>
             </div>
           )}
@@ -264,8 +262,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {IS_DEMO_MODE && task.status === 'SCHEDULED' && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = triggerDueScheduledTaskDemo(task.id);
+                onClick={async () => {
+                  const res = await triggerDueScheduledTaskDemo(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể kích hoạt lịch (DEMO)', res.error);
                     return;
@@ -285,8 +283,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {canPauseTask(task) && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = pauseTask(task.id);
+                onClick={async () => {
+                  const res = await pauseTask(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể tạm dừng', res.error);
                     return;
@@ -302,8 +300,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {canResumeTask(task) && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = resumeTask(task.id);
+                onClick={async () => {
+                  const res = await resumeTask(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể tiếp tục tác vụ', res.error);
                     return;
@@ -319,8 +317,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {progress.failed > 0 && task.status !== 'PAUSED' && task.status !== 'CANCELLED' && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = retryFailedItems(task.id);
+                onClick={async () => {
+                  const res = await retryFailedItems(task.id);
                   if (res.ok) {
                     addToast(
                       'success',
@@ -447,8 +445,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                       {canRetryItem(task, item) && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const res = retryTaskItem(task.id, item.id);
+                          onClick={async () => {
+                            const res = await retryTaskItem(task.id, item.id);
                             if (res.ok) {
                               addToast('success', 'Đã đưa mục vào thử lại', item.destinationNameSnapshot);
                             } else {
@@ -641,8 +639,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
         description="Các mục chưa xử lý sẽ chuyển sang Đã hủy; mục đang xử lý dở sẽ chuyển sang Cần kiểm tra; các mục đã thành công hoặc thất bại trước đó sẽ được giữ nguyên lịch sử."
         confirmLabel="Xác nhận hủy tác vụ"
         onCancel={() => setConfirmCancelOpen(false)}
-        onConfirm={() => {
-          const res = cancelTask(task.id);
+        onConfirm={async () => {
+          const res = await cancelTask(task.id);
           setConfirmCancelOpen(false);
           if (!res.ok) {
             addToast('error', 'Không thể hủy tác vụ', res.error);

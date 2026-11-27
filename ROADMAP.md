@@ -1,16 +1,19 @@
-# FB POST PRO roadmap
+# FB POST PRO delivery roadmap
 
-Only completed work is checked. Phase 01 imports the approved prototype; it does not make the product production ready.
+Owner workflow: **FULL IMPLEMENTATION — MANUAL TEST ONLY**. No further phase approval gates. This tracks source delivery, not production readiness.
 
-- [x] PHASE 01 — Import Frontend V3 & Monorepo Integration. Owner accepted; PR #1 merged at `496a4a311e967bd4889dd4d6f3a9db43256b1aea`. See `docs/FRONTEND_IMPORT.md` for import results.
-- [ ] PHASE 02 — PostgreSQL, Prisma Schema & Database Migration. Database foundation implemented and tested locally; owner acceptance pending. See `docs/database/TEST_REPORT.md` for actual checks, CI status and limitations.
-- [ ] PHASE 03 — Authentication, Authorization & Data Isolation.
-- [ ] PHASE 04 — Backend API Contracts & Core Business Logic.
-- [ ] PHASE 05 — Frontend API Integration.
-- [ ] PHASE 06 — Publishing Task Engine & Scheduler.
-- [ ] PHASE 07 — Chrome Extension Manifest V3.
-- [ ] PHASE 08 — Subscription & Payment Integration.
-- [ ] PHASE 09 — Integration Testing, Security & Production Readiness.
-- [ ] PHASE 10 — VPS Deployment, Docker, HTTPS & Release.
+- [x] Accepted Frontend V3 baseline, PR #1 (496a4a3).
+- [x] Accepted PostgreSQL/Prisma 19-table baseline, PR #2 (e623cf1).
+- [x] Express foundation, authentication, authorization and tenant isolation code.
+- [x] Accounts, groups, collections, drafts, saved posts, media and quota APIs.
+- [x] Explicit task pairs, immutable snapshots and shared state machine.
+- [x] PostgreSQL lease worker, scheduled processing and uncertain-outcome recovery.
+- [x] Frontend asynchronous API facade, authentication, autosave and controlled polling.
+- [x] Manifest V3 companion, device pairing, heartbeat and manual confirmation.
+- [x] Subscription/order processing, development payment adapter and controlled Admin actions.
+- [x] Docker/Nginx/HTTPS templates and operator documentation.
+- [ ] Owner-requested verification of new implementation.
+- [ ] Real SMTP, private storage, Meta permissions and chosen payment provider configuration.
+- [ ] Deployment and production acceptance, only after explicit authorization.
 
-The database package is implemented in Phase 02; it is not connected to the frontend. No backend API, production migration/deployment or real extension is implemented. No Phase 03 work has started.
+All new code remains IMPLEMENTED_NOT_TESTED. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for configuration and actual execution history. Checked source items do not mean tests passed.

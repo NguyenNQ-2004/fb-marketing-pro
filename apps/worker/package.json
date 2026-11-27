@@ -1,0 +1,6 @@
+{
+  "name": "@fb-marketing-pro/worker", "private": true, "version": "0.0.0", "type": "module",
+  "scripts": { "dev": "node --import tsx --watch src/server.ts", "build": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js", "start": "node --import tsx dist/server.js" },
+  "dependencies": { "@fb-marketing-pro/database": "workspace:*", "@fb-marketing-pro/shared": "workspace:*", "@fb-marketing-pro/api": "workspace:*", "tsx": "4.23.15" },
+  "devDependencies": { "esbuild": "0.25.12", "@types/node": "22.19.1", "typescript": "7.0.2" }
+}

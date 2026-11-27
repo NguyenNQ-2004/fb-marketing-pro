@@ -30,14 +30,14 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ open, 
 
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (newPassword !== confirmPassword) {
       setError('Mật khẩu xác nhận không khớp.');
       return;
     }
-    const res = changePassword({ currentPassword, newPassword });
+    const res = await changePassword({ currentPassword, newPassword });
     if (!res.ok) {
       setError(res.error ?? 'Không thể đổi mật khẩu.');
       return;

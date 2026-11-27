@@ -13,3 +13,6 @@ test-results/
 Thumbs.db
 packages/database/src/generated/
 *.dump
+infrastructure/certs/
+*.pem
+*.key
