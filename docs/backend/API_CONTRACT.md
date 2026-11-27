@@ -68,3 +68,9 @@ POST /admin/subscriptions accepts userId,planId,billingPeriod,expiresAt,reason (
 ## Worker and side effects
 
 PostgreSQL queue: task/user row locks, SKIP LOCKED task claim, per-item worker owner/90s lease, 15s heartbeat, fenced result commit. Single item concurrency per process; multiple workers serialize task claims. Expired lease becomes NEEDS_REVIEW, never automatic replay. Meta dispatch has 30s per HTTP-call timeout. Explicit retries are restricted to proven pre-dispatch failures; any failure after the dispatch boundary is uncertain. Pause/cancel cannot recall an already-sent provider request; its result is retained as evidence. No endpoint fabricates API confirmation or external IDs.
+
+## Opt-in browser group submission
+
+All routes below use current Device authentication and tenant ownership. POST /extension/items/:id/browser-claim with {} checks active subscription, due MANUAL_GROUP task, unattempted PENDING/WAITING_CONFIRMATION item, account/media readiness and policy-independent technical attachment cap (100 MiB total). It atomically sets PROCESSING with a hashed device/claim lease owner and returns a one-use opaque claim plus the exact immutable destination/content/media payload. POST /extension/items/:id/browser-heartbeat {claim} validates the active device/subscription, task RUNNING and unexpired claim before extending its 90s lease.
+
+POST /extension/items/:id/browser-result {claim,outcome,reason} fences by device/claim/status. outcome NOT_SUBMITTED => FAILED/BROWSER_NOT_SUBMITTED; SUBMITTED or UNKNOWN => NEEDS_REVIEW/BROWSER_RESULT_UNVERIFIED. Reason is an allowlisted code, never arbitrary DOM text or credentials. This endpoint cannot return SUCCESS or pretend to be Meta API confirmation. Generic user confirmation still requires explicit user input after inspection; retry is allowed only for known pre-submit failures. Recovery of expired leases also handles locked users without authorizing new execution.

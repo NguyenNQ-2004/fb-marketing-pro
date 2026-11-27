@@ -15,13 +15,14 @@ async function aggregate(tx:any,taskId:string){const task=await tx.publishingTas
 async function next(){
   // Recovery never retries uncertain external side effects, even after process death.
   const expired=await db.publishingTaskItem.findMany({where:{status:'PROCESSING',leaseExpiresAt:{lt:new Date()}},take:25,select:{id:true,taskId:true,userId:true}});
-  for(const item of expired)await db.$transaction(async tx=>{await lockUser(tx,item.userId);await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${item.taskId}::uuid FOR UPDATE`;const changed=await tx.publishingTaskItem.updateMany({where:{id:item.id,status:'PROCESSING',leaseExpiresAt:{lt:new Date()}},data:{status:'NEEDS_REVIEW',errorCode:'WORKER_LEASE_EXPIRED',errorMessage:'Publication outcome is uncertain; inspect Facebook before any retry.',leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});if(changed.count)await aggregate(tx,item.taskId);});
+  for(const item of expired)await db.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM users WHERE id=${item.userId}::uuid FOR UPDATE`;await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${item.taskId}::uuid FOR UPDATE`;const changed=await tx.publishingTaskItem.updateMany({where:{id:item.id,status:'PROCESSING',leaseExpiresAt:{lt:new Date()}},data:{status:'NEEDS_REVIEW',errorCode:'WORKER_LEASE_EXPIRED',errorMessage:'Publication outcome is uncertain; inspect Facebook before any retry.',leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});if(changed.count)await aggregate(tx,item.taskId);});
   const candidate=await db.publishingTask.findFirst({where:{status:{in:['SCHEDULED','QUEUED','RUNNING']},OR:[{scheduledAt:null},{scheduledAt:{lte:new Date()}}],items:{some:{status:'PENDING'}}},orderBy:{createdAt:'asc'},select:{id:true,userId:true}});if(!candidate)return;
   const claimed=await db.$transaction(async tx=>{
     await lockUser(tx,candidate.userId);const locked=await tx.$queryRaw<{id:string}[]>`SELECT id FROM publishing_tasks WHERE id=${candidate.id}::uuid AND status IN ('SCHEDULED','QUEUED','RUNNING') FOR UPDATE SKIP LOCKED`;if(!locked.length)return null;
     const task=await tx.publishingTask.findUniqueOrThrow({where:{id:candidate.id},include:taskInclude});if(task.scheduledAt&&task.scheduledAt>new Date())return null;
     try{await activePlan(tx,task.userId);}catch{await tx.publishingTaskItem.updateMany({where:{taskId:task.id,status:'PENDING'},data:{status:'FAILED',errorCode:'SUBSCRIPTION_EXPIRED',finishedAt:new Date()}});await aggregate(tx,task.id);return null;}
     if(task.executionMode==='MANUAL_GROUP'){
+      if(task.items.some(item=>item.status==='PROCESSING'))return null;
       if(task.facebookAccountId&&!await tx.facebookAccount.findFirst({where:{id:task.facebookAccountId,userId:task.userId,status:{not:'DISCONNECTED'}}})){
         await tx.publishingTaskItem.updateMany({where:{taskId:task.id,status:'PENDING'},data:{status:'FAILED',errorCode:'ACCOUNT_NOT_AUTHORIZED',finishedAt:new Date()}});await aggregate(tx,task.id);return null;
       }

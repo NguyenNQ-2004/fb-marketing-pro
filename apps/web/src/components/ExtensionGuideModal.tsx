@@ -59,7 +59,7 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
               Hướng dẫn kết nối Chrome Extension (Companion)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Hỗ trợ sao chép nội dung, mở trang nhóm và xác nhận kết quả đăng bài thủ công.
+              Hỗ trợ đăng nhóm qua trình duyệt, sao chép nội dung và kiểm tra kết quả.
             </p>
           </div>
           <button
@@ -78,17 +78,17 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
               Cài đặt tiện ích mở rộng <strong>FB POST PRO Companion</strong> trên trình duyệt Chrome.
             </li>
             <li>
-              Đăng nhập cùng tài khoản dịch vụ FB POST PRO để đồng bộ tác vụ đang chờ xác nhận.
+              Ghép nối tài khoản FB POST PRO để nhận tác vụ; đăng nhập Facebook trong cùng hồ sơ Chrome.
             </li>
             <li>
-              Với mỗi mục đăng nhóm: sao chép nội dung, mở nhóm Facebook, đăng bài trực tiếp và bấm{' '}
+              Với mỗi lượt: chọn Đăng tự động lượt này trong popup hoặc đăng thủ công, kiểm tra bài rồi bấm{' '}
               <strong>Xác nhận kết quả</strong> trên Popup.
             </li>
           </ol>
 
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
             <strong>Cam kết phạm vi hợp lệ:</strong> Extension không đọc cookie Facebook, không lấy
-            token ngầm và không tự động giả lập thao tác gõ phím/bấm nút đăng ẩn.
+            token ngầm hoặc né checkpoint. Đăng tự động chỉ chạy sau khi bạn chọn lượt và cấp quyền.
           </div>
 
           {!IS_DEMO_MODE && <div className="rounded-lg border border-slate-200 p-3 text-xs"><button className="rounded-lg bg-blue-600 px-3 py-2 text-white" type="button" onClick={() => void handleAddDemoDevice({ preventDefault() {} } as React.FormEvent)}>Tạo mã ghép nối dùng một lần</button>{pairingCode && <p className="mt-2 break-all">Mở Extension và dán mã (hết hạn sau 5 phút): <code>{pairingCode}</code></p>}</div>}

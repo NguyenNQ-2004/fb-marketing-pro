@@ -2,7 +2,7 @@
 
 Facebook publishing SaaS built on the accepted React TypeScript Frontend V3 and PostgreSQL 17.12 / Prisma 7.10.1 foundation. Full-stack source includes Express APIs, a PostgreSQL task worker and a Manifest V3 companion. **New implementation is IMPLEMENTED_NOT_TESTED.** No test, lint, typecheck, build, migration or CI has been run for these changes under the owner's manual-test-only instruction.
 
-The approved layout and 13 screens remain the UI baseline. MANUAL_GROUP prepares content for the user to post and confirm. META_PAGE_API uses official Meta permissions. Copying content or opening a group never marks a post successful.
+The approved layout and 13 screens remain the UI baseline. Group tasks support manual posting or an explicitly started extension action that fills content/media and clicks Post in the current Facebook browser session. Browser submission remains NEEDS_REVIEW until the user checks the actual result. META_PAGE_API uses official Meta permissions. Copying, opening a group or clicking Post never fabricates success.
 
 ## Workspace
 
