@@ -1,0 +1,26 @@
+{
+  "name": "@fb-marketing-pro/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": { "browser": "./src/browser.ts", "default": "./src/index.ts" } },
+  "scripts": {
+    "validate": "prisma validate",
+    "generate": "prisma generate",
+    "typecheck": "tsc --noEmit",
+    "seed": "bun run prisma/seed.ts",
+    "test": "bun run scripts/test.ts",
+    "drift": "bun run scripts/drift.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "7.10.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1",
+    "@types/pg": "8.15.6",
+    "@types/node": "22.19.1",
+    "typescript": "7.0.2"
+  }
+}

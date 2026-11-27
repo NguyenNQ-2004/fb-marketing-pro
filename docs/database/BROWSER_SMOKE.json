@@ -1,0 +1,10 @@
+{
+  "adminTabs": 4,
+  "uploadedDraftMediaAfterNavigationAndReload": "PASS",
+  "fonts": {
+    "body": true,
+    "icons": true
+  },
+  "publicAssetHTTP": 200,
+  "issues": []
+}

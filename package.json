@@ -2,12 +2,30 @@
   "name": "fb-marketing-pro",
   "private": true,
   "packageManager": "bun@1.4.5",
-  "engines": { "node": ">=22.12.0", "bun": ">=1.4.5" },
-  "workspaces": ["apps/web"],
+  "engines": {
+    "node": ">=22.12.0",
+    "bun": ">=1.4.5"
+  },
+  "workspaces": [
+    "apps/web",
+    "packages/database"
+  ],
   "scripts": {
     "dev:web": "bun run --cwd apps/web dev",
     "build:web": "bun run --cwd apps/web build",
     "typecheck:web": "bun run --cwd apps/web typecheck",
-    "test:web": "bun run --cwd apps/web test"
+    "test:web": "bun run --cwd apps/web test",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:validate": "bun run --cwd packages/database validate",
+    "db:generate": "bun run --cwd packages/database generate",
+    "db:migrate:dev": "bun run packages/database/scripts/migrate.ts dev",
+    "db:migrate:deploy": "bun run packages/database/scripts/migrate.ts deploy",
+    "db:migrate:status": "bun run packages/database/scripts/migrate.ts status",
+    "db:seed": "bun run --cwd packages/database seed",
+    "db:studio": "bun run packages/database/scripts/migrate.ts studio",
+    "db:test": "bun run --cwd packages/database test",
+    "typecheck:database": "bun run --cwd packages/database typecheck",
+    "db:drift": "bun run --cwd packages/database drift"
   }
 }

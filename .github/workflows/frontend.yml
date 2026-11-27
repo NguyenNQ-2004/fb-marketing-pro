@@ -1,7 +1,7 @@
-name: Frontend
+name: Frontend and Database
 on:
   push:
-    branches: [main, feature/import-frontend-v3]
+    branches: [main, feature/import-frontend-v3, feature/phase-02-database-foundation]
   pull_request:
     branches: [main]
 permissions:
@@ -31,3 +31,41 @@ jobs:
       - run: bun run build:web
         env:
           VITE_DEMO_MODE: 'true'
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-bookworm
+        env:
+          POSTGRES_DB: fb_post_pro_dev
+          POSTGRES_USER: fb_post_pro
+          POSTGRES_PASSWORD: ephemeral_ci_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U fb_post_pro -d fb_post_pro_dev"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://fb_post_pro:ephemeral_ci_only@127.0.0.1:5432/fb_post_pro_dev
+      TEST_DATABASE_URL: postgresql://fb_post_pro:ephemeral_ci_only@127.0.0.1:5432/fb_post_pro_test
+      PGPASSWORD: ephemeral_ci_only
+      ALLOW_DEMO_SEED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - run: bun run db:validate
+      - run: bun run db:generate
+      - run: bun run typecheck:database
+      - name: Create isolated test database
+        run: psql -h 127.0.0.1 -U fb_post_pro -d fb_post_pro_dev -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fb_post_pro_test'
+      - run: bun run db:migrate:deploy
+      - run: bun run db:migrate:status
+      - run: bun run db:seed
+      - run: bun run db:seed
+      - run: bun run db:test
+      - run: bun run db:drift
