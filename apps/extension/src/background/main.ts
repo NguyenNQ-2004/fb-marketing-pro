@@ -3,10 +3,19 @@ import { createBrowserPublisher } from './browserPublisher';
 import { readFacebookGroups } from './groupReader';
 import { readFacebookProfile } from './profileReader';
 import { autoConnect } from './autoConnect';
+import { syncOpenedFacebookProfile } from './autoProfileSync';
+import { syncOpenedFacebookGroups } from './autoGroupSync';
 let queue:Promise<unknown>=Promise.resolve();
 const serial=<T>(fn:()=>Promise<T>)=>{const next=queue.then(fn,fn);queue=next.catch(()=>{});return next;};
 async function api(path:string,method='GET',body?:unknown){const session=await getSession();if(!session)throw Error('Chưa ghép nối thiết bị.');if(new Date(session.expiresAt)<=new Date()){await saveSession(null);throw Error('Phiên thiết bị hết hạn. Hãy ghép nối lại.');}const response=await fetch(session.base+'/extension'+path,{method,headers:{Authorization:`Device ${session.token}`,...(method!=='GET'?{'Content-Type':'application/json','X-CSRF-Protection':'1'}:{})},...(method!=='GET'?{body:JSON.stringify(body??{})}:{})});const result=await response.json();if(!response.ok){if(response.status===401)await saveSession(null);throw Error(result.error?.message??'Không thể kết nối API.');}return result.data;}
-const publisher=createBrowserPublisher((path,method,body)=>serial(()=>api(path,method,body)));
+async function nextQueuedItemId(){
+  const tasks=await api('/tasks') as any[];
+  const item=tasks.flatMap(task=>task.items??[]).find(candidate=>['PENDING','WAITING_CONFIRMATION'].includes(candidate.status));
+  return item?.id as string|undefined;
+}
+const queueNextQueuedItem=()=>{void serial(nextQueuedItemId).then(itemId=>{if(itemId)return publisher.start(itemId);}).catch(()=>{});};
+const scheduleNextQueuedItem=()=>{void chrome.alarms.create('auto-next-post',{when:Date.now()+(60+Math.floor(Math.random()*61))*1000});};
+const publisher=createBrowserPublisher((path,method,body)=>serial(()=>api(path,method,body)),scheduleNextQueuedItem);
 const recovery=publisher.recover().catch(()=>{});
 chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
   if (!sender.url || new URL(sender.url).origin !== 'https://fb-marketing-pro.vercel.app' || !['resolve-group','scan-groups','read-profile'].includes(message?.action)) return false;
@@ -26,19 +35,33 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
 async function heartbeat(){const session=await getSession();if(!session)return;const data=await api('/heartbeat','POST');await saveSession({...session,token:data.deviceToken,expiresAt:data.expiresAt});}
 chrome.runtime.onInstalled.addListener(()=>{void chrome.alarms.create('heartbeat',{periodInMinutes:1});});
 chrome.runtime.onStartup.addListener(()=>{void chrome.alarms.create('heartbeat',{periodInMinutes:1});});
-chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='heartbeat')void serial(heartbeat).catch(()=>{});});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='heartbeat')void serial(heartbeat).catch(()=>{});if(alarm.name==='auto-next-post')queueNextQueuedItem();});
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' && tab.url?.startsWith('https://www.facebook.com/'))
+    void serial(async () => {
+      await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+      await syncOpenedFacebookGroups((path, method, body) => api(path, method, body));
+    }).then(queueNextQueuedItem).catch(() => {});
+});
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(sender.id!==chrome.runtime.id||sender.tab)return false;
   if(message.action==='browser-start'||message.action==='browser-stop'){
     void (async()=>{await recovery;return message.action==='browser-start'?publisher.start(String(message.itemId)):publisher.cancel();})().then(data=>respond({ok:true,data})).catch(error=>respond({ok:false,error:error.message}));return true;
   }
   void serial(async()=>{
-    if(message.action==='auto-connect') return autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
+    if(message.action==='auto-connect') {
+      const result = await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
+      if (result.paired) void serial(async () => {
+        await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+        await syncOpenedFacebookGroups((path, method, body) => api(path, method, body));
+      }).then(queueNextQueuedItem).catch(() => {});
+      return result;
+    }
     if(message.action==='pair'){
       const base=String(message.base).replace(/\/$/,'');const parsed=new URL(base);if(!(parsed.protocol==='https:'||parsed.protocol==='http:'&&['localhost','127.0.0.1'].includes(parsed.hostname))||parsed.pathname!=='/api'||parsed.search||parsed.hash||parsed.username||parsed.password)throw Error('Dùng URL HTTPS của API, kết thúc bằng /api.');
       const r=await fetch(base+'/extension/pair',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Protection':'1'},body:JSON.stringify({code:message.code,deviceName:'Chrome Companion',extensionVersion:chrome.runtime.getManifest().version})});const result=await r.json();if(!r.ok)throw Error(result.error?.message??'Ghép nối thất bại.');await saveSession({base,token:result.data.deviceToken,expiresAt:result.data.expiresAt,device:result.data.device});await chrome.alarms.create('heartbeat',{periodInMinutes:1});return {paired:true};
     }
-    if(message.action==='state'){const session=await getSession();return session?{paired:true,device:session.device,base:session.base,tasks:await api('/tasks'),browserAttempt:await publisher.state()}:{paired:false,tasks:[]};}
+    if(message.action==='state'){const session=await getSession(), local=await chrome.storage.local.get(['autoProfileSnapshot','autoGroupCount']);return session?{paired:true,device:session.device,base:session.base,tasks:await api('/tasks'),browserAttempt:await publisher.state(),browserProfile:local.autoProfileSnapshot??null,autoGroupCount:local.autoGroupCount??null}:{paired:false,tasks:[]};}
     if(message.action==='confirm'){if(!['SUCCESS','FAILED','NEEDS_REVIEW'].includes(message.status))throw Error('Kết quả không hợp lệ.');return api(`/items/${message.itemId}/confirm`,'POST',{status:message.status,resultPostUrl:message.resultPostUrl||null,errorMessage:message.errorMessage||null});}
     if(['pause','resume','cancel'].includes(message.action)){if(message.action!=='resume')await publisher.cancel();return api(`/tasks/${message.taskId}/${message.action}`,'POST');}
     if(message.action==='disconnect'){await publisher.cancel();try{await api('/disconnect','POST');}finally{await saveSession(null);await chrome.storage.local.set({autoConnectDisabled:true});}return {disconnected:true};}

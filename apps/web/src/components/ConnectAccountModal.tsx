@@ -13,6 +13,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
   const [tab, setTab] = useState<'browser' | 'oauth' | 'manual'>(IS_DEMO_MODE ? 'oauth' : 'browser');
   const [browserProfile, setBrowserProfile] = useState<BrowserFacebookProfile | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyMessage, setBusyMessage] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [facebookUid, setFacebookUid] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +23,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
     setError(null);
     setBrowserProfile(null);
     setTab(IS_DEMO_MODE ? 'oauth' : 'browser');
-    setDisplayName('');
+    setDisplayName(''); setBusyMessage('');
     setFacebookUid('');
   }, [open]);
 
@@ -38,10 +39,10 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
   if (!open) return null;
   const readBrowser = async () => {
     if (!currentUser) return;
-    setBusy(true); setError(null); setBrowserProfile(null);
+    setBusy(true); setBusyMessage('Đang kiểm tra Facebook đang đăng nhập; tối đa khoảng 20 giây…'); setError(null); setBrowserProfile(null);
     try { setBrowserProfile(await readProfileFromBrowser(currentUser.id)); }
     catch (cause) { setError((cause as Error).message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setBusyMessage(''); }
   };
   const saveBrowser = async () => {
     if (!currentUser || !browserProfile || busy) return;
@@ -166,8 +167,8 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
           )}
 
           {tab === 'browser' ? <div className="space-y-4">
-            <p className="text-xs text-slate-600 leading-relaxed">Đăng nhập Facebook trong cùng Chrome profile, mở extension 1.4.0 để tự kết nối rồi bấm “Cho phép đọc Facebook” trong extension. Tool mở hồ sơ đang đăng nhập để bạn kiểm tra trước khi thêm vào web.</p>
-            <button type="button" disabled={busy} onClick={() => void readBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy ? 'Đang xử lý…' : 'Đọc Facebook đang đăng nhập'}</button>
+            <p className="text-xs text-slate-600 leading-relaxed">Sau khi bạn cấp quyền Facebook một lần trong extension, hồ sơ đang đăng nhập sẽ được tự nhận diện và đồng bộ khi mở Facebook. Nút này chỉ dùng để đọc lại ngay khi cần.</p>
+            <button type="button" disabled={busy} onClick={() => void readBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy ? busyMessage : 'Đọc lại ngay'}</button>
             {browserProfile && <div className="rounded-lg border border-slate-200 p-3 space-y-2 text-xs">
               <p className="font-bold text-slate-900">{browserProfile.displayName}</p>
               <a href={browserProfile.profileUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-blue-600">{browserProfile.profileUrl}</a>

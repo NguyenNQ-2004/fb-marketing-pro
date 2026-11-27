@@ -39,7 +39,8 @@ function Popup(){
       </section>:<>
         <div className="connection"><span className="dot"/>Thiết bị đã ghép nối<button className="link" onClick={()=>void action({action:'dashboard'})}>Dashboard ↗</button></div>
         {state.device?.webDisplayName && <p>Tài khoản web: {state.device.webDisplayName}</p>}
-        <button className="secondary" disabled={pending || running} onClick={() => { void chrome.permissions.request({ permissions: ['scripting'], origins: ['https://www.facebook.com/*'] }).then(allowed => setError(allowed ? '' : 'Bạn chưa cho phép đọc Facebook.')).catch(() => setError('Không xin được quyền Facebook.')); }}>Cho phép đọc Facebook</button>
+        {state.browserProfile && <p>Facebook tự nhận diện: {state.browserProfile.displayName}</p>}
+        {typeof state.autoGroupCount === 'number' && <p>Nhóm đã tự đồng bộ: {state.autoGroupCount}</p>}
         {browser&&<section role="status"><strong>{browser.phase}</strong><p>{browser.message}</p>{running&&<button className="danger" disabled={pending} onClick={()=>void action({action:'browser-stop'})}>Dừng đăng tự động</button>}</section>}
         {task&&item?<section>
           <div className="row"><h2>Tác vụ cần xử lý</h2><span className="badge">{task.status}</span></div>

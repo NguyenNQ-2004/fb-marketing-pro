@@ -7,23 +7,41 @@ export async function autoConnect(heartbeat: () => Promise<void>, cancel: () => 
   // visibly navigate the person away from the page they are using.
   const existingTabs = await chrome.tabs.query({ url: origin + '/*' });
   const existingTab = existingTabs.find(candidate => candidate.active) ?? existingTabs[0];
-  const createdConnectorTab = !existingTab;
-  const tab = existingTab ?? await chrome.tabs.create({ url: origin + '/extension-connect', active: false });
+  let createdConnectorTab = !existingTab;
+  let tab = existingTab ?? await chrome.tabs.create({ url: origin + '/extension-connect', active: false });
   if (!tab.id) throw Error('Không mở được web để tự kết nối.');
-  const deadline = Date.now() + 30000;
-  while ((await chrome.tabs.get(tab.id)).status !== 'complete') {
-    if (Date.now() > deadline) throw Error('Web tải quá lâu. Hãy mở web FB POST PRO rồi thử lại.');
-    await new Promise(resolve => setTimeout(resolve, 300));
-  }
+  const waitForComplete = async (tabId: number) => {
+    const deadline = Date.now() + 30000;
+    while ((await chrome.tabs.get(tabId)).status !== 'complete') {
+      if (Date.now() > deadline) throw Error('Web tải quá lâu. Hãy mở web FB POST PRO rồi thử lại.');
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  };
+  await waitForComplete(tab.id);
   let result: any;
-  try {
+  const requestWebChallenge = async (tabId: number) => {
     const requestId = crypto.randomUUID();
     for (let attempt = 0; attempt < 10; attempt++) {
-      try { result = await chrome.tabs.sendMessage(tab.id, { action: 'auto-connect-web', requestId }); break; }
+      try { return await chrome.tabs.sendMessage(tabId, { action: 'auto-connect-web', requestId }); }
       catch (error) { if (attempt === 9) throw error; await new Promise(resolve => setTimeout(resolve, 200)); }
     }
+  };
+  try {
+    result = await requestWebChallenge(tab.id);
+  } catch {
+    // A content script is only injected after a page load. If the existing
+    // app tab predates an extension reload, use a fresh hidden connector tab.
+    if (!createdConnectorTab) {
+      tab = await chrome.tabs.create({ url: origin + '/extension-connect', active: false });
+      createdConnectorTab = true;
+      if (!tab.id) throw Error('Không mở được web để tự kết nối.');
+      try { await waitForComplete(tab.id); result = await requestWebChallenge(tab.id); }
+      catch { await chrome.tabs.update(tab.id, { active: true }); throw Error('Hãy đăng nhập web FB POST PRO rồi mở lại extension.'); }
+    } else {
+      await chrome.tabs.update(tab.id, { active: true });
+      throw Error('Hãy đăng nhập web FB POST PRO rồi mở lại extension.');
+    }
   }
-  catch { await chrome.tabs.update(tab.id, { active: true }); throw Error('Hãy đăng nhập web FB POST PRO rồi mở lại extension.'); }
   if (!result?.ok) { await chrome.tabs.update(tab.id, { active: true }); throw Error(result?.error ?? 'Chưa đăng nhập web FB POST PRO.'); }
   if (!/^[A-Za-z0-9_-]{43}$/.test(result.code) || typeof result.userId !== 'string') throw Error('Phản hồi kết nối không hợp lệ.');
   const current = await getSession();

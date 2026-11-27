@@ -6,12 +6,12 @@ async function extensionRequest(userId: string, action: 'resolve-group' | 'scan-
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.4.0, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.5.1, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra tab Facebook rồi thử lại.')), 90000);
+    const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra tab Facebook rồi thử lại.')), 30000);
     try { runtime.sendMessage(extensionId, { action, userId, url }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.4.0, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.5.1, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }

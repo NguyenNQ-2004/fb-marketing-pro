@@ -1,7 +1,7 @@
 type Api=(path:string,method?:string,body?:unknown)=>Promise<any>;
 type Attempt={itemId:string;claim:string;token:string;tabId?:number;phase:string;submitted:boolean;cancelled:boolean;message:string;updatedAt:string};
 const key='browserAttempt';
-export function createBrowserPublisher(api:Api){
+export function createBrowserPublisher(api:Api,onFinished?:()=>void){
   let active:Attempt|null=null,starting=false;
   const save=async()=>{if(active)await chrome.storage.session.set({[key]:{...active,updatedAt:new Date().toISOString()}});};
   const state=async()=>{const value=active??(await chrome.storage.session.get(key))[key];return value?{itemId:value.itemId,phase:value.phase,message:value.message,tabId:value.tabId}:null;};
@@ -48,7 +48,7 @@ export function createBrowserPublisher(api:Api){
       if(active){const reason=error instanceof Error&&reasons.has(error.message)?error.message:'CONNECTION_LOST';active.phase=active.submitted||finalizing?'NEEDS_REVIEW':'STOPPED';active.message=active.submitted?'Kết quả chưa xác định. Không tự đăng lại; kiểm tra Facebook.':`Đã dừng trước khi gửi: ${reason}.`;
         await save();try{await api(`/items/${active.itemId}/browser-result`,'POST',{claim:active.claim,outcome:active.submitted?'UNKNOWN':'NOT_SUBMITTED',reason});}catch{active.message+=' Chưa đồng bộ được kết quả; lease sẽ hết hạn và chuyển sang cần kiểm tra.';await save();}
       }
-    }finally{clearInterval(timer);active=null;}
+    }finally{clearInterval(timer);active=null;void onFinished?.();}
   };
   return {
     state,

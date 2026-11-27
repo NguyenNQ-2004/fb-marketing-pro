@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "FB POST PRO Companion",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Prepare and submit Facebook group posts through an explicitly authorized browser action, with outcome review.",
   "permissions": [
     "storage",
     "alarms",
-    "clipboardWrite"
+    "clipboardWrite",
+    "scripting"
   ],
   "optional_host_permissions": [
     "https://*/*",
@@ -23,9 +24,6 @@
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'"
   },
-  "optional_permissions": [
-    "scripting"
-  ],
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn+6KmZEB3zpHQOnzQZavYRrLZrFyPy4xFWuTrLpKTxqJX8+/fnsxSZvl7M0/4RWlG/SRueuqKQPlW9q1X5QebzO8Y/T39YLOIgEiVB2hjWi1uuZpmKVR0sCIRhs1aVqBUkd4baY6D8M+31ow+Fgy9YfxLm6Tfmcz8fV3CL5DHf6RK3nRih/UcXKML1jaziBwGpm0oaDiEeoae72cC6up1ZrvEgwRIeFCyaVtrcZsNCGr+iiD2CAxfIKPew5mC899pPpZ2Pfqi+LlPbm2tY3vOUOxZXN0JTZbcXQaxwIZtwrvthzz4AZClMn5pyDwoUZ4SNfkL30Wa03wn/ZDLZKzCwIDAQAB",
   "externally_connectable": {
     "matches": [
@@ -33,7 +31,8 @@
     ]
   },
   "host_permissions": [
-    "https://fb-marketing-pro.vercel.app/*"
+    "https://fb-marketing-pro.vercel.app/*",
+    "https://www.facebook.com/*"
   ],
   "content_scripts": [
     {
