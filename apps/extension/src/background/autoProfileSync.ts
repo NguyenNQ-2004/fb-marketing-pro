@@ -13,14 +13,15 @@ type ProfileSnapshot = {
 
 export async function syncOpenedFacebookProfile(request: (path: string, method?: string, body?: unknown) => Promise<unknown>) {
   const session = await getSession();
-  if (!session || new Date(session.expiresAt) <= new Date()) return;
-  if (!await chrome.permissions.contains({ permissions: ['scripting'], origins: [FACEBOOK_PATTERN] })) return;
+  if (!session || new Date(session.expiresAt) <= new Date()) return null;
+  if (!await chrome.permissions.contains({ permissions: ['scripting'], origins: [FACEBOOK_PATTERN] })) return null;
   const facebookTabs = await chrome.tabs.query({ url: FACEBOOK_PATTERN });
-  if (!facebookTabs.length) return;
+  if (!facebookTabs.length) return null;
   const saved = await chrome.storage.local.get('autoProfileSnapshot');
   const previous = saved.autoProfileSnapshot as ProfileSnapshot | undefined;
-  if (previous && Date.now() - new Date(previous.syncedAt).getTime() < COOLDOWN_MS) return;
+  if (previous && Date.now() - new Date(previous.syncedAt).getTime() < COOLDOWN_MS) return null;
   const profile = await readFacebookProfile({ active: false, closeAfterRead: true });
   await request('/profile-sync', 'POST', { displayName: profile.displayName, facebookUid: profile.facebookUid });
   await chrome.storage.local.set({ autoProfileSnapshot: { ...profile, syncedAt: new Date().toISOString() } satisfies ProfileSnapshot });
+  return profile;
 }

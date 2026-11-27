@@ -17,6 +17,7 @@ const queueNextQueuedItem=()=>{void serial(nextQueuedItemId).then(itemId=>{if(it
 const scheduleNextQueuedItem=()=>{void chrome.storage.local.get('postDelayMinutes').then(({postDelayMinutes})=>{const minutes=Number.isInteger(postDelayMinutes)&&postDelayMinutes>=1&&postDelayMinutes<=1440?postDelayMinutes:2;return chrome.alarms.create('auto-next-post',{when:Date.now()+minutes*60000});});};
 const publisher=createBrowserPublisher((path,method,body)=>serial(()=>api(path,method,body)),scheduleNextQueuedItem);
 const recovery=publisher.recover().catch(()=>{});
+const refreshAccountsPage=async()=>{const tabs=await chrome.tabs.query({url:'https://fb-marketing-pro.vercel.app/accounts*'});await Promise.all(tabs.map(tab=>tab.id?chrome.tabs.reload(tab.id).catch(()=>{}):Promise.resolve()));};
 chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
   if (!sender.url || new URL(sender.url).origin !== 'https://fb-marketing-pro.vercel.app' || !['resolve-group','scan-groups','read-profile'].includes(message?.action)) return false;
   void (async () => {
@@ -39,7 +40,8 @@ chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='heartbeat')void seria
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.url?.startsWith('https://www.facebook.com/'))
     void serial(async () => {
-      await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+      const profile=await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+      if(profile) await refreshAccountsPage();
       await syncOpenedFacebookGroups((path, method, body) => api(path, method, body));
     }).then(queueNextQueuedItem).catch(() => {});
 });
@@ -52,7 +54,8 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
     if(message.action==='auto-connect') {
       const result = await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
       if (result.paired) void serial(async () => {
-        await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+        const profile=await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+        if(profile || (await chrome.storage.local.get('autoProfileSnapshot')).autoProfileSnapshot) await refreshAccountsPage();
         await syncOpenedFacebookGroups((path, method, body) => api(path, method, body));
       }).then(queueNextQueuedItem).catch(() => {});
       return result;
