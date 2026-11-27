@@ -16,9 +16,9 @@ import { schemas, validate } from './modules/auth/validation.ts';
 import { coreRoutes, publicCoreRoutes } from './modules/core/routes.ts';
 import { extensionRoutes } from './modules/extension/routes.ts';
 
-export type LogEvent = { event: string; requestId?: string; method?: string; route?: string; status?: number; durationMs?: number };
+export type LogEvent = { event: string; requestId?: string; method?: string; route?: string; status?: number; durationMs?: number; errorName?: string; errorCode?: string; errorFrames?: string[] };
 export type Logger = (event: LogEvent) => void;
-export const log: Logger = event => process.stdout.write(JSON.stringify({ timestamp: new Date().toISOString(), ...event }) + '\n');
+export const log: Logger = event => console.log(JSON.stringify({ timestamp: new Date().toISOString(), ...event }));
 export function refreshCookieName(config: Config) { return config.COOKIE_SECURE ? '__Secure-fb_refresh' : 'fb_refresh'; }
 function readCookie(req: Request, name: string) {
   const matches = (req.headers.cookie ?? '').split(';').map(s => s.trim()).filter(s => s.startsWith(`${name}=`));
@@ -67,8 +67,11 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
       throw new ApiError(403, 'CSRF_REJECTED', 'A trusted Origin, JSON body and X-CSRF-Protection: 1 are required.');
     next();
   });
-  app.use('/api/auth', express.json({ limit: '16kb', strict: true }));
-  app.use(express.json({ limit: '512kb', strict: true, verify: (req, _res, buffer) => { if (req.url === '/api/payments/webhook') (req as any).rawBody = Buffer.from(buffer); } }));
+  const authJson = express.json({ limit: '16kb', strict: true });
+  const appJson = express.json({ limit: '512kb', strict: true, verify: (req, _res, buffer) => { if (req.url === '/api/payments/webhook') (req as any).rawBody = Buffer.from(buffer); } });
+  // Consume each request once. Edge's Node stream adapter does not reliably
+  // report finished streams to a second body-parser instance.
+  app.use((req, res, next) => (req.path === '/api/auth' || req.path.startsWith('/api/auth/') ? authJson : appJson)(req, res, next));
   const cookieOptions = { httpOnly: true, secure: config.COOKIE_SECURE, sameSite: 'strict' as const, path: '/api/auth' };
   const clearCookie = (res: express.Response) => res.clearCookie(refreshCookieName(config), cookieOptions);
   const limiter = (namespace: string) => rateLimit({ windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT, standardHeaders: 'draft-8', legacyHeaders: false,
@@ -135,7 +138,11 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
       ? new ApiError(413, 'BODY_TOO_LARGE', 'Request body is too large.')
       : (error as { type?: string }).type === 'entity.parse.failed' ? new ApiError(400, 'INVALID_JSON', 'Invalid JSON body.')
       : new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred.');
-    if (err.status === 500) logger({ event: 'internal_error', requestId: req.requestId });
+    if (err.status === 500) logger({ event: 'internal_error', requestId: req.requestId,
+      errorName: typeof error?.name === 'string' ? error.name.slice(0, 80) : undefined,
+      errorCode: typeof databaseCode === 'string' && /^[A-Z0-9_]{1,40}$/.test(databaseCode) ? databaseCode : undefined,
+      // Omit message/SQL/arguments/first stack line, which can contain credentials or personal data.
+      errorFrames: typeof error?.stack === 'string' ? error.stack.split('\n').slice(1).filter((line: string) => /^\s+at [A-Za-z0-9_.$<> /:@()\-\d]+$/.test(line)).slice(0, 5) : undefined });
     res.status(err.status).json({ error: { code: err.code, message: err.message, requestId: req.requestId, ...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}) } });
   };
   app.use(errors);

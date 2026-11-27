@@ -1,5 +1,12 @@
 # FB POST PRO implementation status
 
+## Reported registration failure — 2026-11-28
+
+Owner reported API unavailable and registration Request failed on the public site. Reproduced HTTP 500 on a credential-free refresh request through both Vercel and direct Supabase. Safe cloud diagnostics located raw-body's stream-not-readable failure: authentication requests passed through both auth JSON parser and global JSON parser. Changed middleware to select exactly one parser per request, retaining the 16 KiB auth limit, 512 KiB application limit, strict JSON and webhook raw bytes. Structured logs now use Edge-supported console output with safe error classification/stack frames; no messages, SQL, request bodies or credentials logged.
+
+Deployed fb-api fix. Narrow incident reproduction now returns 401 UNAUTHENTICATED for empty refresh and 422 VALIDATION_ERROR for empty registration, rather than 500. No user created and no successful registration/login or full acceptance suite performed. Business modules remain IMPLEMENTED_NOT_TESTED pending manual testing.
+
+
 ## Live deployment update — 2026-11-28 (supersedes pending items below)
 
 Owner approved public canonical production access and explicit unavailable-email mode. Applied Vercel standard protection: production domain public, previews/internal deployment URLs protected. Uploaded 16 application configuration secrets without printing values. Deployed Supabase fb-api successfully. Public https://fb-marketing-pro.vercel.app returned HTTP 200; /api/health returned ok and /api/ready returned ready. These are deployment startup/database connectivity observations only, not registration/login or publishing acceptance tests.
