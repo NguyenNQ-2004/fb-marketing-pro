@@ -4,11 +4,14 @@ import { getTaskProgress, normalizeFacebookGroupUrl, type PublishingTask } from 
 import './style.css';
 const send=async(body:any)=>{const result=await chrome.runtime.sendMessage(body);if(!result?.ok)throw Error(result?.error??'Extension service worker unavailable.');return result.data;};
 function Popup(){
-  const [state,setState]=useState<any>({paired:false,tasks:[]}),[base,setBase]=useState('https://fb-marketing-pro.vercel.app/api'),[code,setCode]=useState('');
+  const [state,setState]=useState<any>({paired:false,tasks:[]});
+  const [connecting,setConnecting]=useState(true);
   const [error,setError]=useState(''),[pending,setPending]=useState(false),[confirm,setConfirm]=useState(false);
   const [status,setStatus]=useState('SUCCESS'),[resultUrl,setResultUrl]=useState(''),[note,setNote]=useState('');
   const reload=async()=>{try{setState(await send({action:'state'}));setError('');}catch(e){setError((e as Error).message);}};
-  useEffect(()=>{void reload();const timer=setInterval(()=>void reload(),5000);return()=>clearInterval(timer);},[]);
+  useEffect(()=>{let disposed=false;let timer:ReturnType<typeof setInterval>|undefined;
+    void (async()=>{try{await send({action:'auto-connect'});if(!disposed)await reload();}catch(e){if(!disposed)setError((e as Error).message);}finally{if(!disposed){setConnecting(false);timer=setInterval(()=>void reload(),5000);}}})();
+    return()=>{disposed=true;if(timer)clearInterval(timer);};},[]);
   const action=async(body:any)=>{setPending(true);try{await send(body);await reload();return true;}catch(e){setError((e as Error).message);return false;}finally{setPending(false);}};
   const task:PublishingTask|undefined=state.tasks.find((t:PublishingTask)=>t.status!=='PAUSED'&&t.items.some(i=>['WAITING_CONFIRMATION','NEEDS_REVIEW','PENDING','PROCESSING'].includes(i.status)))??state.tasks.find((t:PublishingTask)=>t.status==='PAUSED');
   const item=task?.items.find(i=>['WAITING_CONFIRMATION','NEEDS_REVIEW','PENDING','PROCESSING'].includes(i.status));
@@ -29,15 +32,13 @@ function Popup(){
     <header><span className="logo">▷</span><strong>FB POST PRO</strong><small>Companion</small></header>
     <main aria-busy={pending}>
       {error&&<p role="alert" className="error">{error}</p>}
-      {!state.paired?<section>
-        <h2>Kết nối thiết bị</h2><p>Tạo mã một lần từ trang Tài khoản trên website, rồi dán vào đây.</p>
-        <form onSubmit={async e=>{e.preventDefault();setPending(true);try{const origin=new URL(base).origin;const allowed=await chrome.permissions.request({origins:[origin+'/*']});if(!allowed)throw Error('Chưa cấp quyền truy cập API.');await send({action:'pair',base,code});setCode('');await reload();}catch(e){setError((e as Error).message);}finally{setPending(false);}}}>
-          <label>Địa chỉ API<input required value={base} onChange={e=>setBase(e.target.value)} placeholder="https://your-domain/api"/></label>
-          <label>Mã ghép nối<input required autoComplete="off" value={code} onChange={e=>setCode(e.target.value)}/></label>
-          <button disabled={pending}>Ghép nối</button>
-        </form>
+      {connecting ? <section role="status"><h2>Đang tự kết nối…</h2><p>Đang sử dụng tài khoản FB POST PRO bạn đã đăng nhập trong Chrome này.</p></section> : !state.paired?<section>
+        <h2>Kết nối tự động</h2><p>Đăng nhập web FB POST PRO trong Chrome này, sau đó mở lại extension. Không cần nhập mã ghép nối.</p>
+        <button disabled={pending} onClick={() => void action({action:'auto-connect',force:true})}>Kết nối lại</button>
+        <button className="secondary" onClick={() => void chrome.tabs.create({url:'https://fb-marketing-pro.vercel.app/login'})}>Mở web FB POST PRO</button>
       </section>:<>
         <div className="connection"><span className="dot"/>Thiết bị đã ghép nối<button className="link" onClick={()=>void action({action:'dashboard'})}>Dashboard ↗</button></div>
+        {state.device?.webDisplayName && <p>Tài khoản web: {state.device.webDisplayName}</p>}
         <button className="secondary" disabled={pending || running} onClick={() => { void chrome.permissions.request({ permissions: ['scripting'], origins: ['https://www.facebook.com/*'] }).then(allowed => setError(allowed ? '' : 'Bạn chưa cho phép đọc Facebook.')).catch(() => setError('Không xin được quyền Facebook.')); }}>Cho phép đọc Facebook</button>
         {browser&&<section role="status"><strong>{browser.phase}</strong><p>{browser.message}</p>{running&&<button className="danger" disabled={pending} onClick={()=>void action({action:'browser-stop'})}>Dừng đăng tự động</button>}</section>}
         {task&&item?<section>

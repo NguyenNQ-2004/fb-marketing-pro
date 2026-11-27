@@ -11,11 +11,10 @@ interface ExtensionGuideModalProps {
 export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, onClose }) => {
   const { connectExtensionDevice, addToast } = useApp();
   const [deviceName, setDeviceName] = useState('');
-  const [pairingCode, setPairingCode] = useState('');
 
   useEffect(() => {
     if (!open) {
-      setDeviceName(''); setPairingCode('');
+      setDeviceName('');
       return;
     }
     const handleKey = (e: KeyboardEvent) => {
@@ -34,7 +33,6 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
       addToast('error', 'Không thể thêm thiết bị', res.error);
       return;
     }
-    if (!IS_DEMO_MODE) { setPairingCode(String((res.data as any)?.pairingCode ?? '')); return; }
     addToast('success', 'Đã đăng ký thiết bị Extension (DEMO)', res.data?.deviceName);
     onClose();
   };
@@ -78,7 +76,7 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
               Cài đặt tiện ích mở rộng <strong>FB POST PRO Companion</strong> trên trình duyệt Chrome.
             </li>
             <li>
-              Ghép nối tài khoản FB POST PRO để nhận tác vụ; đăng nhập Facebook trong cùng hồ sơ Chrome.
+              Đăng nhập FB POST PRO trên web rồi mở extension để tự kết nối; đăng nhập Facebook trong cùng hồ sơ Chrome.
             </li>
             <li>
               Với mỗi lượt: chọn Đăng tự động lượt này trong popup hoặc đăng thủ công, kiểm tra bài rồi bấm{' '}
@@ -91,7 +89,7 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
             token ngầm hoặc né checkpoint. Đăng tự động chỉ chạy sau khi bạn chọn lượt và cấp quyền.
           </div>
 
-          {!IS_DEMO_MODE && <div className="rounded-lg border border-slate-200 p-3 text-xs"><button className="rounded-lg bg-blue-600 px-3 py-2 text-white" type="button" onClick={() => void handleAddDemoDevice({ preventDefault() {} } as React.FormEvent)}>Tạo mã ghép nối dùng một lần</button>{pairingCode && <p className="mt-2 break-all">Mở Extension và dán mã (hết hạn sau 5 phút): <code>{pairingCode}</code></p>}</div>}
+          {!IS_DEMO_MODE && <div className="rounded-lg border border-slate-200 p-3 text-xs">Dùng extension 1.4.0 trở lên. Mở biểu tượng FB POST PRO Companion trên Chrome: extension tự kết nối với tài khoản web đang đăng nhập, không cần nhập mã. Nếu chưa đăng nhập, extension sẽ mở trang đăng nhập. Khi Chrome hỏi quyền truy cập web, hãy cho phép để kết nối tự động hoạt động.</div>}
           {IS_DEMO_MODE && (
             <form onSubmit={handleAddDemoDevice} className="pt-2 border-t border-slate-100 space-y-3">
               <label className="block text-xs font-semibold text-slate-700">

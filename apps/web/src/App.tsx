@@ -13,6 +13,7 @@ import { IS_DEV_OR_DEMO } from './config/demoConfig';
 import { IS_DEMO_MODE } from './config/demoConfig';
 import { apiClient } from './services/apiClient';
 import { AppProvider, useApp } from './state/AppContext';
+import { useExtensionAutoConnect } from './services/useExtensionAutoConnect';
 
 const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useApp();
@@ -77,6 +78,7 @@ const AppRoutes: React.FC = () => {
     dismissSchemaMigrationNotice, addToast,
   } = useApp();
 
+  useExtensionAutoConnect(currentUser, connectionLoading);
   React.useEffect(() => {
     const token = new URLSearchParams(location.hash.slice(1)).get('verify');
     if (!IS_DEMO_MODE && token) {
@@ -115,6 +117,7 @@ const AppRoutes: React.FC = () => {
       )}
 
       <div inert={networkPending || undefined}><Routes>
+        <Route path="/extension-connect" element={<div className="p-8 text-center space-y-4"><h1 className="font-bold">Kết nối FB POST PRO Companion</h1><p>{currentUser ? 'Đang tự kết nối extension với tài khoản web của bạn…' : 'Đăng nhập web rồi mở lại extension để tự kết nối.'}</p><Link to={currentUser ? '/accounts' : '/login'} className="text-blue-600">{currentUser ? 'Về Tài khoản' : 'Đăng nhập FB POST PRO'}</Link></div>} />
         {/* Root redirect */}
         <Route
           path="/"

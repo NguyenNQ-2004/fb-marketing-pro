@@ -1,5 +1,14 @@
 # FB POST PRO implementation status
 
+## Owner-requested automatic extension connection — 2026-11-28
+
+IMPLEMENTED_NOT_TESTED. Companion 1.4.0 opens a first-party connector tab on popup open, reuses the authenticated web user and completes the existing expiring one-use device challenge exchange without manual code/API entry. Manifest grants exact production-host access and loads a standalone isolated content bridge only on /extension-connect. Website bridge validates same-window/same-origin messages, UUID request nonce, bounded deduplication, real-mode authenticated state; never transfers web JWT/refresh cookies. Extension accepts only same-extension background messages in its content script and validates device user against authenticated challenge user. Existing backend single-use/expiry/active-user/device guards preserved.
+
+Current valid same-user device is reused with heartbeat; changed web user cancels active publication and revokes the old device before pairing a replacement. Explicit disconnect disables future automatic connections until user clicks reconnect; invalid/revoked existing sessions stop rather than automatically recreating forever. Session remains chrome.storage.session, auto connection after browser restart uses current web login. Credentials are never stored in localStorage or printed. Manual pairing UI removed from popup/website guide; old backend pairing mechanism remains server-side for the automatic exchange and backward compatibility. No automatic Facebook login, Meta authorization, profile save or publication starts.
+
+Packaged .cache/releases/FB-POST-PRO-Extension-1.4.0.zip; local dist updated for Chrome Reload. Packaging build succeeded using isolated locked-version tooling; Vercel deployment is part of the active owner-authorized deployment. No browser connection/functional/Facebook tests or automated QA run. Requires user to accept Chrome's exact-site permission update and already be logged into the web in the same Chrome profile. Updated guide supersedes manual-code steps in older historical entries.
+
+
 ## Browser Facebook profile onboarding — 2026-11-28
 
 Owner clarified that the Facebook profile itself must appear in the web account list, beyond extension pairing. IMPLEMENTED_NOT_TESTED: added Companion 1.3.0 read-profile external command with existing exact-origin/paired-web-user/live-device heartbeat checks. Opens only Facebook /me with a visible tab, reads an unambiguous main heading and resulting profile URL, returns name and numeric UID only when visible in URL. Login/checkpoint/unsupported headings fail clearly; no cookies/tokens/private APIs accessed. Stable extension ID unchanged.

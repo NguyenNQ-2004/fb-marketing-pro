@@ -1,37 +1,25 @@
-# Cài FB POST PRO Companion 1.3.0
+# Cài FB POST PRO Companion 1.4.0 — tự kết nối
 
-1. Giải nén FB-POST-PRO-Extension-1.3.0.zip vào một thư mục cố định. Nếu đã cài bản cũ, thay các file trong thư mục cũ bằng bản mới rồi bấm Reload tại chrome://extensions; ID giữ nguyên.
-2. Mở Chrome bằng đúng profile đã đăng nhập Facebook của bạn.
-3. Nhập chrome://extensions vào thanh địa chỉ, bật Developer mode (Chế độ dành cho nhà phát triển).
-4. Bấm Load unpacked (Tải tiện ích đã giải nén), chọn thư mục chứa manifest.json vừa giải nén. Không chọn trực tiếp file ZIP.
-5. Ghim FB POST PRO Companion lên thanh công cụ Chrome.
-6. Mở https://fb-marketing-pro.vercel.app, đăng nhập tài khoản web. Vào Tài khoản, mở phần kết nối Extension và tạo mã ghép nối dùng một lần.
-7. Bấm biểu tượng extension. Địa chỉ API đã điền sẵn https://fb-marketing-pro.vercel.app/api. Dán mã ghép nối và bấm Ghép nối; chấp nhận quyền truy cập website khi Chrome hỏi.
-8. Tạo một tác vụ đăng Nhóm trên web với nội dung và đích đăng bạn đã chọn. Mở extension, bấm Đăng tự động lượt này khi muốn thực hiện lượt đang hiển thị. Extension có thể yêu cầu quyền thao tác trên Facebook và tải media.
-9. Kiểm tra kết quả trực tiếp trên Facebook rồi xác nhận kết quả trong tool. Nếu kết quả chưa rõ, không bấm đăng lại.
+1. Nếu đang cài từ apps/extension/dist trên máy này, mở chrome://extensions và bấm Reload ở FB POST PRO Companion. Chrome có thể yêu cầu cho phép truy cập đúng website FB POST PRO sau cập nhật; hãy chấp nhận nếu muốn dùng kết nối tự động.
+2. Nếu cài từ ZIP, giải nén FB-POST-PRO-Extension-1.4.0.zip, bấm Load unpacked và chọn thư mục chứa manifest.json. Khi cập nhật, thay file trong thư mục đã cài rồi Reload.
+3. Đăng nhập https://fb-marketing-pro.vercel.app trong cùng Chrome profile.
+4. Mở biểu tượng extension. Nó tự mở một trang kết nối của website, dùng phiên đăng nhập hiện có và kết nối, rồi đóng trang kết nối khi thành công. Không nhập API hoặc sao chép mã. Nếu chưa đăng nhập, trang kết nối sẽ hướng bạn tới đăng nhập; đăng nhập rồi mở lại extension.
+5. Muốn đọc hồ sơ/nhóm Facebook, đăng nhập Facebook trong cùng Chrome profile và bấm Cho phép đọc Facebook trong popup một lần khi Chrome hỏi quyền.
 
-Phiên Facebook được sử dụng là phiên đang đăng nhập trong Chrome profile này. Nhãn tài khoản trong web không tự chuyển tài khoản Facebook. Bản này có bước đọc hồ sơ /me để người dùng xác nhận, chưa được kiểm thử trên Facebook thực tế và không chạy hàng loạt không giám sát. Với nhiều tài khoản, dùng các Chrome profile riêng.
+## Thêm hồ sơ Facebook vào web
 
-## Đọc tên nhóm và lấy danh sách nhóm
+Trên web vào Tài khoản → Thêm hồ sơ Facebook → Facebook trình duyệt → Đọc Facebook đang đăng nhập. Kiểm tra tên và link hồ sơ rồi bấm Xác nhận và thêm vào web. Phiên Facebook không tự chuyển theo nhãn tài khoản trong tool. Hồ sơ được lưu dưới dạng MANUAL_PROFILE/UNVERIFIED, chưa phải quyền Meta OAuth hay quyền đăng Fanpage. Không đoán UID nếu URL dùng username.
 
-Sau khi ghép nối, mở extension và bấm **Cho phép đọc Facebook**. Sau đó quay về web:
+## Đọc và nhập nhóm
 
-- **Thêm nhóm**: dán link Facebook và bấm **Lấy tên nhóm từ link**, hoặc bấm Thêm nhóm để tool đọc tên rồi lưu. Tên nhóm tự điền, không cần nhập tay. Nếu Facebook yêu cầu đăng nhập/xác nhận hoặc không đọc được tên rõ ràng, xử lý trên tab Facebook rồi thử lại.
-- **Lấy nhóm từ Facebook**: bấm **Lấy danh sách nhóm**. Extension mở mục Nhóm của bạn, đọc và cuộn danh sách trong thời gian giới hạn. Quay về web, kiểm tra tên/link, bỏ chọn nhóm không muốn lưu rồi bấm **Nhập nhóm đã chọn**. Nhóm trùng link đã có trong tool được bỏ qua trên giao diện.
-- Facebook có thể chưa tải đủ mọi nhóm; bản này không cam kết danh sách đầy đủ. Có thể mở mục Nhóm của bạn, cuộn và đọc lại. Không tự tham gia/rời nhóm hoặc đăng bài khi đọc danh sách. Không truy cập cookie/token hay API riêng của Facebook.
+- Thêm nhóm: dán link rồi bấm Lấy tên nhóm từ link, hoặc bấm Thêm nhóm để đọc tên trước khi lưu. Không cần gõ tên trong chế độ thật.
+- Lấy nhóm từ Facebook: đọc danh sách hiển thị ở mục Nhóm của bạn, xem trước/chọn nhóm rồi nhập. Không bảo đảm lấy đủ mọi nhóm vì Facebook có thể chưa tải toàn bộ.
+- Tạo tác vụ đăng Nhóm trên web, mở extension và chủ động bắt đầu đúng lượt muốn đăng. Kiểm tra kết quả trên Facebook rồi xác nhận; không tự đăng lại khi kết quả chưa rõ.
 
-Các chức năng đọc nhóm mới ở trạng thái IMPLEMENTED_NOT_TESTED, cần bạn kiểm thử thủ công trên Facebook thực tế. Website được phép kết nối tới extension chỉ là https://fb-marketing-pro.vercel.app và phải ghép nối cùng tài khoản web. Thông tin nhóm vẫn được lưu qua API có xác thực/kiểm tra quyền của tài khoản web hiện tại.
+## Kết nối tự động và ngắt kết nối
 
-Mã ghép nối hết hạn sau 5 phút và chỉ dùng một lần. Nếu khởi động lại trình duyệt, hãy tạo mã mới để ghép nối lại. Giữ thư mục extension ở vị trí cố định; nếu cập nhật bản ZIP, giải nén rồi bấm Reload trong chrome://extensions.
+Kết nối dựa trên tài khoản WEB FB POST PRO đang đăng nhập, không phải đọc mật khẩu/cookie Facebook. Extension chỉ có cầu nối tự động trên trang /extension-connect của https://fb-marketing-pro.vercel.app. Website cấp challenge thiết bị một lần qua API có xác thực; extension nhận challenge chứ không nhận JWT/cookie web. Backend vẫn kiểm tra một lần/hết hạn/khóa người dùng như trước. Chuyển tài khoản web đóng phiên thiết bị cũ trước khi tạo phiên mới. Phiên thiết bị giữ trong chrome.storage.session; sau khởi động lại Chrome, mở extension để tự kết nối lại.
 
-Extension ID cố định: jfpdjcolhdoepjofifnjfhpfmlcdlnhh. API đã cho phép đúng ID này. Gói không chứa mật khẩu, cookie Facebook, khóa bí mật hoặc tài khoản đăng nhập mặc định.
+Bấm Ngắt kết nối thiết bị sẽ tắt tự kết nối cho tới khi bạn bấm Kết nối lại. Nếu server đã thu hồi/hết hiệu lực phiên hiện tại, popup báo lỗi và cần bấm Kết nối lại; không tự lặp tạo thiết bị mới vô hạn. Thiết bị cũ vẫn được quản lý/thu hồi trên web. Tự kết nối không tự cấp quyền đăng bài hoặc tự chạy tác vụ.
 
-## Thêm hồ sơ Facebook đang đăng nhập vào web
-
-1. Cập nhật extension lên 1.3.0 bằng cách bấm Reload tại chrome://extensions nếu đang cài từ apps/extension/dist. Nếu phiên ghép nối mất sau cập nhật, tạo mã mới và ghép nối lại.
-2. Trong popup extension, bấm Cho phép đọc Facebook.
-3. Trên web vào Tài khoản → Thêm hồ sơ Facebook → Facebook trình duyệt → Đọc Facebook đang đăng nhập.
-4. Extension mở https://www.facebook.com/me bằng phiên đăng nhập hiện tại. Nếu có yêu cầu đăng nhập/xác nhận, hãy xử lý trên Facebook rồi thử lại.
-5. Kiểm tra tên và link hồ sơ hiển thị trên web. Bấm Xác nhận và thêm vào web để lưu. Tool đọc lại /me trước khi lưu; nếu hồ sơ thay đổi thì cần xác nhận lại.
-
-Hồ sơ được lưu bằng API có xác thực hiện tại dưới dạng MANUAL_PROFILE / UNVERIFIED, không tạo quyền Meta hoặc quyền đăng Fanpage. UID chỉ được lưu khi thấy số trong URL; nếu Facebook dùng username thì UID giữ trống. Link hồ sơ là thông tin xem trước trong lần đọc, chưa có trường lưu link riêng trong database. Đây là metadata quan sát từ trình duyệt được người dùng xác nhận, không phải bằng chứng xác minh danh tính từ Meta. Nếu đổi tài khoản Facebook sau đó, hồ sơ đã lưu không tự chuyển phiên trình duyệt và chưa có đối chiếu danh tính trước mọi lần đăng. Module IMPLEMENTED_NOT_TESTED.
+ID cố định: jfpdjcolhdoepjofifnjfhpfmlcdlnhh. Package không chứa mật khẩu, cookie, JWT hoặc khóa bí mật. Các chức năng mới IMPLEMENTED_NOT_TESTED; build đóng gói thành công, chưa kiểm thử kết nối Chrome/Facebook thực tế hoặc đăng bài thực tế.

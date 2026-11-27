@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FB POST PRO Companion",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Prepare and submit Facebook group posts through an explicitly authorized browser action, with outcome review.",
   "permissions": [
     "storage",
@@ -31,5 +31,19 @@
     "matches": [
       "https://fb-marketing-pro.vercel.app/*"
     ]
-  }
+  },
+  "host_permissions": [
+    "https://fb-marketing-pro.vercel.app/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://fb-marketing-pro.vercel.app/extension-connect*"
+      ],
+      "js": [
+        "webConnector.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

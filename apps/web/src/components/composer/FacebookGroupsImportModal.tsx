@@ -39,7 +39,7 @@ export function FacebookGroupsImportModal({ onClose }: { onClose: () => void }) 
   return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 p-4" role="dialog" aria-modal="true" aria-label="Lấy nhóm từ Facebook">
     <div className="w-full max-w-xl rounded-xl bg-white p-5 space-y-4">
       <h3 className="text-sm font-bold">Lấy nhóm từ Facebook đang đăng nhập</h3>
-      <p className="text-xs text-slate-500">Dùng extension 1.3.0 đã ghép nối. Bấm “Cho phép đọc Facebook” trong extension trước. Tool mở mục Nhóm của bạn, đọc danh sách hiển thị rồi cho bạn chọn để lưu. Facebook có thể chưa tải đủ mọi nhóm.</p>
+      <p className="text-xs text-slate-500">Dùng extension 1.4.0 đã tự kết nối. Bấm “Cho phép đọc Facebook” trong extension trước. Tool mở mục Nhóm của bạn, đọc danh sách hiển thị rồi cho bạn chọn để lưu. Facebook có thể chưa tải đủ mọi nhóm.</p>
       {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
       <button disabled={busy} className="text-xs font-semibold text-blue-600 disabled:opacity-50" onClick={() => void scan()}>{busy ? 'Đang xử lý…' : 'Lấy danh sách nhóm'}</button>
       {scanned && <>

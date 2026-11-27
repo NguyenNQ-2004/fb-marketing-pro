@@ -166,7 +166,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
           )}
 
           {tab === 'browser' ? <div className="space-y-4">
-            <p className="text-xs text-slate-600 leading-relaxed">Đăng nhập Facebook trong cùng Chrome profile, ghép nối extension 1.3.0 rồi bấm “Cho phép đọc Facebook” trong extension. Tool mở hồ sơ đang đăng nhập để bạn kiểm tra trước khi thêm vào web.</p>
+            <p className="text-xs text-slate-600 leading-relaxed">Đăng nhập Facebook trong cùng Chrome profile, mở extension 1.4.0 để tự kết nối rồi bấm “Cho phép đọc Facebook” trong extension. Tool mở hồ sơ đang đăng nhập để bạn kiểm tra trước khi thêm vào web.</p>
             <button type="button" disabled={busy} onClick={() => void readBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy ? 'Đang xử lý…' : 'Đọc Facebook đang đăng nhập'}</button>
             {browserProfile && <div className="rounded-lg border border-slate-200 p-3 space-y-2 text-xs">
               <p className="font-bold text-slate-900">{browserProfile.displayName}</p>
