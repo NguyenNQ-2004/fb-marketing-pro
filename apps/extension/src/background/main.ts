@@ -14,7 +14,7 @@ async function nextQueuedItemId(){
   return item?.id as string|undefined;
 }
 const queueNextQueuedItem=()=>{void serial(nextQueuedItemId).then(itemId=>{if(itemId)return publisher.start(itemId);}).catch(()=>{});};
-const scheduleNextQueuedItem=()=>{void chrome.alarms.create('auto-next-post',{when:Date.now()+(60+Math.floor(Math.random()*61))*1000});};
+const scheduleNextQueuedItem=()=>{void chrome.storage.local.get('postDelayMinutes').then(({postDelayMinutes})=>{const minutes=Number.isInteger(postDelayMinutes)&&postDelayMinutes>=1&&postDelayMinutes<=1440?postDelayMinutes:2;return chrome.alarms.create('auto-next-post',{when:Date.now()+minutes*60000});});};
 const publisher=createBrowserPublisher((path,method,body)=>serial(()=>api(path,method,body)),scheduleNextQueuedItem);
 const recovery=publisher.recover().catch(()=>{});
 chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
@@ -61,7 +61,8 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
       const base=String(message.base).replace(/\/$/,'');const parsed=new URL(base);if(!(parsed.protocol==='https:'||parsed.protocol==='http:'&&['localhost','127.0.0.1'].includes(parsed.hostname))||parsed.pathname!=='/api'||parsed.search||parsed.hash||parsed.username||parsed.password)throw Error('Dùng URL HTTPS của API, kết thúc bằng /api.');
       const r=await fetch(base+'/extension/pair',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Protection':'1'},body:JSON.stringify({code:message.code,deviceName:'Chrome Companion',extensionVersion:chrome.runtime.getManifest().version})});const result=await r.json();if(!r.ok)throw Error(result.error?.message??'Ghép nối thất bại.');await saveSession({base,token:result.data.deviceToken,expiresAt:result.data.expiresAt,device:result.data.device});await chrome.alarms.create('heartbeat',{periodInMinutes:1});return {paired:true};
     }
-    if(message.action==='state'){const session=await getSession(), local=await chrome.storage.local.get(['autoProfileSnapshot','autoGroupCount']);return session?{paired:true,device:session.device,base:session.base,tasks:await api('/tasks'),browserAttempt:await publisher.state(),browserProfile:local.autoProfileSnapshot??null,autoGroupCount:local.autoGroupCount??null}:{paired:false,tasks:[]};}
+    if(message.action==='state'){const session=await getSession(), local=await chrome.storage.local.get(['autoProfileSnapshot','autoGroupCount','postDelayMinutes']);return session?{paired:true,device:session.device,base:session.base,tasks:await api('/tasks'),browserAttempt:await publisher.state(),browserProfile:local.autoProfileSnapshot??null,autoGroupCount:local.autoGroupCount??null,postDelayMinutes:local.postDelayMinutes??2}:{paired:false,tasks:[]};}
+    if(message.action==='set-post-delay'){const minutes=Number(message.minutes);if(!Number.isInteger(minutes)||minutes<1||minutes>1440)throw Error('Thời gian chờ phải từ 1 đến 1.440 phút.');await chrome.storage.local.set({postDelayMinutes:minutes});return {minutes};}
     if(message.action==='confirm'){if(!['SUCCESS','FAILED','NEEDS_REVIEW'].includes(message.status))throw Error('Kết quả không hợp lệ.');return api(`/items/${message.itemId}/confirm`,'POST',{status:message.status,resultPostUrl:message.resultPostUrl||null,errorMessage:message.errorMessage||null});}
     if(['pause','resume','cancel'].includes(message.action)){if(message.action!=='resume')await publisher.cancel();return api(`/tasks/${message.taskId}/${message.action}`,'POST');}
     if(message.action==='disconnect'){await publisher.cancel();try{await api('/disconnect','POST');}finally{await saveSession(null);await chrome.storage.local.set({autoConnectDisabled:true});}return {disconnected:true};}

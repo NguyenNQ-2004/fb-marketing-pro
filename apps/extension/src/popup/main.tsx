@@ -7,8 +7,9 @@ function Popup(){
   const [state,setState]=useState<any>({paired:false,tasks:[]});
   const [connecting,setConnecting]=useState(true);
   const [error,setError]=useState(''),[pending,setPending]=useState(false),[confirm,setConfirm]=useState(false);
+  const [postDelay,setPostDelay]=useState('2');
   const [status,setStatus]=useState('SUCCESS'),[resultUrl,setResultUrl]=useState(''),[note,setNote]=useState('');
-  const reload=async()=>{try{setState(await send({action:'state'}));setError('');}catch(e){setError((e as Error).message);}};
+  const reload=async()=>{try{const next=await send({action:'state'});setState(next);setPostDelay(String(next.postDelayMinutes??2));setError('');}catch(e){setError((e as Error).message);}};
   useEffect(()=>{let disposed=false;let timer:ReturnType<typeof setInterval>|undefined;
     void (async()=>{try{await send({action:'auto-connect'});if(!disposed)await reload();}catch(e){if(!disposed)setError((e as Error).message);}finally{if(!disposed){setConnecting(false);timer=setInterval(()=>void reload(),5000);}}})();
     return()=>{disposed=true;if(timer)clearInterval(timer);};},[]);
@@ -41,6 +42,7 @@ function Popup(){
         {state.device?.webDisplayName && <p>Tài khoản web: {state.device.webDisplayName}</p>}
         {state.browserProfile && <p>Facebook tự nhận diện: {state.browserProfile.displayName}</p>}
         {typeof state.autoGroupCount === 'number' && <p>Nhóm đã tự đồng bộ: {state.autoGroupCount}</p>}
+        <label>Chờ giữa mỗi nhóm (phút)<input type="number" min="1" max="1440" value={postDelay} disabled={pending||running} onChange={e=>setPostDelay(e.target.value)} onBlur={()=>void action({action:'set-post-delay',minutes:Number(postDelay)})}/></label>
         {browser&&<section role="status"><strong>{browser.phase}</strong><p>{browser.message}</p>{running&&<button className="danger" disabled={pending} onClick={()=>void action({action:'browser-stop'})}>Dừng đăng tự động</button>}</section>}
         {task&&item?<section>
           <div className="row"><h2>Tác vụ cần xử lý</h2><span className="badge">{task.status}</span></div>
