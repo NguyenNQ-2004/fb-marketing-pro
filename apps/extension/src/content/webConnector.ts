@@ -1,7 +1,7 @@
 // Exact first-party connector only. Never expose web access/refresh tokens.
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || sender.tab || message?.action !== 'auto-connect-web' || typeof message.requestId !== 'string') return false;
-  if (location.origin !== 'https://fb-marketing-pro.vercel.app' || location.pathname !== '/extension-connect') return false;
+  if (location.origin !== 'https://fb-marketing-pro.vercel.app') return false;
   const requestId = message.requestId;
   const receive = (event: MessageEvent) => {
     if (event.source !== window || event.origin !== location.origin || event.data?.type !== 'FB_POST_PRO_CONNECT_RESULT' || event.data.requestId !== requestId) return;

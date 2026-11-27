@@ -5,7 +5,9 @@ import { IS_DEMO_MODE } from '../config/demoConfig';
 export function useExtensionAutoConnect(user: { id: string; displayName: string } | null, loading: boolean) {
   const seen = useRef(new Set<string>());
   useEffect(() => {
-    if (IS_DEMO_MODE || loading || location.origin !== 'https://fb-marketing-pro.vercel.app' || location.pathname !== '/extension-connect') return;
+    // The bridge runs on every first-party page so the extension can use the
+    // already-open app tab instead of a visible technical handoff page.
+    if (IS_DEMO_MODE || loading || location.origin !== 'https://fb-marketing-pro.vercel.app') return;
     const listener = (event: MessageEvent) => {
       const requestId = event.data?.requestId;
       if (event.source !== window || event.origin !== location.origin || event.data?.type !== 'FB_POST_PRO_CONNECT_REQUEST' || typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(requestId) || seen.current.has(requestId)) return;
