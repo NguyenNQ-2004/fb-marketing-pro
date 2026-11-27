@@ -1,5 +1,9 @@
 # FB POST PRO implementation status
 
+## Render deployment failure follow-up — 2026-11-27
+
+Owner supplied a failed Render build for 052fbe2. Corrected API TypeScript target to ES2023 for Array.findLast, removed the disconnect route's use of an account variable before declaration while retaining owner-scoped lookup inside the user-locked transaction, and replaced the OAuth lookup's nonexistent Prisma compound selector with a user-scoped findFirst (the managed database uniqueness constraint remains unchanged). IMPLEMENTED_NOT_TESTED: no local build, typecheck, tests or deployment was executed for these corrections. The screenshot contains only the tail of the build errors; additional failures may require the complete Render log.
+
 **IMPLEMENTATION COMPLETED — AWAITING MANUAL TEST REQUEST**, subject to external configuration below. Branch: feature/complete-fb-post-pro. No production-readiness claim.
 
 Accepted baseline: main e623cf122615aaee654ce9ad95676901fd8c0a96 (PRs #1 and #2 merged; source branches retained). Historical 29 frontend / 33 database tests apply only to the accepted baseline, not this diff.
