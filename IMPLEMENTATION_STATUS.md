@@ -1,5 +1,14 @@
 # FB POST PRO implementation status
 
+## Browser Facebook profile onboarding — 2026-11-28
+
+Owner clarified that the Facebook profile itself must appear in the web account list, beyond extension pairing. IMPLEMENTED_NOT_TESTED: added Companion 1.3.0 read-profile external command with existing exact-origin/paired-web-user/live-device heartbeat checks. Opens only Facebook /me with a visible tab, reads an unambiguous main heading and resulting profile URL, returns name and numeric UID only when visible in URL. Login/checkpoint/unsupported headings fail clearly; no cookies/tokens/private APIs accessed. Stable extension ID unchanged.
+
+Real-mode Add Facebook Profile defaults to Facebook trình duyệt, with explicit read/preview/confirm flow. Re-reads /me before save and requires reconfirmation on changed URL/name/UID. Saves only after owner confirmation through existing authenticated manual-profile API, preserving MANUAL_PROFILE/UNVERIFIED and tenant checks. Does not fabricate Meta verification, Page permissions or an OAuth connection. UID remains null for username URLs. Profile link preview is not persisted because existing schema has no such field. Existing manual/OAuth flows preserved. There is still no automatic account switching or enforced Facebook identity match before every publication.
+
+Packaging build succeeded and ZIP .cache/releases/FB-POST-PRO-Extension-1.3.0.zip includes updated Vietnamese guide. Vercel publication uses the ongoing owner-authorized deployment workflow. No functional tests/browser QA/real profile read/Facebook post performed. Current local apps/extension/dist updated, so installed unpacked extension can be refreshed in Chrome. Earlier status entries about missing identity reading are superseded by this implemented, unverified preview flow.
+
+
 ## Owner-requested Facebook group lookup/import — 2026-11-28
 
 IMPLEMENTED_NOT_TESTED. Added Companion 1.2.0 group reader: website can request group-name lookup from a pasted URL or bounded joined-group discovery via the visible logged-in Facebook tab. Only the canonical production website is externally connectable; local paired user must match web user, and a live server heartbeat rechecks device/user authorization first. Separate explicit optional Facebook scripting permission is granted from the popup. Reader opens normal visible tabs, reads DOM headings/links and scrolls the joined-groups view within bounded time/2,000-result limits. No cookie/token/private API access, no join/leave/post operation. Login/checkpoint and missing/ambiguous headings fail explicitly. Group discovery always reports incomplete coverage rather than claiming all groups were found.

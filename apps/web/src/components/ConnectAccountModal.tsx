@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
+import { readProfileFromBrowser, type BrowserFacebookProfile } from '../services/extensionBridge';
 
 interface ConnectAccountModalProps {
   open: boolean;
@@ -8,8 +9,10 @@ interface ConnectAccountModalProps {
 }
 
 export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, onClose }) => {
-  const { createManualProfile, simulateDemoOAuthConnect, addToast } = useApp();
-  const [tab, setTab] = useState<'oauth' | 'manual'>('oauth');
+  const { currentUser, accounts, createManualProfile, simulateDemoOAuthConnect, addToast } = useApp();
+  const [tab, setTab] = useState<'browser' | 'oauth' | 'manual'>(IS_DEMO_MODE ? 'oauth' : 'browser');
+  const [browserProfile, setBrowserProfile] = useState<BrowserFacebookProfile | null>(null);
+  const [busy, setBusy] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [facebookUid, setFacebookUid] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -17,16 +20,45 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setBrowserProfile(null);
+    setTab(IS_DEMO_MODE ? 'oauth' : 'browser');
     setDisplayName('');
     setFacebookUid('');
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+  }, [open, onClose, busy]);
 
   if (!open) return null;
+  const readBrowser = async () => {
+    if (!currentUser) return;
+    setBusy(true); setError(null); setBrowserProfile(null);
+    try { setBrowserProfile(await readProfileFromBrowser(currentUser.id)); }
+    catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  };
+  const saveBrowser = async () => {
+    if (!currentUser || !browserProfile || busy) return;
+    setBusy(true); setError(null);
+    try {
+      const fresh = await readProfileFromBrowser(currentUser.id);
+      if (fresh.profileUrl !== browserProfile.profileUrl || fresh.displayName !== browserProfile.displayName || fresh.facebookUid !== browserProfile.facebookUid) {
+        setBrowserProfile(fresh); throw Error('Phiên Facebook đã thay đổi. Kiểm tra hồ sơ mới rồi xác nhận lại.');
+      }
+      const existing = fresh.facebookUid ? accounts.find(a => a.facebookUid === fresh.facebookUid && a.status !== 'DISCONNECTED') : null;
+      if (existing) throw Error(`Hồ sơ ${existing.displayName} đã có trong web.`);
+      const result = await createManualProfile({ displayName: fresh.displayName, facebookUid: fresh.facebookUid });
+      if (!result.ok) throw Error(result.error ?? 'Không lưu được hồ sơ Facebook.');
+      addToast('success', 'Đã thêm hồ sơ Facebook từ trình duyệt', fresh.displayName); onClose();
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(false); }
+  };
 
   const handleSubmitOAuthDemo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,7 +101,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
       role="dialog"
       aria-modal="true"
       aria-labelledby="connect-account-title"
-      onClick={onClose}
+      onClick={() => { if (!busy) onClose(); }}
     >
       <div
         className="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden"
@@ -87,6 +119,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
           <button
             type="button"
             onClick={onClose}
+            disabled={busy}
             aria-label="Đóng"
             className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-200/70"
           >
@@ -96,9 +129,11 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
 
         <div className="p-5 space-y-4">
           {/* Tabs */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100">
+          <div className={`grid ${IS_DEMO_MODE ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5 p-1 rounded-lg bg-slate-100`}>
+            {!IS_DEMO_MODE && <button type="button" disabled={busy} onClick={() => { setTab('browser'); setError(null); }} className={`h-8 rounded-md text-xs font-semibold ${tab === 'browser' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600'}`}>Facebook trình duyệt</button>}
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setTab('oauth');
                 setError(null);
@@ -111,6 +146,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setTab('manual');
                 setError(null);
@@ -129,7 +165,17 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
             </div>
           )}
 
-          {tab === 'oauth' ? (
+          {tab === 'browser' ? <div className="space-y-4">
+            <p className="text-xs text-slate-600 leading-relaxed">Đăng nhập Facebook trong cùng Chrome profile, ghép nối extension 1.3.0 rồi bấm “Cho phép đọc Facebook” trong extension. Tool mở hồ sơ đang đăng nhập để bạn kiểm tra trước khi thêm vào web.</p>
+            <button type="button" disabled={busy} onClick={() => void readBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy ? 'Đang xử lý…' : 'Đọc Facebook đang đăng nhập'}</button>
+            {browserProfile && <div className="rounded-lg border border-slate-200 p-3 space-y-2 text-xs">
+              <p className="font-bold text-slate-900">{browserProfile.displayName}</p>
+              <a href={browserProfile.profileUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-blue-600">{browserProfile.profileUrl}</a>
+              <p className="text-slate-500">{browserProfile.facebookUid ? `Facebook UID: ${browserProfile.facebookUid}` : 'Facebook chưa hiển thị UID số; tool giữ trống.'}</p>
+              <p className="text-slate-500">Xác nhận đây là hồ sơ bạn muốn dùng để đăng nhóm. Đây là thông tin đọc từ trình duyệt, chưa phải xác minh hoặc cấp quyền qua Meta.</p>
+              <button type="button" disabled={busy} onClick={() => void saveBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50">Xác nhận và thêm vào web</button>
+            </div>}
+          </div> : tab === 'oauth' ? (
             IS_DEMO_MODE ? (
               <form onSubmit={handleSubmitOAuthDemo} className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">

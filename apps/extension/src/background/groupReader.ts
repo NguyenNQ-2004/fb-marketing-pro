@@ -4,7 +4,7 @@ export type ReadGroup = { groupName: string; groupUrl: string; groupUid: string 
 const reserved = new Set(['feed', 'joins', 'discover', 'create', 'notifications', 'search', 'you']);
 export async function readFacebookGroups(action: 'resolve-group' | 'scan-groups', rawUrl?: string) {
   if (!await chrome.permissions.contains({ permissions: ['scripting'], origins: ['https://www.facebook.com/*'] }))
-    throw Error('Mở extension, bấm “Cho phép đọc nhóm Facebook” một lần rồi thử lại.');
+    throw Error('Mở extension, bấm “Cho phép đọc Facebook” một lần rồi thử lại.');
   const normalized = action === 'resolve-group' ? normalizeFacebookGroupUrl(rawUrl ?? '') : null;
   if (action === 'resolve-group' && (!normalized || reserved.has(new URL(normalized).pathname.split('/')[2].toLowerCase()))) throw Error('Đường dẫn nhóm không hợp lệ.');
   const url = normalized ?? 'https://www.facebook.com/groups/joins/';

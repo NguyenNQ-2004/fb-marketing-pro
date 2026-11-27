@@ -1,13 +1,14 @@
 import { getSession, saveSession } from '../storage/session';
 import { createBrowserPublisher } from './browserPublisher';
 import { readFacebookGroups } from './groupReader';
+import { readFacebookProfile } from './profileReader';
 let queue:Promise<unknown>=Promise.resolve();
 const serial=<T>(fn:()=>Promise<T>)=>{const next=queue.then(fn,fn);queue=next.catch(()=>{});return next;};
 async function api(path:string,method='GET',body?:unknown){const session=await getSession();if(!session)throw Error('Chưa ghép nối thiết bị.');if(new Date(session.expiresAt)<=new Date()){await saveSession(null);throw Error('Phiên thiết bị hết hạn. Hãy ghép nối lại.');}const response=await fetch(session.base+'/extension'+path,{method,headers:{Authorization:`Device ${session.token}`,...(method!=='GET'?{'Content-Type':'application/json','X-CSRF-Protection':'1'}:{})},...(method!=='GET'?{body:JSON.stringify(body??{})}:{})});const result=await response.json();if(!response.ok){if(response.status===401)await saveSession(null);throw Error(result.error?.message??'Không thể kết nối API.');}return result.data;}
 const publisher=createBrowserPublisher((path,method,body)=>serial(()=>api(path,method,body)));
 const recovery=publisher.recover().catch(()=>{});
 chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
-  if (!sender.url || new URL(sender.url).origin !== 'https://fb-marketing-pro.vercel.app' || !['resolve-group','scan-groups'].includes(message?.action)) return false;
+  if (!sender.url || new URL(sender.url).origin !== 'https://fb-marketing-pro.vercel.app' || !['resolve-group','scan-groups','read-profile'].includes(message?.action)) return false;
   void (async () => {
     const session = await getSession();
     if (!session || new Date(session.expiresAt) <= new Date() || session.base !== 'https://fb-marketing-pro.vercel.app/api' || session.device.userId !== message.userId)
@@ -15,7 +16,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     await serial(heartbeat); // Recheck current device/user authorization before reading.
     const attempt = await publisher.state();
     if (attempt && ['OPENING','PREPARING','SUBMITTING'].includes(attempt.phase)) throw Error('Đang đăng bài. Hãy đợi lượt đăng kết thúc rồi đọc nhóm.');
-    const data = await readFacebookGroups(message.action, message.url);
+    const data = message.action === 'read-profile' ? await readFacebookProfile() : await readFacebookGroups(message.action, message.url);
     if (sender.tab?.id) await chrome.tabs.update(sender.tab.id, { active: true }).catch(() => {});
     return data;
   })().then(data => respond({ ok: true, data })).catch(error => respond({ ok: false, error: error.message }));
