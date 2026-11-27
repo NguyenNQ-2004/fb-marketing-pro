@@ -1,0 +1,16 @@
+.git
+.cache
+.agents
+.codex
+.env*
+**/.env*
+node_modules
+**/node_modules
+**/dist
+coverage
+*.dump
+*.log
+infrastructure/certs
+packages/database/src/generated
+supabase/.temp
+supabase/.branches
