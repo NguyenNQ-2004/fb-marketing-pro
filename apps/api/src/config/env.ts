@@ -15,7 +15,7 @@ const schema = z.object({
   REFRESH_TOKEN_TTL: z.coerce.number().int().min(300).max(2592000).default(2592000),
   CHALLENGE_TTL: z.coerce.number().int().min(60).max(86400).default(900),
   COOKIE_SECURE: flag.default(false),
-  EMAIL_PROVIDER: z.enum(['capture', 'smtp', 'resend']).default('capture'),
+  EMAIL_PROVIDER: z.enum(['capture', 'smtp', 'resend', 'unconfigured']).default('capture'),
   RESEND_API_KEY: z.string().min(1).optional(),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),

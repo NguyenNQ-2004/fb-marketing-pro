@@ -1,5 +1,14 @@
 # FB POST PRO implementation status
 
+## Live deployment update — 2026-11-28 (supersedes pending items below)
+
+Owner approved public canonical production access and explicit unavailable-email mode. Applied Vercel standard protection: production domain public, previews/internal deployment URLs protected. Uploaded 16 application configuration secrets without printing values. Deployed Supabase fb-api successfully. Public https://fb-marketing-pro.vercel.app returned HTTP 200; /api/health returned ok and /api/ready returned ready. These are deployment startup/database connectivity observations only, not registration/login or publishing acceptance tests.
+
+EMAIL_PROVIDER=unconfigured now permits existing registration/login behavior without creating verification challenges, sending pretend mail or setting emailVerifiedAt. Verification/recovery endpoints return 503 CONFIGURATION_REQUIRED before looking up accounts. HTTPS, Secure cookies, password hashing, live sessions, refresh replay revocation, ownership and CSRF remain required. Frontend registration copy no longer claims an email was sent. Enable Resend later with a real verified sender and API key.
+
+Database and private media now live on Supabase; Render is not required. Worker Cron's observed empty-queue HTTP 200 remains deployment evidence only. Business modules remain IMPLEMENTED_NOT_TESTED. No automated tests, lint, typecheck, local verification build or browser QA executed. No fabricated users, subscriptions, payments or Facebook posts. Meta approval/configuration, payment configuration and extension installation/pairing remain outstanding. Aggregate PR #3 remains open, not merged; Vercel production Git tracking remains main while the current production deployment was explicitly published from feature/complete-fb-post-pro.
+
+
 ## Hosted deployment session (owner explicitly requested direct deployment)
 
 Vercel CLI and Supabase CLI authenticated through owner-completed browser flows. Owner explicitly approved creating only the new Vercel project fb-marketing-pro in nguyennqs-projects, preserving unrelated tool-facebook and other projects. Project linked to NguyenNQ-2004/fb-marketing-pro, Node 24, root directory, real API build variables. Frontend production deployment READY at https://fb-marketing-pro.vercel.app (deployment dpl_s3529FnyPA8zZvi95BrBykJu6pv1). This is deployment status, not frontend/business acceptance. Current Vercel protection still requires owner confirmation before making the production domain public; production Git tracking remains main, while this CLI deployment used the feature branch source.

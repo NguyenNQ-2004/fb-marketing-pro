@@ -28,7 +28,7 @@ Use Node >=22.12 (containers use Node 24), Bun 1.4.5 and root bun.lock only. Ins
 5. Alternatively configure MinIO image/credentials and a private bucket, then `bun run dev` starts the local app Compose profile. Docker build commands are declared for later use; no images were built in this delivery. Apply migrations from the host through the guarded local URL before using containers.
 6. Register a user. No paid trial is invented. Use the explicit initial Admin bootstrap in the deployment guide, create plans through Admin and activate subscriptions by an approved grant or verified/allowed payment confirmation.
 
-Capture email mode records bounded in-process messages for an injected development harness. It does not send email or expose tokens through an API/log. Production requires authenticated email delivery (TLS SMTP on Node or Resend HTTPS on Edge), HTTPS and Secure cookies.
+Capture email mode records bounded in-process messages for an injected development harness. It does not send email or expose tokens through an API/log. Production requires HTTPS and Secure cookies. Explicit EMAIL_PROVIDER=unconfigured permits registration/login while verification and password recovery return CONFIGURATION_REQUIRED; it never marks addresses verified. Enable authenticated delivery later with TLS SMTP on Node or Resend HTTPS on Edge.
 
 Build/test/typecheck scripts are declared for later use. **Do not execute verification without a separate owner request.** CI is workflow_dispatch only; branch protection is unchanged.
 

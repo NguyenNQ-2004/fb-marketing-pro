@@ -71,7 +71,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
     addToast(
       'success',
       IS_DEMO_MODE ? 'Tạo tài khoản DEMO thành công' : 'Đã tạo tài khoản',
-      IS_DEMO_MODE ? 'Tài khoản mới được cấp dùng thử 7 ngày gói Cơ Bản trong môi trường DEMO.' : 'Kiểm tra email để xác minh. Chưa có gói trả phí nào được tự động cấp.'
+      IS_DEMO_MODE ? 'Tài khoản mới được cấp dùng thử 7 ngày gói Cơ Bản trong môi trường DEMO.' : 'Bạn đã có thể đăng nhập. Chưa có gói trả phí nào được tự động cấp.'
     );
     navigate('/post', { replace: true });
   };

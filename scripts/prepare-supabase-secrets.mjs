@@ -2,7 +2,7 @@ import { loadEnvFile } from 'node:process';
 import { writeFileSync } from 'node:fs';
 
 loadEnvFile(new URL('../.env.supabase', import.meta.url));
-const required = ['DATABASE_URL', 'APP_ORIGIN', 'JWT_SECRET', 'CREDENTIAL_ENCRYPTION_KEY', 'WORKER_CRON_SECRET', 'RESEND_API_KEY', 'EMAIL_FROM'];
+const required = ['DATABASE_URL', 'APP_ORIGIN', 'JWT_SECRET', 'CREDENTIAL_ENCRYPTION_KEY', 'WORKER_CRON_SECRET', ...(process.env.EMAIL_PROVIDER === 'resend' ? ['RESEND_API_KEY', 'EMAIL_FROM'] : [])];
 for (const key of required) {
   const value = process.env[key];
   if (!value || /REPLACE_WITH|YOUR[-_]|placeholder/i.test(value)) throw new Error(`Fill ${key} in private .env.supabase first (value omitted).`);
@@ -17,8 +17,8 @@ if (!['postgres:', 'postgresql:'].includes(database.protocol) || database.hash |
 if (process.env.JWT_SECRET.length < 43 || new Set(process.env.JWT_SECRET).size < 16 || process.env.WORKER_CRON_SECRET.length < 43)
   throw new Error('Use generated random JWT/Cron secrets.');
 if (Buffer.from(process.env.CREDENTIAL_ENCRYPTION_KEY, 'base64').length !== 32) throw new Error('Encryption key must encode 32 random bytes.');
-if (process.env.EMAIL_PROVIDER !== 'resend' || process.env.NODE_ENV !== 'production' || process.env.COOKIE_SECURE !== 'true')
-  throw new Error('Hosted configuration requires production, Secure cookies and configured Resend.');
+if (!['resend', 'unconfigured'].includes(process.env.EMAIL_PROVIDER) || process.env.NODE_ENV !== 'production' || process.env.COOKIE_SECURE !== 'true')
+  throw new Error('Hosted configuration requires production, Secure cookies and explicit email mode.');
 const allowed = [...required, 'NODE_ENV', 'COOKIE_SECURE', 'DATABASE_POOL_MAX', 'TRUST_PROXY_HOPS', 'EMAIL_PROVIDER', 'MEDIA_STORAGE_PROVIDER', 'MEDIA_MAX_BYTES', 'MEDIA_BUCKET',
   'EXTENSION_ORIGINS', 'META_APP_ID', 'META_APP_SECRET', 'META_GRAPH_VERSION', 'META_REDIRECT_URI', 'PAYMENT_PROVIDER',
   'ALLOW_MANUAL_PAYMENT_CONFIRMATION', 'ALLOW_ADMIN_SUBSCRIPTION_GRANTS'];

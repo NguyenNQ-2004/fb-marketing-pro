@@ -23,6 +23,6 @@ export function configureEdgeEnvironment(kind: 'api' | 'worker') {
   // Conservative per-client throttling: never trust a caller-supplied XFF chain.
   // With no trusted IP proxy contract, requests share a bucket per edge peer.
   if (env.TRUST_PROXY_HOPS !== '0') throw new Error('Edge requires an explicit untrusted proxy configuration');
-  if (kind === 'api' && env.EMAIL_PROVIDER !== 'resend') throw new Error('Edge API requires EMAIL_PROVIDER=resend and configured HTTP mail credentials');
+  if (kind === 'api' && !['resend', 'unconfigured'].includes(env.EMAIL_PROVIDER ?? '')) throw new Error('Edge API requires configured Resend or explicit unconfigured email mode');
   return env;
 }

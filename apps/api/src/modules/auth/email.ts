@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import type { Config } from '../../config/env.ts';
+import { ApiError } from '../../lib/errors.ts';
 export type AuthMail = { to: string; purpose: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET'; url: string };
 export interface EmailService { send(mail: AuthMail): Promise<void> }
 export class CaptureEmailService implements EmailService {
@@ -7,6 +8,9 @@ export class CaptureEmailService implements EmailService {
   async send(mail: AuthMail) { this.messages.push(mail); if (this.messages.length > 100) this.messages.shift(); }
 }
 export function createEmailService(config: Config): EmailService {
+  if (config.EMAIL_PROVIDER === 'unconfigured') return { async send() {
+    throw new ApiError(503, 'CONFIGURATION_REQUIRED', 'Dịch vụ email chưa được cấu hình.');
+  }};
   if (config.EMAIL_PROVIDER === 'capture') return new CaptureEmailService();
   if (config.EMAIL_PROVIDER === 'resend') return { async send(mail) {
     const response = await fetch('https://api.resend.com/emails', {

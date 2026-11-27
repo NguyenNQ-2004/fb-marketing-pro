@@ -27,8 +27,8 @@ export class AuthService {
   private async deliver(to: string, purpose: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET', token: string) {
     // Fragment avoids tokens in HTTP request/referrer logs; Phase 05 must explicitly exchange it.
     const route = purpose === 'PASSWORD_RESET' ? '/reset-password#token=' : '/login#verify=';
-    try { await this.email.send({ to, purpose, url: `${this.config.APP_ORIGIN}${route}${encodeURIComponent(token)}` }); }
-    catch { process.stderr.write(JSON.stringify({ event: 'auth_email_delivery_failed' }) + '\n'); }
+    try { await this.email.send({ to, purpose, url: `${this.config.APP_ORIGIN}${route}${encodeURIComponent(token)}` }); return true; }
+    catch { process.stderr.write(JSON.stringify({ event: 'auth_email_delivery_failed' }) + '\n'); return false; }
   }
 
   async register(input: { displayName: string; email: string; password: string }) {
@@ -37,12 +37,14 @@ export class AuthService {
       const result = await this.db.$transaction(async tx => {
         const user = await tx.user.create({ data: { displayName: input.displayName, email: input.email, passwordHash, role: 'CUSTOMER' } });
         await tx.post.createMany({ data: Array.from({ length: 10 }, (_, i) => ({ userId: user.id, slotNumber: i + 1, status: 'DRAFT' as const })) });
-        const token = await this.challenge(tx, user.id, 'EMAIL_VERIFICATION');
+        const token = this.config.EMAIL_PROVIDER === 'unconfigured' ? null : await this.challenge(tx, user.id, 'EMAIL_VERIFICATION');
         await audit(tx, user.id, 'REGISTERED');
         return { user, token };
       });
-      await this.deliver(result.user.email, 'EMAIL_VERIFICATION', result.token);
-      return { user: publicUser(result.user), message: 'Account created. Check your configured mailbox to verify your email.' };
+      const delivered = result.token ? await this.deliver(result.user.email, 'EMAIL_VERIFICATION', result.token) : false;
+      return { user: publicUser(result.user), message: delivered
+        ? 'Account created. Check your configured mailbox to verify your email.'
+        : 'Tài khoản đã được tạo. Bạn có thể đăng nhập; dịch vụ xác minh email hiện chưa khả dụng.' };
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002') throw new ApiError(409, 'EMAIL_IN_USE', 'This email cannot be registered.');
       throw error;
@@ -108,6 +110,7 @@ export class AuthService {
   }
 
   async requestChallenge(email: string, purpose: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET') {
+    if (this.config.EMAIL_PROVIDER === 'unconfigured') throw new ApiError(503, 'CONFIGURATION_REQUIRED', 'Xác minh email và quên mật khẩu chưa được cấu hình.');
     const user = await this.db.user.findUnique({ where: { email } });
     if (!user || user.status !== 'ACTIVE' || purpose === 'EMAIL_VERIFICATION' && user.emailVerifiedAt) return;
     const token = await this.db.$transaction(async tx => {
@@ -121,6 +124,7 @@ export class AuthService {
   }
 
   async consumeChallenge(token: string, purpose: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET', newPassword?: string) {
+    if (this.config.EMAIL_PROVIDER === 'unconfigured') throw new ApiError(503, 'CONFIGURATION_REQUIRED', 'Xác minh email và quên mật khẩu chưa được cấu hình.');
     const found = await this.db.authChallenge.findUnique({ where: { tokenHash: tokenHash(token) } });
     if (!found || found.purpose !== purpose) throw invalidChallenge();
     const passwordHash = newPassword ? await hashPassword(newPassword) : undefined;

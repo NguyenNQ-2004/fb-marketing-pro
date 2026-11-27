@@ -50,7 +50,7 @@ Mở `.env.supabase` trên máy, điền các placeholder còn lại:
 | `RESEND_API_KEY` | API key Resend dùng gửi email xác minh/reset qua HTTPS |
 | `EMAIL_FROM` | Địa chỉ gửi thuộc domain đã xác minh với Resend, không tự đặt một địa chỉ chưa có quyền gửi |
 
-SMTP không còn bắt buộc cho hướng Edge này; production vẫn cần email provider thực để không giả vờ gửi mail. Resend API key không phải Supabase API key. Supabase tự cấp `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` cho Edge runtime; không đặt chúng vào Vercel, không upload lại tên reserved `SUPABASE_*`.
+Chủ sở hữu đã chọn chạy web trước: đặt `EMAIL_PROVIDER=unconfigured`, bỏ `RESEND_API_KEY` và `EMAIL_FROM`. Đăng ký/đăng nhập vẫn hoạt động; xác minh email và quên mật khẩu trả `CONFIGURATION_REQUIRED`, không giả vờ gửi mail hoặc tự xác minh tài khoản. Để bật email sau, đổi `EMAIL_PROVIDER=resend` và điền hai giá trị trên rồi upload secrets. Resend API key không phải Supabase API key. Supabase tự cấp `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` cho Edge runtime; không đặt chúng vào Vercel, không upload lại tên reserved `SUPABASE_*`.
 
 Tên bucket dùng biến `MEDIA_BUCKET`, mặc định `fb-post-media`. Lệnh chuẩn bị file upload bên dưới chỉ xuất whitelist cấu hình ứng dụng, không xuất biến reserved `SUPABASE_*`.
 
