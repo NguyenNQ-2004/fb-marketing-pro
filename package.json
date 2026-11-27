@@ -1,0 +1,13 @@
+{
+  "name": "fb-marketing-pro",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "engines": { "node": ">=22.12.0", "bun": ">=1.4.5" },
+  "workspaces": ["apps/web"],
+  "scripts": {
+    "dev:web": "bun run --cwd apps/web dev",
+    "build:web": "bun run --cwd apps/web build",
+    "typecheck:web": "bun run --cwd apps/web typecheck",
+    "test:web": "bun run --cwd apps/web test"
+  }
+}

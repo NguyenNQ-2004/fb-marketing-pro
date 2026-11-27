@@ -1,0 +1,77 @@
+# Frontend V3 import manifest
+
+Source SHA-256 values before adaptation. All src/, public/, docs/ and design/ files are byte-identical to baseline. The source .gitignore is replaced by the new monorepo root ignore rules; no .git directory, secrets or generated output is imported.
+
+| Source path | Destination path | Source SHA-256 | Status |
+|---|---|---|---|
+| `src/App.tsx` | `apps/web/src/App.tsx` | `d5080431091595fb716631ccb8626ea6bc0cd5e9b026aac5cb9f86aaf81df1fa` | `Unchanged` |
+| `src/components/ChangePasswordModal.tsx` | `apps/web/src/components/ChangePasswordModal.tsx` | `983f1022f0fdd2bc5b37469c48896b26a0b2dafafd5ca1df4dfaf4d082c63f11` | `Unchanged` |
+| `src/components/composer/CollectionModal.tsx` | `apps/web/src/components/composer/CollectionModal.tsx` | `349c6a56b1fef2814adfeb295e172e80e7a9d71fecd5e717f5f86d1692e3d82c` | `Unchanged` |
+| `src/components/composer/ConfirmPublishModal.tsx` | `apps/web/src/components/composer/ConfirmPublishModal.tsx` | `86b10dd8aef57830bcb98e80a53ece465ea65e7754bb72c0509b35590ec1420c` | `Unchanged` |
+| `src/components/composer/CsvImportModal.tsx` | `apps/web/src/components/composer/CsvImportModal.tsx` | `c2189678d0a0ad14717a243e2d1cf1fd5f1a3cc0d3d982751fb537fdd2de3d6d` | `Unchanged` |
+| `src/components/composer/GroupFormModal.tsx` | `apps/web/src/components/composer/GroupFormModal.tsx` | `6325c7f061aaa7d7db5f1ab0ab141cca1dcc5cffbed3c40cc2adf8bac7bf1734` | `Unchanged` |
+| `src/components/ConfirmDialog.tsx` | `apps/web/src/components/ConfirmDialog.tsx` | `ac3163c1f5289eaf289ab19b403d9715455face2279f4ded88d6003e110eb6ba` | `Unchanged` |
+| `src/components/ConnectAccountModal.tsx` | `apps/web/src/components/ConnectAccountModal.tsx` | `774789e1598daa6b2cbbb954f64ed34384790df6fd90a87684fa3519ed4e21d2` | `Unchanged` |
+| `src/components/ExtensionGuideModal.tsx` | `apps/web/src/components/ExtensionGuideModal.tsx` | `1ad175b270bb21dee40a875628d09c1b0c809842b65fffbf39b5506ae5bfa255` | `Unchanged` |
+| `src/components/LayoutShell.tsx` | `apps/web/src/components/LayoutShell.tsx` | `504f00fff739bc1a7b38a85ca2f5f9286be17ee6766415af692693f016914076` | `Unchanged` |
+| `src/components/MediaPreview.tsx` | `apps/web/src/components/MediaPreview.tsx` | `c49160a453ef4e7de01674a2cb0b470bab3c93ca3bbb4cfce9110f1fde58b886` | `Unchanged` |
+| `src/components/SafeImage.tsx` | `apps/web/src/components/SafeImage.tsx` | `97d3cc6f29e0c7a92b4a833a5668e3e439140fd540b99948bd6eb6217d81680d` | `Unchanged` |
+| `src/components/TaskDrawer.tsx` | `apps/web/src/components/TaskDrawer.tsx` | `07272fac81f792984e605cbea0c4c36ee1ba35ed7fe6a0aad20d6310ad115f26` | `Unchanged` |
+| `src/components/ToastContainer.tsx` | `apps/web/src/components/ToastContainer.tsx` | `b3114b8865713af3faaa352a1ee1a406cd507ac6078737022d0dbb0a54f59681` | `Unchanged` |
+| `src/config/demoConfig.ts` | `apps/web/src/config/demoConfig.ts` | `905ded3585c308e21adb087098a19cc02a1b40ba7e59039705f719af50118326` | `Unchanged` |
+| `src/data/mockData.ts` | `apps/web/src/data/mockData.ts` | `63e9459c17a6c94f641247dfeed2404410d34e9298c9d881490216b50bd6be94` | `Unchanged` |
+| `src/index.css` | `apps/web/src/index.css` | `5ca067812111a059f7324c0fc57217ca77b359a9be8674975dccbd5eb1ebbd11` | `Unchanged` |
+| `src/main.tsx` | `apps/web/src/main.tsx` | `47ae3e53e64c565ee24467e34ec314be9b42a56ba76b02ced3bd8e923675b43c` | `Unchanged` |
+| `src/pages/AccountsPage.tsx` | `apps/web/src/pages/AccountsPage.tsx` | `f1e49d2f718d0f6cd875b4993ecbc0dbb595a9fc08ff28b4b3f1e967148fbbff` | `Unchanged` |
+| `src/pages/AdminPage.tsx` | `apps/web/src/pages/AdminPage.tsx` | `d3eb93826c84b99bb1321c02dcf94660c0a4e9d7ac4d12f42ed1e120c0119ed9` | `Unchanged` |
+| `src/pages/AuthPage.tsx` | `apps/web/src/pages/AuthPage.tsx` | `803d3b47964bc9ce0cdaafcca4a844876f237d91bd74627d22956d840e374260` | `Unchanged` |
+| `src/pages/DashboardPage.tsx` | `apps/web/src/pages/DashboardPage.tsx` | `dab9651ee7779e9a63f55b667ea1309c63183b24eacbc44f3a961d2a31c4b5f1` | `Unchanged` |
+| `src/pages/ExtensionPopupPage.tsx` | `apps/web/src/pages/ExtensionPopupPage.tsx` | `34b61890155b228f76a364d6bb3f30532e8a9adc44e724b0b4d964ec5ce8935f` | `Unchanged` |
+| `src/pages/PostComposerPage.tsx` | `apps/web/src/pages/PostComposerPage.tsx` | `d216023e2edfc091724413cc78ece52e3e5aeb5a0ce5acade4834d26770e8596` | `Unchanged` |
+| `src/pages/PricingPage.tsx` | `apps/web/src/pages/PricingPage.tsx` | `3cf9e3266880bd1f0c75ed6c0a453cf67b147d54f84237976c478e56cd45e780` | `Unchanged` |
+| `src/services/contracts.ts` | `apps/web/src/services/contracts.ts` | `28a74bf61b0c57feae622fde21bdfa0710908faeb46f232da7aff57506bc440f` | `Unchanged` |
+| `src/services/mediaStorage.ts` | `apps/web/src/services/mediaStorage.ts` | `c440799258869f27b33660617dcd243e1be2341561ee318dff953a85570f088e` | `Unchanged` |
+| `src/services/mediaStore.ts` | `apps/web/src/services/mediaStore.ts` | `1969eabbb8c896c3373282d8bd962997dabe8f70d44946bf13a735b540e5822d` | `Unchanged` |
+| `src/services/mockService.ts` | `apps/web/src/services/mockService.ts` | `483c1e6d94afd2af38b22e10a034b7aee7d236f920b6fa8e8fb1783ef9545359` | `Unchanged` |
+| `src/services/__tests__/acceptanceV3.test.ts` | `apps/web/src/services/__tests__/acceptanceV3.test.ts` | `31db89cc2e4d45ff9c57eb2fe028d6ca082831eb7474e7add2ffdf711d93fe61` | `Unchanged` |
+| `src/services/__tests__/mockService.test.ts` | `apps/web/src/services/__tests__/mockService.test.ts` | `eee236e01eab2af5d4b304338a4240369b8070b777adae3ed9bdf913edd12b9a` | `Unchanged` |
+| `src/state/AppContext.tsx` | `apps/web/src/state/AppContext.tsx` | `1d3c428f125c2a986add8b56e3f562d0266706cb9895fe0f7e16a5a105080dda` | `Unchanged` |
+| `src/types/api.ts` | `apps/web/src/types/api.ts` | `9f910fd7d7bf2de6cc57c495278cbbc7cf1b55133bf7c0c30421328e97504339` | `Unchanged` |
+| `src/types/app.ts` | `apps/web/src/types/app.ts` | `21d92a345f32a169e18cd1d257563573223e6437f422e904d798c66da715ab4f` | `Unchanged` |
+| `src/types/domain.ts` | `apps/web/src/types/domain.ts` | `5ad61ac876e7b13151809a450ac4cc9a2c1239f3a8990393423ca31f524b3e05` | `Unchanged` |
+| `src/types/viewModels.ts` | `apps/web/src/types/viewModels.ts` | `fd14bdc462ae59ea041f734c024690d9524fc6d9a5bd43adace39be1ba069dc6` | `Unchanged` |
+| `src/utils/csv.ts` | `apps/web/src/utils/csv.ts` | `e1b8ef11c35d0eff2043e9b6b62b1bfd14f55cee934cb972481e968fe65caa0e` | `Unchanged` |
+| `src/utils/dateTime.ts` | `apps/web/src/utils/dateTime.ts` | `e3949429421fd7019e9b41cd6bac1bbc3841a9894cfc05f2fb084ebd00cd31f4` | `Unchanged` |
+| `src/utils/formatters.ts` | `apps/web/src/utils/formatters.ts` | `5e6042268e0f8505da0ecdbc03f94399b5ed403806af5299efa290901cb0ba55` | `Unchanged` |
+| `src/utils/taskStatus.ts` | `apps/web/src/utils/taskStatus.ts` | `064d0cc1039d8920b7e74a28b837acbb0c6e82dc92c95ae3b112f9d41fbb8b53` | `Unchanged` |
+| `src/utils/validation.ts` | `apps/web/src/utils/validation.ts` | `4aca4d2f91a8f7f636f493c83abdd2ece71e18ec0634c0c55069338d3791e5e4` | `Unchanged` |
+| `src/utils/__tests__/taskStatus.test.ts` | `apps/web/src/utils/__tests__/taskStatus.test.ts` | `216b3f4d60792738bc5dc33d74495ffd226ef902329d652ec015785024512b58` | `Unchanged` |
+| `src/utils/__tests__/validationAndCsv.test.ts` | `apps/web/src/utils/__tests__/validationAndCsv.test.ts` | `60b4531f6bac3700af9f1fb8c442e932be6bff6680677646b671b6782d627d4c` | `Unchanged` |
+| `public/assets/aistudio/Paste_November_27__2026_-_10_06AM_6eb5b9d0` | `apps/web/public/assets/aistudio/Paste_November_27__2026_-_10_06AM_6eb5b9d0` | `cdf4fb751bf385c86ce3e1504148ae538321bba93aecba4a6b059ddcc50f07d8` | `Unchanged` |
+| `docs/ACTIONS.md` | `docs/frontend/ACTIONS.md` | `a4e53417e81496fb755f04e51711c0c7d572e1833faac791e563ae9eef576769` | `Unchanged` |
+| `docs/API_MAPPING.md` | `docs/frontend/API_MAPPING.md` | `67e4341bd1da5b573ed2a6bd60c7c7e207c1be12c45de294f0f1382649144411` | `Unchanged` |
+| `docs/DATA_CONTRACT.md` | `docs/frontend/DATA_CONTRACT.md` | `ec3bc77d9ae223b3113fc151c36fc22f58d52d19f43ddfc995a74c5066d8bccb` | `Unchanged` |
+| `docs/DESIGN.md` | `docs/frontend/DESIGN.md` | `c626fb0be80122facf2fefb62fe7de7ddad7baad7c8aa4fcd5d254612a4f4cd1` | `Unchanged` |
+| `docs/FRONTEND_AUDIT.md` | `docs/frontend/FRONTEND_AUDIT.md` | `7f23937cce46ea608b45fd1b3b00b1b129bfa9be5338d2a50daaecc31b94c948` | `Unchanged` |
+| `docs/OPEN_QUESTIONS.md` | `docs/frontend/OPEN_QUESTIONS.md` | `1ae158e7500250ecaf1d95542d21e5c7cebf082f04c5fc22975a17c475684575` | `Unchanged` |
+| `docs/SCREEN_MAPPING.md` | `docs/frontend/SCREEN_MAPPING.md` | `3fcda9302f05085f3010d906310a48180494a8508069c714d7448f6cc9809588` | `Unchanged` |
+| `docs/TASK_STATE_MACHINE.md` | `docs/frontend/TASK_STATE_MACHINE.md` | `5fe162d2be982039f809604eb0c146dc2c71bad101931b96cf8575c10b7eeb9c` | `Unchanged` |
+| `docs/TEST_REPORT.md` | `docs/frontend/TEST_REPORT.md` | `8f2f481bfeb6793704749101f7ed491cf837a63c5a52cba651a9cd943e3957d7` | `Unchanged` |
+| `design/Chrome_Extension_Popup.html` | `docs/design/archive/stitch-v1/Chrome_Extension_Popup.html` | `3a3a5095ee3d138b5f2d753f489611bc7b7743a14d4a3ddc6ce0f9dc91c75cce` | `Unchanged` |
+| `design/G_i_d_ch_v__v__thanh_to_n.html` | `docs/design/archive/stitch-v1/G_i_d_ch_v__v__thanh_to_n.html` | `9282b353a08529b76154205e7288e09b9ae6acdc99c735882f429c043f40fe06` | `Unchanged` |
+| `design/prompt.txt` | `docs/design/archive/stitch-v1/prompt.txt` | `420e274b73543edf27e084e6ebe986971c25609b4744a76873ae2a4e93665633` | `Unchanged` |
+| `design/Qu_n_tr__h__th_ng.html` | `docs/design/archive/stitch-v1/Qu_n_tr__h__th_ng.html` | `1a08a092f40a67860e295baaf7d80c3bfecfe4a31ec67fb260aa9ee36cdf9c15` | `Unchanged` |
+| `design/README.md` | `docs/design/archive/stitch-v1/README.md` | `504aa1a152d1fcb8d2d9925881288af8e3675d2999563c1c48765c0d823c05e8` | `Unchanged` |
+| `design/T_i_kho_n_Facebook.html` | `docs/design/archive/stitch-v1/T_i_kho_n_Facebook.html` | `528fd2dde49e143fd59b3da056b7787ce6f5a6a27e84ce0da12227a4f0071b09` | `Unchanged` |
+| `design/T_ng_quan_v__l_ch___ng.html` | `docs/design/archive/stitch-v1/T_ng_quan_v__l_ch___ng.html` | `7df27e8c1de96c3a2637e3cfa04c9725462a8de669b7136c0d80f4f1ac623488` | `Unchanged` |
+| `design/_post___C_c_Modal___Dialog_nghi_p_v_.html` | `docs/design/archive/stitch-v1/_post___C_c_Modal___Dialog_nghi_p_v_.html` | `f4d068d4c8b06c4692db9e0523ee3f77d57e9fa2a83b8b451a8baa1e06a30d6a` | `Unchanged` |
+| `design/__ng_b_i_Facebook.html` | `docs/design/archive/stitch-v1/__ng_b_i_Facebook.html` | `297b34209b9ac5db32b26a4b56b5c701d39a5538f4ba2b083147128218bd59dd` | `Unchanged` |
+| `design/__ng_nh_p___X_c_th_c_t_i_kho_n.html` | `docs/design/archive/stitch-v1/__ng_nh_p___X_c_th_c_t_i_kho_n.html` | `2aec0555ea86a6a26849c4014d3c2a155d8705c3d120daacf2bfdc82e7bedd89` | `Unchanged` |
+| `README.md` | `docs/frontend/SOURCE_README.md` | `0f3fce3d26362680a73e634b1029d51f92b9cfe4ef1d2e9ed57804d6f0b08fcc` | `Unchanged` |
+| `bun.lock` | `bun.lock` | `6d71762bb2e24e938e3344a8b90b293fe6748afd8e6aa996a42ee367d18c6200` | `Adapted` |
+| `package.json` | `apps/web/package.json` | `996e26744817e3a720b1a346a0de1728be15ef8b5c14a8c1aa395845c483cc04` | `Adapted` |
+| `index.html` | `apps/web/index.html` | `09b049a6c38f12d3bdf9c1062b7029fa67a2e2ed3957730f1869eea0e79c73e9` | `Unchanged` |
+| `tsconfig.json` | `apps/web/tsconfig.json` | `c55d1fb1febd860efb07d3968371a7324e17b015fb48cfcaa7d17c2427e4c1e7` | `Unchanged` |
+| `vite.config.ts` | `apps/web/vite.config.ts` | `7dd0418622ca9c4a366b68d8bcd772d6e15ff74e46b03e4a319ecbf4877d6740` | `Adapted` |
+| `.env.example` | `apps/web/.env.example` | `997fd4cabe96dd692f1dde691a3ea157e86d97c577dfa7198690a91169278bad` | `Adapted` |
+| `metadata.json` | `apps/web/metadata.json` | `cb3631332bc6f7d3afda3fca9b9b3ed0bb7eebf8da1a99712fafed3412917ee8` | `Unchanged` |
