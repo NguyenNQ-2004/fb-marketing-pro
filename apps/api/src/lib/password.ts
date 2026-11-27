@@ -1,10 +1,11 @@
-import argon2 from 'argon2';
+import { argon2id, argon2Verify } from 'hash-wasm';
 import { randomBytes } from 'node:crypto';
-// OWASP Argon2id baseline, with unique random salts managed by node-argon2.
-export const hashPassword = (password: string) => argon2.hash(password, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+// Same Argon2id PHC format and cost as the existing Node implementation.
+// WASM also runs in Supabase's Deno runtime, without native Node addons.
+export const hashPassword = (password: string) => argon2id({ password, salt: randomBytes(16), memorySize: 19456, iterations: 2, parallelism: 1, hashLength: 32, outputType: 'encoded' });
 export async function verifyPassword(hash: string, password: string) {
   if (!hash.startsWith('$argon2id$')) return false; // Legacy DEMO scrypt users have no known login password.
-  try { return await argon2.verify(hash, password); } catch { return false; }
+  try { return await argon2Verify({ hash, password }); } catch { return false; }
 }
 let dummy: Promise<string> | undefined;
 export const dummyPasswordHash = () => dummy ??= hashPassword(randomBytes(32).toString('hex'));

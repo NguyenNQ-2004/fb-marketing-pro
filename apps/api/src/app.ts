@@ -1,6 +1,8 @@
 import express, { type ErrorRequestHandler, type Request } from 'express';
+import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import helmet from 'helmet';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, type Store } from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@fb-marketing-pro/database';
 import type { Config } from './config/env.ts';
@@ -24,10 +26,18 @@ function readCookie(req: Request, name: string) {
   const value = matches[0].slice(name.length + 1);
   return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
 }
-export async function createApp(db: PrismaClient, config: Config, email: EmailService = createEmailService(config), logger: Logger = log) {
+export async function createApp(db: PrismaClient, config: Config, email: EmailService = createEmailService(config), logger: Logger = log,
+  options: { rateLimitStore?: (namespace: string) => Store; functionName?: string } = {}) {
   await dummyPasswordHash();
   const app = express(), auth = new AuthService(db, config, email);
   app.disable('x-powered-by'); app.set('trust proxy', config.TRUST_PROXY_HOPS || false);
+  if (options.functionName) app.use((req, res, next) => {
+    const prefixes = [`/functions/v1/${options.functionName}`, `/${options.functionName}`];
+    const prefix = prefixes.find(p => req.url === p || req.url.startsWith(p + '/') || req.url.startsWith(p + '?'));
+    if (!prefix) { res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } }); return; }
+    req.url = req.url.slice(prefix.length) || '/';
+    next();
+  });
   app.use((req, res, next) => {
     req.requestId = randomUUID(); res.setHeader('X-Request-ID', req.requestId);
     res.setHeader('Cache-Control', 'no-store');
@@ -61,7 +71,8 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
   app.use(express.json({ limit: '512kb', strict: true, verify: (req, _res, buffer) => { if (req.url === '/api/payments/webhook') (req as any).rawBody = Buffer.from(buffer); } }));
   const cookieOptions = { httpOnly: true, secure: config.COOKIE_SECURE, sameSite: 'strict' as const, path: '/api/auth' };
   const clearCookie = (res: express.Response) => res.clearCookie(refreshCookieName(config), cookieOptions);
-  const limiter = () => rateLimit({ windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT, standardHeaders: 'draft-8', legacyHeaders: false,
+  const limiter = (namespace: string) => rateLimit({ windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT, standardHeaders: 'draft-8', legacyHeaders: false,
+    ...(options.rateLimitStore ? { store: options.rateLimitStore(namespace) } : {}),
     handler: (_req, _res, next) => next(new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again later.')) });
   const protectedRoute = requireAuth(db, config);
   app.get('/api/health', (_req, res) => res.json({ data: { status: 'ok' } }));
@@ -69,13 +80,13 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
     try { await db.$queryRaw`SELECT 1`; } catch { throw new ApiError(503, 'NOT_READY', 'Service is not ready.'); }
     res.json({ data: { status: 'ready' } });
   });
-  app.post('/api/auth/register', limiter(), async (req, res) => res.status(201).json({ data: await auth.register(validate(schemas.register, req.body)) }));
-  app.post('/api/auth/login', limiter(), async (req, res) => {
+  app.post('/api/auth/register', limiter('register'), async (req, res) => res.status(201).json({ data: await auth.register(validate(schemas.register, req.body)) }));
+  app.post('/api/auth/login', limiter('login'), async (req, res) => {
     const session = await auth.login(validate(schemas.login, req.body));
     res.cookie(refreshCookieName(config), session.refresh, { ...cookieOptions, expires: session.expiresAt });
     res.json({ data: session.data });
   });
-  app.post('/api/auth/refresh', limiter(), async (req, res) => {
+  app.post('/api/auth/refresh', limiter('refresh'), async (req, res) => {
     try {
       const token = readCookie(req, refreshCookieName(config)); if (!token) throw unauthenticated();
       const session = await auth.refresh(token);
@@ -87,20 +98,20 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
     await auth.logout(readCookie(req, refreshCookieName(config))); clearCookie(res); res.json({ data: { message: 'Signed out.' } });
   });
   const generic = { message: 'If the account is eligible, a message will be sent through the configured email adapter.' };
-  app.post('/api/auth/forgot-password', limiter(), async (req, res) => {
+  app.post('/api/auth/forgot-password', limiter('forgot-password'), async (req, res) => {
     await auth.requestChallenge(validate(schemas.email, req.body).email, 'PASSWORD_RESET'); res.status(202).json({ data: generic });
   });
-  app.post('/api/auth/resend-verification', limiter(), async (req, res) => {
+  app.post('/api/auth/resend-verification', limiter('resend-verification'), async (req, res) => {
     await auth.requestChallenge(validate(schemas.email, req.body).email, 'EMAIL_VERIFICATION'); res.status(202).json({ data: generic });
   });
-  app.post('/api/auth/reset-password', limiter(), async (req, res) => {
+  app.post('/api/auth/reset-password', limiter('reset-password'), async (req, res) => {
     const input = validate(schemas.reset, req.body); await auth.consumeChallenge(input.token, 'PASSWORD_RESET', input.newPassword);
     clearCookie(res); res.json({ data: { message: 'Password reset. Sign in again.' } });
   });
-  app.post('/api/auth/verify-email', limiter(), async (req, res) => {
+  app.post('/api/auth/verify-email', limiter('verify-email'), async (req, res) => {
     await auth.consumeChallenge(validate(schemas.verify, req.body).token, 'EMAIL_VERIFICATION'); res.json({ data: { message: 'Email verified.' } });
   });
-  app.post('/api/auth/change-password', limiter(), protectedRoute, async (req, res) => {
+  app.post('/api/auth/change-password', limiter('change-password'), protectedRoute, async (req, res) => {
     const input = validate(schemas.change, req.body); await auth.changePassword(req.auth!, input.currentPassword, input.newPassword);
     res.json({ data: { message: 'Password changed; other sessions revoked.' } });
   });
@@ -111,7 +122,7 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
   app.get('/api/auth/me', protectedRoute, me); // V3 mapping compatibility alias.
   app.get('/api/admin/access', protectedRoute, requireAdmin(db), (_req, res) => res.json({ data: { allowed: true } }));
   app.use('/api', publicCoreRoutes(db, config));
-  app.use('/api/extension', extensionRoutes(db, config));
+  app.use('/api/extension', extensionRoutes(db, config, options.rateLimitStore));
   app.use('/api', coreRoutes(db, config));
   app.use((_req, _res, next) => next(new ApiError(404, 'NOT_FOUND', 'Endpoint not found.')));
   const errors: ErrorRequestHandler = (error, req, res, _next) => {

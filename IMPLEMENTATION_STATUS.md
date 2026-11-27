@@ -1,5 +1,13 @@
 # FB POST PRO implementation status
 
+## Current owner choice: Vercel + Supabase, without Render — 2026-11-27
+
+IMPLEMENTED_NOT_TESTED. Added fb-api and authenticated fb-worker Supabase Edge entrypoints/import map/config, reusing the API contracts/auth/session/tenant checks and shared bounded worker cycle. Vercel /api rewrite now targets the public Supabase project URL supplied by the owner; frontend design/flows remain unchanged. Native node-argon2 replaced with Argon2id WASM using the same PHC format/cost. Added private Supabase Storage adapter and Resend HTTPS email adapter; production still fails closed without real email/HTTPS/keys. Node/local runtime remains available.
+
+Added migration 006 for a server-only PostgreSQL rate-limit table with checks/RLS/restricted public roles; 19 business tables unchanged, 20 total application tables now. Existing DB-26 inventory updated, not run. Migration 006 has NOT been applied locally or remotely. Edge API uses shared database rate-limit stores, not process-local counters. Edge trusts no caller XFF chain; clients sharing the same edge peer may share a conservative auth bucket. Edge uploads capped at 16 MiB/file. Cron operator script verifies target/reference/TLS, stores authentication secrets in Vault and upserts one named minute job. One item per cycle, expiring leases/ambiguous publication stay NEEDS_REVIEW, no automatic repost.
+
+Added private configuration/key generator, whitelist secrets-file preparer and docs/DEPLOY_VERCEL_SUPABASE.md. Dependencies installed and Prisma Client generated as coding prerequisites only. No local tests, typechecks, builds, browser QA, CI, cloud migrations, secrets uploads or Edge deployments executed for this change. Deno/npm/WASM compatibility, proxy cookies, private storage, real provider effects and Cron concurrency still require explicit acceptance verification. Supabase project URL is known; Vercel canonical origin, mail credentials and authenticated cloud tooling remain CONFIGURATION_REQUIRED. PR #3 stays the aggregate implementation PR; no merge or production-readiness claim.
+
 ## Render deployment failure follow-up — 2026-11-27
 
 Second owner-supplied Render log narrowed the remaining API compiler failure to checkout(order): aligned DevelopmentPaymentProvider.checkout's argument with the PaymentProvider contract, preserving CONFIGURATION_REQUIRED behavior in production. Added a shared Docker base with OpenSSL and CA certificates for both Prisma generation and server runtime. IMPLEMENTED_NOT_TESTED; no local build/typecheck/tests or cloud deployment run by the agent.

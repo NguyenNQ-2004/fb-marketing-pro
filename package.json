@@ -43,6 +43,9 @@
     "build": "bun run build:api && bun run build:worker && bun run build:web && bun run build:extension",
     "test:all": "bun run test:web && bun run db:test && bun run test:api",
     "admin:bootstrap": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/bootstrap-admin.ts",
-    "media:cleanup": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/cleanup-media.ts"
+    "media:cleanup": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/cleanup-media.ts",
+    "setup:supabase": "node scripts/configure-supabase.mjs",
+    "supabase:secrets-file": "node scripts/prepare-supabase-secrets.mjs",
+    "supabase:cron": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/configure-supabase-cron.ts"
   }
 }

@@ -1,7 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
+import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { ApiError } from '../../lib/errors.ts';
+import { SupabaseMediaStorage } from './supabaseStorage.ts';
 export const unavailable = (module: string) => new ApiError(503, 'CONFIGURATION_REQUIRED', `${module} is not configured or authorized.`);
 function encryptionKey() { const key = Buffer.from(process.env.CREDENTIAL_ENCRYPTION_KEY ?? '', 'base64'); if (key.length !== 32) throw unavailable('Credential encryption'); return key; }
 export function encryptCredential(value: unknown) { const iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);const body=Buffer.concat([cipher.update(JSON.stringify(value),'utf8'),cipher.final()]);return ['v1',iv.toString('base64'),cipher.getAuthTag().toString('base64'),body.toString('base64')].join('.'); }
@@ -9,15 +12,17 @@ export function decryptCredential(value: string) { try {const [v,iv,tag,body]=va
 export interface MediaStorage { put(key:string,body:Buffer,mime:string):Promise<void>; remove(key:string):Promise<void>; signed(key:string):Promise<string> }
 export class S3MediaStorage implements MediaStorage {
   private client(signing=false) { if(!process.env.S3_BUCKET||!process.env.S3_ACCESS_KEY||!process.env.S3_SECRET_KEY)throw unavailable('Private object storage');const endpoint=(signing?process.env.S3_SIGNING_ENDPOINT:undefined)||process.env.S3_ENDPOINT||undefined;if(endpoint&&process.env.NODE_ENV==='production'&&new URL(endpoint).protocol!=='https:')throw unavailable('TLS object storage');return new S3Client({region:process.env.S3_REGION??'us-east-1',endpoint,forcePathStyle:process.env.S3_FORCE_PATH_STYLE==='true',credentials:{accessKeyId:process.env.S3_ACCESS_KEY,secretAccessKey:process.env.S3_SECRET_KEY}}); }
-  async put(key:string,body:Buffer,mime:string){await this.client().send(new PutObjectCommand({Bucket:process.env.S3_BUCKET,Key:key,Body:body,ContentType:mime}));}
-  async remove(key:string){await this.client().send(new DeleteObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}));}
-  async signed(key:string){return getSignedUrl(this.client(true),new GetObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}),{expiresIn:300});}
+  async put(key:string,body:Buffer,mime:string){if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().put(key,body,mime);await this.client().send(new PutObjectCommand({Bucket:process.env.S3_BUCKET,Key:key,Body:body,ContentType:mime}));}
+  async remove(key:string){if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().remove(key);await this.client().send(new DeleteObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}));}
+  async signed(key:string){if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().signed(key);return getSignedUrl(this.client(true),new GetObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}),{expiresIn:300});}
 }
 export class MetaAdapter {
+  constructor(private readonly deadline?: number) {}
+  private signal(){const remaining=this.deadline===undefined?30000:this.deadline-Date.now();if(remaining<=0)throw unavailable('Publication execution deadline');return AbortSignal.timeout(Math.min(30000,remaining));}
   configured(){return Boolean(process.env.META_APP_ID&&process.env.META_APP_SECRET&&process.env.META_REDIRECT_URI&&/^v\d+\.\d+$/.test(process.env.META_GRAPH_VERSION??''));}
   private base(){if(!this.configured())throw unavailable('Official Meta OAuth');return `https://graph.facebook.com/${process.env.META_GRAPH_VERSION}`;}
   async graph(path:string,token:string,method='GET',body?:Record<string,unknown>){
-    const response=await fetch(this.base()+path,{method,headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});
+    const response=await fetch(this.base()+path,{method,headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:this.signal()});
     const result=await response.json() as any;if(!response.ok||result.error)throw new ApiError(502,'META_REJECTED','Meta rejected the request; reconnect or review the granted permissions.');return result;
   }
   authorization(state:string){if(!this.configured())throw unavailable('Official Meta OAuth');const url=new URL(`https://www.facebook.com/${process.env.META_GRAPH_VERSION}/dialog/oauth`);url.search=new URLSearchParams({client_id:process.env.META_APP_ID!,redirect_uri:process.env.META_REDIRECT_URI!,state,scope:'pages_show_list,pages_read_engagement,pages_manage_posts'}).toString();return url.toString();}

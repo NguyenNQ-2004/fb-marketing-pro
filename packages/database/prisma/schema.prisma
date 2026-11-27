@@ -453,3 +453,12 @@ model AuditLog {
   @@index([actorUserId, createdAt])
   @@map("audit_logs")
 }
+
+// Server-only operational table; never projected into frontend DTOs.
+model ApiRateLimit {
+  key String @id
+  hits Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  @@index([expiresAt])
+  @@map("api_rate_limits")
+}

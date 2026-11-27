@@ -15,7 +15,8 @@ const schema = z.object({
   REFRESH_TOKEN_TTL: z.coerce.number().int().min(300).max(2592000).default(2592000),
   CHALLENGE_TTL: z.coerce.number().int().min(60).max(86400).default(900),
   COOKIE_SECURE: flag.default(false),
-  EMAIL_PROVIDER: z.enum(['capture', 'smtp']).default('capture'),
+  EMAIL_PROVIDER: z.enum(['capture', 'smtp', 'resend']).default('capture'),
+  RESEND_API_KEY: z.string().min(1).optional(),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
   SMTP_SECURE: flag.default(true),
@@ -37,7 +38,9 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     throw new Error('Invalid canonical APP_ORIGIN or insufficient JWT_SECRET entropy');
   if (config.EMAIL_PROVIDER === 'smtp' && (!config.SMTP_HOST || !config.SMTP_USER || !config.SMTP_PASSWORD || !config.EMAIL_FROM))
     throw new Error('SMTP provider requires host, authenticated credentials and sender');
-  if (config.NODE_ENV === 'production' && (!config.COOKIE_SECURE || origin.protocol !== 'https:' || config.EMAIL_PROVIDER !== 'smtp' || !config.SMTP_SECURE))
-    throw new Error('Production requires HTTPS origin, Secure cookie and authenticated TLS SMTP');
+  if (config.EMAIL_PROVIDER === 'resend' && (!config.RESEND_API_KEY || !config.EMAIL_FROM))
+    throw new Error('Resend requires an API key and verified sender');
+  if (config.NODE_ENV === 'production' && (!config.COOKIE_SECURE || origin.protocol !== 'https:' || config.EMAIL_PROVIDER === 'capture' || config.EMAIL_PROVIDER === 'smtp' && !config.SMTP_SECURE))
+    throw new Error('Production requires HTTPS origin, Secure cookie and authenticated email delivery');
   return config;
 }

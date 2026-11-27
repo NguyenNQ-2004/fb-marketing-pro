@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import process from 'node:process';
 import type { PrismaClient, Prisma, AuthChallengePurpose } from '@fb-marketing-pro/database';
 import type { Config } from '../../config/env.ts';
 import { ApiError, unauthenticated } from '../../lib/errors.ts';

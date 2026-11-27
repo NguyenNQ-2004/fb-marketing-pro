@@ -16,3 +16,5 @@ packages/database/src/generated/
 infrastructure/certs/
 *.pem
 *.key
+supabase/.temp/
+supabase/.branches/

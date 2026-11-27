@@ -12,7 +12,7 @@ The approved layout and 13 screens remain the UI baseline. Group tasks support m
 | apps/api | Express auth, tenant-owned business APIs, S3/Meta/payment adapters |
 | apps/worker | PostgreSQL queue, fenced leases, schedule and recovery |
 | apps/extension | MV3 background worker and 385 × 560 popup |
-| packages/database | Sole Prisma schema/client, 19 tables and additive migrations |
+| packages/database | Sole Prisma schema/client, 19 business tables plus serverless rate-limit buckets and additive migrations |
 | packages/shared | Canonical DTOs, validation, transitions and progress |
 | infrastructure | Dockerfiles, Compose production template and Nginx configs |
 | scripts | Explicit initial Admin bootstrap and orphan-media cleanup |
@@ -28,7 +28,7 @@ Use Node >=22.12 (containers use Node 24), Bun 1.4.5 and root bun.lock only. Ins
 5. Alternatively configure MinIO image/credentials and a private bucket, then `bun run dev` starts the local app Compose profile. Docker build commands are declared for later use; no images were built in this delivery. Apply migrations from the host through the guarded local URL before using containers.
 6. Register a user. No paid trial is invented. Use the explicit initial Admin bootstrap in the deployment guide, create plans through Admin and activate subscriptions by an approved grant or verified/allowed payment confirmation.
 
-Capture email mode records bounded in-process messages for an injected development harness. It does not send email or expose tokens through an API/log. Configure SMTP for real verification/reset delivery. Production requires authenticated TLS SMTP, HTTPS and Secure cookies.
+Capture email mode records bounded in-process messages for an injected development harness. It does not send email or expose tokens through an API/log. Production requires authenticated email delivery (TLS SMTP on Node or Resend HTTPS on Edge), HTTPS and Secure cookies.
 
 Build/test/typecheck scripts are declared for later use. **Do not execute verification without a separate owner request.** CI is workflow_dispatch only; branch protection is unchanged.
 
@@ -37,7 +37,8 @@ Build/test/typecheck scripts are declared for later use. **Do not execute verifi
 - [Implementation status](IMPLEMENTATION_STATUS.md), [roadmap](ROADMAP.md), [open decisions](OPEN_QUESTIONS.md).
 - [API contract](docs/backend/API_CONTRACT.md), [security](docs/backend/SECURITY.md), [verification status](docs/backend/TEST_REPORT.md).
 - [Deployment, configuration, backup and rollback](docs/DEPLOYMENT.md), [extension installation](docs/EXTENSION.md).
-- [Deploy Vercel + Render + Supabase](docs/DEPLOY_VERCEL_RENDER_SUPABASE.md).
+- [Deploy Vercel + Supabase without Render (current owner choice)](docs/DEPLOY_VERCEL_SUPABASE.md).
+- [Previous Vercel + Render + Supabase deployment option](docs/DEPLOY_VERCEL_RENDER_SUPABASE.md).
 - [Frontend contract](docs/frontend/DATA_CONTRACT.md), [API mapping](docs/frontend/API_MAPPING.md), [task state machine](docs/frontend/TASK_STATE_MACHINE.md).
 - [Database dictionary](docs/database/DATA_DICTIONARY.md), [constraints](docs/database/CONSTRAINTS.md), [historical test report](docs/database/TEST_REPORT.md).
 - [Frontend provenance](docs/FRONTEND_IMPORT.md): NguyenNQ-2004/GIAODIENTOOLFB c8f508a6be903d717dbd3506f9a7df99168c13db.

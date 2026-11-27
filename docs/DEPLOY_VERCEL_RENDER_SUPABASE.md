@@ -158,3 +158,7 @@ node --env-file=.env.deploy --import ./apps/api/node_modules/tsx/dist/loader.mjs
 Người dùng mở https://DOMAIN_FE, đăng ký/đăng nhập qua backend, dữ liệu ghi vào Supabase. Máy phát triển có thể tắt mà web/API/worker vẫn chạy trên hosting. Trong lượt nghiệm thu cần kiểm tra đăng nhập/refresh/logout, quyền giữa hai tài khoản, upload/private media, worker và extension. Không tuyên bố các luồng đã PASS chỉ vì build hoặc /api/ready hoạt động.
 
 Nguồn: https://vercel.com/docs/frameworks/frontend/vite ; https://vercel.com/docs/routing/rewrites ; https://render.com/docs/docker ; https://render.com/docs/background-workers ; https://supabase.com/docs/guides/database/prisma ; https://supabase.com/docs/guides/storage/s3/compatibility .
+# Superseded default
+
+Owner now selected Vercel + Supabase without Render. Follow [the current guide](DEPLOY_VERCEL_SUPABASE.md). This file remains as an optional Docker/Render alternative for the existing Node runtime.
+
