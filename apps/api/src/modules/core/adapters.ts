@@ -32,6 +32,6 @@ export class MetaAdapter {
 }
 export interface PaymentProvider { checkout(order:{id:string;orderCode:string;amountVnd:number}):Promise<{checkoutUrl:string|null;qrUrl:string|null;configured:boolean}>; verify(body:Buffer,signature:string):{orderId:string;reference:string;amountVnd:number} }
 export class DevelopmentPaymentProvider implements PaymentProvider {
-  async checkout(){if(process.env.NODE_ENV==='production'||process.env.PAYMENT_PROVIDER!=='development')throw unavailable('Payment provider');return {checkoutUrl:null,qrUrl:null,configured:false};}
+  async checkout(_order:Parameters<PaymentProvider['checkout']>[0]){if(process.env.NODE_ENV==='production'||process.env.PAYMENT_PROVIDER!=='development')throw unavailable('Payment provider');return {checkoutUrl:null,qrUrl:null,configured:false};}
   verify(body:Buffer,signature:string){if(process.env.NODE_ENV==='production'||process.env.PAYMENT_PROVIDER!=='development'||!process.env.PAYMENT_WEBHOOK_SECRET)throw unavailable('Verified payment webhook');const digest=createHmac('sha256',process.env.PAYMENT_WEBHOOK_SECRET).update(body).digest('hex');if(!/^[a-f0-9]{64}$/.test(signature)||!timingSafeEqual(Buffer.from(signature),Buffer.from(digest)))throw new ApiError(401,'WEBHOOK_SIGNATURE_INVALID','Webhook signature is invalid.');return JSON.parse(body.toString('utf8'));}
 }

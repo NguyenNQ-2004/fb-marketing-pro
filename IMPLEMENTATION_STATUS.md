@@ -2,6 +2,8 @@
 
 ## Render deployment failure follow-up — 2026-11-27
 
+Second owner-supplied Render log narrowed the remaining API compiler failure to checkout(order): aligned DevelopmentPaymentProvider.checkout's argument with the PaymentProvider contract, preserving CONFIGURATION_REQUIRED behavior in production. Added a shared Docker base with OpenSSL and CA certificates for both Prisma generation and server runtime. IMPLEMENTED_NOT_TESTED; no local build/typecheck/tests or cloud deployment run by the agent.
+
 Owner supplied a failed Render build for 052fbe2. Corrected API TypeScript target to ES2023 for Array.findLast, removed the disconnect route's use of an account variable before declaration while retaining owner-scoped lookup inside the user-locked transaction, and replaced the OAuth lookup's nonexistent Prisma compound selector with a user-scoped findFirst (the managed database uniqueness constraint remains unchanged). IMPLEMENTED_NOT_TESTED: no local build, typecheck, tests or deployment was executed for these corrections. The screenshot contains only the tail of the build errors; additional failures may require the complete Render log.
 
 **IMPLEMENTATION COMPLETED — AWAITING MANUAL TEST REQUEST**, subject to external configuration below. Branch: feature/complete-fb-post-pro. No production-readiness claim.
