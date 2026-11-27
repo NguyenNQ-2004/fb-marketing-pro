@@ -1,5 +1,14 @@
 # FB POST PRO implementation status
 
+## Owner-requested Facebook group lookup/import — 2026-11-28
+
+IMPLEMENTED_NOT_TESTED. Added Companion 1.2.0 group reader: website can request group-name lookup from a pasted URL or bounded joined-group discovery via the visible logged-in Facebook tab. Only the canonical production website is externally connectable; local paired user must match web user, and a live server heartbeat rechecks device/user authorization first. Separate explicit optional Facebook scripting permission is granted from the popup. Reader opens normal visible tabs, reads DOM headings/links and scrolls the joined-groups view within bounded time/2,000-result limits. No cookie/token/private API access, no join/leave/post operation. Login/checkpoint and missing/ambiguous headings fail explicitly. Group discovery always reports incomplete coverage rather than claiming all groups were found.
+
+Real-mode Add Group now reads the name automatically before saving if needed; name is displayed read-only and URL changes invalidate previous lookup. DEMO/manual behavior remains isolated. Added selectable import preview with existing-URL deduplication, explicit save and batches of 25 through the existing authenticated import endpoint. Unknown member counts/approval states remain null. Existing backend validation/quotas/tenant ownership are unchanged. New inputs/commands are constrained to group metadata, not publication automation.
+
+Packaged .cache/releases/FB-POST-PRO-Extension-1.2.0.zip with the unchanged stable ID and updated Vietnamese guide. Packaging build succeeded using the previously prepared isolated locked-version tools; production Vercel deployment requested as continuation of owner-authorized deployment. No automated tests, typecheck, lint, browser QA or actual Facebook DOM/read/post verification performed. Facebook DOM compatibility, account/session differences and complete-group coverage require manual testing; identity detection is still not implemented.
+
+
 ## Owner-requested extension test package — 2026-11-28
 
 Packaged Companion 1.1.0 into ignored .cache/releases/FB-POST-PRO-Extension-1.1.0.zip with bundled popup/background/composer, manifest and Vietnamese installation guide. Added a stable public manifest key (no private key retained), ID jfpdjcolhdoepjofifnjfhpfmlcdlnhh. Added exactly this extension origin to the production allowlist, preserving existing local configured origins; API default prefilled with the canonical Vercel /api URL. No credentials or environment files are included in the ZIP.

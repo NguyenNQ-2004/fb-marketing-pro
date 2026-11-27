@@ -9,6 +9,7 @@ import {
 } from '../components/composer/ConfirmPublishModal';
 import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
+import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
 import { demoMediaStorage } from '../services/mediaStorage';
 import { apiClient } from '../services/apiClient';
 import { IS_DEMO_MODE } from '../config/demoConfig';
@@ -36,6 +37,7 @@ import {
 
 export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
   const navigate = useNavigate();
   const {
     currentUser,
@@ -1171,6 +1173,7 @@ export const PostComposerPage: React.FC = () => {
                       <span className="material-symbols-outlined text-[16px]">upload_file</span>
                       Nhập CSV
                     </button>
+                    {!IS_DEMO_MODE && <button type="button" onClick={() => setFacebookGroupsOpen(true)} className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">Lấy nhóm từ Facebook</button>}
                     <button
                       type="button"
                       onClick={handleExportCsv}
@@ -1533,6 +1536,7 @@ export const PostComposerPage: React.FC = () => {
       </div>
 
       {/* Modals */}
+      {facebookGroupsOpen && <FacebookGroupsImportModal onClose={() => setFacebookGroupsOpen(false)} />}
       <GroupFormModal
         open={groupModalOpen}
         editingGroup={editingGroup}
