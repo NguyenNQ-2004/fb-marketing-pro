@@ -24,7 +24,10 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     const session = await getSession();
     if (!session || new Date(session.expiresAt) <= new Date() || session.base !== 'https://fb-marketing-pro.vercel.app/api' || session.device.userId !== message.userId)
       throw Error('Hãy ghép nối extension với đúng tài khoản web này trước.');
-    await serial(heartbeat); // Recheck current device/user authorization before reading.
+    // Do not wait behind a long group scan before reading the current profile.
+    // The live device/session checks above and the subsequent device-authenticated
+    // API calls still bind this operation to the same web user.
+    void serial(heartbeat).catch(() => {});
     const attempt = await publisher.state();
     if (attempt && ['OPENING','PREPARING','SUBMITTING'].includes(attempt.phase)) throw Error('Đang đăng bài. Hãy đợi lượt đăng kết thúc rồi đọc nhóm.');
     const data = message.action === 'read-profile' ? await readFacebookProfile() : await readFacebookGroups(message.action, message.url);

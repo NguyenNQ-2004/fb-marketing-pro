@@ -1,7 +1,7 @@
-# Cài FB POST PRO Companion 1.6.2 — tự kết nối
+# Cài FB POST PRO Companion 1.6.3 — tự kết nối
 
 1. Nếu đang cài từ apps/extension/dist trên máy này, mở chrome://extensions và bấm Reload ở FB POST PRO Companion. Chrome có thể yêu cầu cho phép truy cập đúng website FB POST PRO sau cập nhật; hãy chấp nhận nếu muốn dùng kết nối tự động.
-2. Nếu cài từ ZIP, giải nén FB-POST-PRO-Extension-1.6.2.zip, bấm Load unpacked và chọn thư mục chứa manifest.json. Khi cập nhật, thay file trong thư mục đã cài rồi Reload.
+2. Nếu cài từ ZIP, giải nén FB-POST-PRO-Extension-1.6.3.zip, bấm Load unpacked và chọn thư mục chứa manifest.json. Khi cập nhật, thay file trong thư mục đã cài rồi Reload.
 3. Đăng nhập https://fb-marketing-pro.vercel.app trong cùng Chrome profile.
 4. Mở biểu tượng extension. Nó tự mở một trang kết nối của website, dùng phiên đăng nhập hiện có và kết nối, rồi đóng trang kết nối khi thành công. Không nhập API hoặc sao chép mã. Nếu chưa đăng nhập, trang kết nối sẽ hướng bạn tới đăng nhập; đăng nhập rồi mở lại extension.
 5. Muốn đọc hồ sơ/nhóm Facebook, đăng nhập Facebook trong cùng Chrome profile và bấm Cho phép đọc Facebook trong popup một lần khi Chrome hỏi quyền.

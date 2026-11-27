@@ -65,6 +65,9 @@ export const AccountsPage: React.FC = () => {
   const [revokeTarget, setRevokeTarget] = useState<ExtensionDevice | null>(null);
 
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
+  // Retain revoked records on the server for audit purposes, but keep the
+  // everyday device list focused on extensions that can still be used.
+  const activeDevices = devices.filter((device) => !device.revokedAt);
 
   const handleRefreshAccount = async (acc: FacebookAccount) => {
     const res = await refreshAccountStatus(acc.id);
@@ -301,7 +304,7 @@ export const AccountsPage: React.FC = () => {
         <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              Thiết bị Chrome Extension ({devices.length})
+              Thiết bị Chrome Extension ({activeDevices.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Trạng thái thiết bị được tính từ thời điểm hoạt động gần nhất và trạng thái thu hồi.
@@ -318,14 +321,14 @@ export const AccountsPage: React.FC = () => {
           )}
         </div>
 
-        {devices.length === 0 ? (
+        {activeDevices.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500 space-y-2">
             <span className="material-symbols-outlined text-[34px] text-slate-300">devices</span>
             <p>Chưa có thiết bị Extension nào được kết nối.</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {devices.map((dev) => {
+            {activeDevices.map((dev) => {
               const st = DEVICE_STATUS_STYLE[dev.connectionStatus];
               const isRevoked = dev.connectionStatus === 'REVOKED';
               return (
