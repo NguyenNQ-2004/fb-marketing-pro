@@ -21,5 +21,6 @@ COPY --from=compile --chown=node:node /app /app
 USER node
 ARG SERVICE=api
 ENV SERVICE=${SERVICE}
+WORKDIR /app/apps/${SERVICE}
 EXPOSE 4000
-CMD ["sh", "-c", "exec node --import tsx apps/$SERVICE/dist/server.js"]
+CMD ["node", "--import", "tsx", "dist/server.js"]

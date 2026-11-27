@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { getDatabase, disconnectDatabase } from '@fb-marketing-pro/database';
+import { getDatabase, disconnectDatabase } from '../packages/database/src/index.ts';
 import { hashPassword } from '../apps/api/src/lib/password.ts';
 import { schemas, validate } from '../apps/api/src/modules/auth/validation.ts';
 const root=fileURLToPath(new URL('../.env',import.meta.url));if(existsSync(root))loadEnvFile(root);

@@ -37,6 +37,7 @@ Build/test/typecheck scripts are declared for later use. **Do not execute verifi
 - [Implementation status](IMPLEMENTATION_STATUS.md), [roadmap](ROADMAP.md), [open decisions](OPEN_QUESTIONS.md).
 - [API contract](docs/backend/API_CONTRACT.md), [security](docs/backend/SECURITY.md), [verification status](docs/backend/TEST_REPORT.md).
 - [Deployment, configuration, backup and rollback](docs/DEPLOYMENT.md), [extension installation](docs/EXTENSION.md).
+- [Deploy Vercel + Render + Supabase](docs/DEPLOY_VERCEL_RENDER_SUPABASE.md).
 - [Frontend contract](docs/frontend/DATA_CONTRACT.md), [API mapping](docs/frontend/API_MAPPING.md), [task state machine](docs/frontend/TASK_STATE_MACHINE.md).
 - [Database dictionary](docs/database/DATA_DICTIONARY.md), [constraints](docs/database/CONSTRAINTS.md), [historical test report](docs/database/TEST_REPORT.md).
 - [Frontend provenance](docs/FRONTEND_IMPORT.md): NguyenNQ-2004/GIAODIENTOOLFB c8f508a6be903d717dbd3506f9a7df99168c13db.

@@ -1,0 +1,12 @@
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const input=process.argv.slice(2).filter(value=>value!=='--')[0];
+if(!input)throw new Error('Usage: node scripts/configure-vercel.mjs https://YOUR-API.onrender.com');
+const origin=new URL(input);
+if(origin.protocol!=='https:'||origin.username||origin.password||origin.search||origin.hash||origin.pathname!=='/')throw new Error('Supply the HTTPS API origin only, without credentials, path or query.');
+const destination=new URL('../vercel.json',import.meta.url);
+if(existsSync(destination))throw new Error('vercel.json already exists. Update its /api rewrite destination directly; existing configuration was preserved.');
+const template=JSON.parse(readFileSync(new URL('../infrastructure/vercel.example.json',import.meta.url),'utf8'));
+template.rewrites[0].destination=origin.origin+'/api/:path*';
+writeFileSync(destination,JSON.stringify(template,null,2)+'\n',{flag:'wx'});
+process.stdout.write(`Created ${fileURLToPath(destination)}. Commit this public routing configuration and push before deploying Vercel.\n`);
