@@ -223,6 +223,35 @@ async function heartbeat() {
   });
 }
 
+async function readPopupState() {
+  const session = await getSession();
+  const [local, delay, queueState] = await Promise.all([
+    chrome.storage.local.get(['autoProfileSnapshot', 'autoGroupCount']),
+    getPostDelayMinutes(),
+    getQueueState(),
+  ]);
+  if (!session) return { paired: false, tasks: [], postDelayMinutes: delay, queue: queueState };
+  const [tasks, syncStatus] = await Promise.all([
+    api('/tasks'),
+    getSyncStatusForUser(session.device.userId),
+  ]);
+  const snap = local.autoProfileSnapshot as
+    | { userId?: string; displayName: string; facebookUid: string | null; profileUrl: string; syncedAt?: string }
+    | undefined;
+  return {
+    paired: true,
+    device: session.device,
+    base: session.base,
+    tasks,
+    browserAttempt: await publisher.state(),
+    browserProfile: snap?.userId === session.device.userId ? snap : null,
+    autoGroupCount: local.autoGroupCount ?? null,
+    syncStatus,
+    postDelayMinutes: delay,
+    queue: queueState,
+  };
+}
+
 async function syncFacebookContext(options: { forceProfile?: boolean; forceGroups?: boolean } = {}) {
   const profile = await syncOpenedFacebookProfile(
     (path, method, body) => api(path, method, body),
@@ -501,10 +530,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
 
+  // Reading the popup must not wait behind profile/group scans or a slow pairing attempt.
+  if (message.action === 'state') {
+    void readPopupState()
+      .then((data) => respond({ ok: true, data }))
+      .catch((error) => respond({ ok: false, error: error instanceof Error ? error.message : 'Không tải được trạng thái.' }));
+    return true;
+  }
+
   void serial(async () => {
     if (message.action === 'auto-connect') {
       const result = await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
-      if (result.paired) await syncCurrentFacebookIdentity();
+      if (result.paired) void serial(syncCurrentFacebookIdentity).catch(() => {});
       return result;
     }
 
@@ -564,38 +601,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       });
       await chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
       return { paired: true };
-    }
-
-    if (message.action === 'state') {
-      const session = await getSession();
-      const [local, delay, queueState] = await Promise.all([
-        chrome.storage.local.get(['autoProfileSnapshot', 'autoGroupCount']),
-        getPostDelayMinutes(),
-        getQueueState(),
-      ]);
-      if (!session) {
-        return { paired: false, tasks: [], postDelayMinutes: delay, queue: queueState };
-      }
-      const [tasks, syncStatus] = await Promise.all([
-        api('/tasks'),
-        getSyncStatusForUser(session.device.userId),
-      ]);
-      const snap = local.autoProfileSnapshot as
-        | { userId?: string; displayName: string; facebookUid: string | null; profileUrl: string; syncedAt?: string }
-        | undefined;
-      const profileForUser = snap?.userId === session.device.userId ? snap : null;
-      return {
-        paired: true,
-        device: session.device,
-        base: session.base,
-        tasks,
-        browserAttempt: await publisher.state(),
-        browserProfile: profileForUser,
-        autoGroupCount: local.autoGroupCount ?? null,
-        syncStatus,
-        postDelayMinutes: delay,
-        queue: queueState,
-      };
     }
 
     if (message.action === 'set-post-delay') {

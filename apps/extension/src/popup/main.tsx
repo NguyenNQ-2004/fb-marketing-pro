@@ -20,6 +20,7 @@ function formatCountdown(nextDueAt: number | null | undefined, nowMs: number): s
 function Popup() {
   const [state, setState] = useState<any>({ paired: false, tasks: [] });
   const [connecting, setConnecting] = useState(true);
+  const [autoConnecting, setAutoConnecting] = useState(true);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [confirmItemId, setConfirmItemId] = useState<string | null>(null);
@@ -50,25 +51,19 @@ function Popup() {
 
   useEffect(() => {
     let disposed = false;
-    let pollTimer: ReturnType<typeof setInterval> | undefined;
     const tickTimer = setInterval(() => setNowMs(Date.now()), 1000);
-    void (async () => {
-      try {
-        await send({ action: 'auto-connect' });
-        if (!disposed) await reload();
-      } catch (e) {
-        if (!disposed) setError((e as Error).message);
-      } finally {
-        if (!disposed) {
-          setConnecting(false);
-          pollTimer = setInterval(() => void reload(), 5000);
-        }
-      }
-    })();
+    const firstLoad = reload();
+    void Promise.race([firstLoad, new Promise((resolve) => setTimeout(resolve, 3000))])
+      .finally(() => { if (!disposed) setConnecting(false); });
+    void send({ action: 'auto-connect' })
+      .then(() => { if (!disposed) void reload(); })
+      .catch((e) => { if (!disposed) setError((e as Error).message); })
+      .finally(() => { if (!disposed) setAutoConnecting(false); });
+    const pollTimer = setInterval(() => void reload(), 5000);
     return () => {
       disposed = true;
       clearInterval(tickTimer);
-      if (pollTimer) clearInterval(pollTimer);
+      clearInterval(pollTimer);
     };
   }, []);
 
@@ -190,10 +185,10 @@ function Popup() {
           </section>
         ) : !state.paired ? (
           <section>
-            <h2>Kết nối tự động</h2>
+            <h2>{autoConnecting ? 'Đang kết nối nền…' : 'Kết nối tự động'}</h2>
             <p>Đăng nhập web FB POST PRO trong Chrome này, sau đó mở lại extension. Không cần nhập mã ghép nối.</p>
-            <button disabled={pending} onClick={() => void action({ action: 'auto-connect', force: true })}>
-              Kết nối lại
+            <button disabled={pending || autoConnecting} onClick={() => void action({ action: 'auto-connect', force: true })}>
+              {autoConnecting ? 'Đang kiểm tra…' : 'Kết nối lại'}
             </button>
             <button
               className="secondary"
