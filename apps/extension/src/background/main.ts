@@ -13,14 +13,26 @@ type AutoQueueState = {
   active: boolean;
   userId: string | null;
   taskId: string | null;
+  sourceTaskId: string | null;
   nextDueAt: number | null;
+  loopEnabled: boolean;
+  loopDelayMinutes: number;
+  loopRound: number;
+  waitingNextRound: boolean;
+  lastLoopError: string | null;
 };
 
 const EMPTY_QUEUE: AutoQueueState = {
   active: false,
   userId: null,
   taskId: null,
+  sourceTaskId: null,
   nextDueAt: null,
+  loopEnabled: false,
+  loopDelayMinutes: 10,
+  loopRound: 1,
+  waitingNextRound: false,
+  lastLoopError: null,
 };
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -60,11 +72,19 @@ async function getQueueState(): Promise<AutoQueueState> {
   const saved = await chrome.storage.local.get(QUEUE_KEY);
   const raw = saved[QUEUE_KEY] as Partial<AutoQueueState> | undefined;
   if (!raw || typeof raw.active !== 'boolean') return { ...EMPTY_QUEUE };
+  const delayVal = Number(raw.loopDelayMinutes);
+  const roundVal = Number(raw.loopRound);
   return {
     active: raw.active,
     userId: typeof raw.userId === 'string' ? raw.userId : null,
     taskId: typeof raw.taskId === 'string' ? raw.taskId : null,
+    sourceTaskId: typeof raw.sourceTaskId === 'string' ? raw.sourceTaskId : null,
     nextDueAt: typeof raw.nextDueAt === 'number' ? raw.nextDueAt : null,
+    loopEnabled: raw.loopEnabled === true,
+    loopDelayMinutes: Number.isInteger(delayVal) && delayVal >= 1 && delayVal <= 1440 ? delayVal : 10,
+    loopRound: Number.isInteger(roundVal) && roundVal >= 1 ? roundVal : 1,
+    waitingNextRound: raw.waitingNextRound === true,
+    lastLoopError: typeof raw.lastLoopError === 'string' ? raw.lastLoopError : null,
   };
 }
 
@@ -72,8 +92,10 @@ async function setQueueState(state: AutoQueueState): Promise<void> {
   await chrome.storage.local.set({ [QUEUE_KEY]: state });
 }
 
-async function clearQueueState(): Promise<void> {
-  await chrome.storage.local.set({ [QUEUE_KEY]: { ...EMPTY_QUEUE } });
+async function clearQueueState(lastLoopError: string | null = null): Promise<void> {
+  await chrome.storage.local.set({
+    [QUEUE_KEY]: { ...EMPTY_QUEUE, lastLoopError },
+  });
   await chrome.alarms.clear('auto-next-post').catch(() => {});
 }
 
@@ -83,12 +105,36 @@ async function getPostDelayMinutes(): Promise<number> {
   return Number.isInteger(val) && val >= 1 && val <= 1440 ? val : 2;
 }
 
-async function nextQueuedItemId(preferredTaskId?: string | null): Promise<{ itemId: string; taskId: string } | null> {
-  const tasks = (await api('/tasks')) as any[];
+async function resolveCurrentBrowserAccountId(userId: string): Promise<string | null> {
+  const identity = await readBrowserIdentity({ openProfileIfMissing: false }).catch(() => null);
+  if (!identity?.facebookUid) return null;
+  const saved = await chrome.storage.local.get('autoProfileSnapshot');
+  const snap = saved.autoProfileSnapshot as
+    | { id?: string; userId?: string; facebookUid?: string | null }
+    | undefined;
+  if (snap?.userId === userId && snap?.id && snap.facebookUid === identity.facebookUid) {
+    return snap.id;
+  }
+  const synced = await syncOpenedFacebookProfile((path, method, body) => api(path, method, body), {
+    force: false,
+  }).catch(() => null);
+  if (synced?.id && synced.facebookUid === identity.facebookUid) return synced.id;
+  return null;
+}
+
+async function nextQueuedItemId(
+  preferredTaskId?: string | null,
+  userId?: string | null
+): Promise<{ itemId: string; taskId: string } | null> {
+  const [tasks, browserAccountId] = await Promise.all([
+    api('/tasks') as Promise<any[]>,
+    userId ? resolveCurrentBrowserAccountId(userId) : Promise.resolve(null),
+  ]);
   const runnable = tasks.filter(
     (task) =>
       task.executionMode === 'MANUAL_GROUP' &&
-      !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status)
+      !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
+      (!browserAccountId || !task.facebookAccountId || task.facebookAccountId === browserAccountId)
   );
   const ordered = preferredTaskId
     ? [...runnable.filter((t) => t.id === preferredTaskId), ...runnable.filter((t) => t.id !== preferredTaskId)]
@@ -132,7 +178,7 @@ async function handlePublisherFinished(info: {
   reason: string;
 }) {
   await notifyWebSyncUpdated();
-  if (info.outcome !== 'SUBMITTED' || ['CANCELLED', 'AUTH_REQUIRED', 'RESTRICTION'].includes(info.reason)) {
+  if (info.outcome !== 'SUBMITTED' && ['CANCELLED', 'AUTH_REQUIRED', 'RESTRICTION'].includes(info.reason)) {
     await clearQueueState();
     return;
   }
@@ -146,20 +192,64 @@ async function handlePublisherFinished(info: {
   }
 
   try {
-    const next = await serial(() => nextQueuedItemId(qState.taskId));
-    if (!next) {
+    const next = await serial(() => nextQueuedItemId(qState.taskId, session.device.userId));
+    if (next) {
+      const minutes = await getPostDelayMinutes();
+      const nextDueAt = Date.now() + minutes * 60000;
+      await setQueueState({
+        ...qState,
+        active: true,
+        userId: session.device.userId,
+        taskId: next.taskId,
+        sourceTaskId: next.taskId,
+        nextDueAt,
+        waitingNextRound: false,
+        lastLoopError: null,
+      });
+      await chrome.alarms.create('auto-next-post', { when: nextDueAt });
+      return;
+    }
+
+    if (!qState.loopEnabled) {
       await clearQueueState();
       return;
     }
-    const minutes = await getPostDelayMinutes();
-    const nextDueAt = Date.now() + minutes * 60000;
+
+    const finishedTaskId = qState.taskId ?? qState.sourceTaskId;
+    if (!finishedTaskId) {
+      await clearQueueState();
+      return;
+    }
+    const finishedTask = await serial(() => api(`/tasks/${finishedTaskId}`)).catch(() => null);
+    if (!finishedTask || ['PAUSED', 'CANCELLED'].includes(finishedTask.status)) {
+      await clearQueueState();
+      return;
+    }
+    const anySubmitted = (finishedTask.items ?? []).some((item: any) =>
+      ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status)
+    );
+    if (!anySubmitted) {
+      await clearQueueState('Tất cả mục trong vòng vừa rồi đều lỗi nên đã tự dừng chế độ lặp.');
+      await notifyWebSyncUpdated();
+      return;
+    }
+
+    const waitMinutes = Math.max(1, Math.min(1440, qState.loopDelayMinutes || 10));
+    const nextDueAt = Date.now() + waitMinutes * 60000;
     await setQueueState({
       active: true,
       userId: session.device.userId,
-      taskId: next.taskId,
+      taskId: null,
+      sourceTaskId: finishedTask.id,
       nextDueAt,
+      loopEnabled: true,
+      loopDelayMinutes: waitMinutes,
+      loopRound: qState.loopRound + 1,
+      waitingNextRound: true,
+      lastLoopError: null,
     });
     await chrome.alarms.create('auto-next-post', { when: nextDueAt });
+    await notifyWebSyncUpdated();
   } catch {
     await clearQueueState();
   }
@@ -194,28 +284,71 @@ async function resumeAutoQueueIfDue() {
   if (publisher.isBusy()) return;
 
   try {
-    const next = await serial(() => nextQueuedItemId(qState.taskId));
+    if (qState.waitingNextRound) {
+      if (!qState.loopEnabled || !qState.sourceTaskId) {
+        await clearQueueState();
+        return;
+      }
+      const idempotencyKey = `loop-${qState.sourceTaskId}-r${qState.loopRound}`;
+      const cloned = await serial(() =>
+        api(`/tasks/${qState.sourceTaskId}/clone-round`, 'POST', { idempotencyKey })
+      );
+      const candidate = (cloned?.items ?? []).find((item: any) =>
+        ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)
+      );
+      if (!candidate?.id) {
+        await clearQueueState();
+        await notifyWebSyncUpdated();
+        return;
+      }
+      await setQueueState({
+        ...qState,
+        active: true,
+        userId: session.device.userId,
+        taskId: cloned.id,
+        sourceTaskId: cloned.id,
+        nextDueAt: null,
+        waitingNextRound: false,
+        lastLoopError: null,
+      });
+      await notifyWebSyncUpdated();
+      await publisher.start(candidate.id);
+      return;
+    }
+
+    const next = await serial(() => nextQueuedItemId(qState.taskId, session.device.userId));
     if (!next) {
       await clearQueueState();
       return;
     }
     await setQueueState({
+      ...qState,
       active: true,
       userId: session.device.userId,
       taskId: next.taskId,
+      sourceTaskId: next.taskId,
       nextDueAt: null,
+      waitingNextRound: false,
     });
     await publisher.start(next.itemId);
-  } catch {
-    // Keep state or clear if unauthorized (api() already cleared session on 401)
-    if (!(await getSession())) await clearQueueState();
+  } catch (err) {
+    if (!(await getSession())) {
+      await clearQueueState();
+      return;
+    }
+    await clearQueueState(
+      err instanceof Error ? err.message : 'Không thể tiếp tục chuỗi đăng lặp.'
+    );
+    await notifyWebSyncUpdated();
   }
 }
 
 async function heartbeat() {
   const session = await getSession();
   if (!session) return;
-  const data = await api('/heartbeat', 'POST');
+  const data = await api('/heartbeat', 'POST', {
+    extensionVersion: chrome.runtime.getManifest().version,
+  });
   await saveSession({
     ...session,
     token: data.deviceToken,
@@ -311,6 +444,7 @@ const EXTERNAL_ACTIONS = new Set([
   'sync-profile-now',
   'get-sync-status',
   'set-post-delay',
+  'set-loop-config',
   'start-queue',
   'stop-queue',
   'open-fb-groups',
@@ -335,11 +469,17 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     void serial(heartbeat).catch(() => {});
 
     if (message.action === 'get-sync-status') {
-      const [status, minutes] = await Promise.all([
+      const [status, minutes, queueState] = await Promise.all([
         getSyncStatusForUser(session.device.userId),
         getPostDelayMinutes(),
+        getQueueState(),
       ]);
-      return { ...status, postDelayMinutes: minutes };
+      return {
+        ...status,
+        postDelayMinutes: minutes,
+        extensionVersion: chrome.runtime.getManifest().version,
+        queue: queueState.userId && queueState.userId !== session.device.userId ? null : queueState,
+      };
     }
 
     if (message.action === 'set-post-delay') {
@@ -351,9 +491,35 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
       return { minutes };
     }
 
+    if (message.action === 'set-loop-config') {
+      const qPrev = await getQueueState();
+      const loopEnabled = Boolean(message.loopEnabled);
+      const rawDelay = message.loopDelayMinutes !== undefined ? Number(message.loopDelayMinutes) : qPrev.loopDelayMinutes;
+      const loopDelayMinutes =
+        Number.isInteger(rawDelay) && rawDelay >= 1 && rawDelay <= 1440 ? rawDelay : qPrev.loopDelayMinutes;
+      if (!loopEnabled && qPrev.waitingNextRound) {
+        await clearQueueState();
+        await notifyWebSyncUpdated();
+        return { queue: await getQueueState() };
+      }
+      const nextTaskId = typeof message.taskId === 'string' ? message.taskId : qPrev.taskId;
+      const nextSourceId = typeof message.taskId === 'string' ? message.taskId : (qPrev.sourceTaskId ?? nextTaskId);
+      await setQueueState({
+        ...qPrev,
+        loopEnabled,
+        loopDelayMinutes,
+        ...(nextTaskId ? { taskId: nextTaskId } : {}),
+        ...(nextSourceId ? { sourceTaskId: nextSourceId } : {}),
+        ...(loopEnabled ? { lastLoopError: null } : {}),
+      });
+      await notifyWebSyncUpdated();
+      return { queue: await getQueueState() };
+    }
+
     if (message.action === 'stop-queue') {
       await clearQueueState();
       await publisher.cancel();
+      await notifyWebSyncUpdated();
       return { stopped: true };
     }
 
@@ -374,18 +540,47 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
           await chrome.storage.local.set({ postDelayMinutes: minutes });
         }
       }
-      const next = await serial(() =>
-        nextQueuedItemId(typeof message.taskId === 'string' ? message.taskId : null)
-      );
+      const requestedTaskId = typeof message.taskId === 'string' ? message.taskId : null;
+      if (requestedTaskId) {
+        const [requestedTask, browserAccountId] = await Promise.all([
+          serial(() => api(`/tasks/${requestedTaskId}`)).catch(() => null),
+          resolveCurrentBrowserAccountId(session.device.userId),
+        ]);
+        if (
+          requestedTask?.facebookAccountId &&
+          browserAccountId &&
+          requestedTask.facebookAccountId !== browserAccountId
+        ) {
+          throw Error('Tác vụ này thuộc hồ sơ Facebook khác với nick đang đăng nhập trong Chrome này.');
+        }
+      }
+      const next = await serial(() => nextQueuedItemId(requestedTaskId, session.device.userId));
       if (!next) throw Error('Không có mục nào đang chờ thực thi cho tác vụ này.');
+      const qPrev = await getQueueState();
+      const loopEnabled =
+        message.loopEnabled !== undefined ? Boolean(message.loopEnabled) : qPrev.loopEnabled;
+      const rawLoopDelay =
+        message.loopDelayMinutes !== undefined
+          ? Number(message.loopDelayMinutes)
+          : qPrev.loopDelayMinutes;
+      const loopDelayMinutes =
+        Number.isInteger(rawLoopDelay) && rawLoopDelay >= 1 && rawLoopDelay <= 1440
+          ? rawLoopDelay
+          : qPrev.loopDelayMinutes;
       await setQueueState({
         active: true,
         userId: session.device.userId,
         taskId: next.taskId,
+        sourceTaskId: next.taskId,
         nextDueAt: null,
+        loopEnabled,
+        loopDelayMinutes,
+        loopRound: qPrev.taskId === next.taskId && qPrev.loopRound >= 1 ? qPrev.loopRound : 1,
+        waitingNextRound: false,
+        lastLoopError: null,
       });
       await publisher.start(next.itemId);
-      return { started: true, itemId: next.itemId };
+      return { started: true, itemId: next.itemId, queue: await getQueueState() };
     }
 
     const attempt = await publisher.state();
@@ -520,20 +715,60 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
 
   // Extension UI (popup) actions
+  if (message.action === 'set-loop-config') {
+    void (async () => {
+      const qPrev = await getQueueState();
+      const loopEnabled = Boolean(message.loopEnabled);
+      const rawDelay =
+        message.loopDelayMinutes !== undefined
+          ? Number(message.loopDelayMinutes)
+          : qPrev.loopDelayMinutes;
+      const loopDelayMinutes =
+        Number.isInteger(rawDelay) && rawDelay >= 1 && rawDelay <= 1440
+          ? rawDelay
+          : qPrev.loopDelayMinutes;
+      if (!loopEnabled && qPrev.waitingNextRound) {
+        await clearQueueState();
+        await notifyWebSyncUpdated();
+        return await getQueueState();
+      }
+      const next = {
+        ...qPrev,
+        loopEnabled,
+        loopDelayMinutes,
+        ...(loopEnabled ? { lastLoopError: null } : {}),
+      };
+      await setQueueState(next);
+      await notifyWebSyncUpdated();
+      return next;
+    })()
+      .then((data) => respond({ ok: true, data }))
+      .catch((error) => respond({ ok: false, error: error instanceof Error ? error.message : 'Thao tác thất bại.' }));
+    return true;
+  }
+
   if (message.action === 'browser-start' || message.action === 'browser-stop') {
     void (async () => {
       await recovery;
       if (message.action === 'browser-stop') {
         await clearQueueState();
+        await notifyWebSyncUpdated();
         return publisher.cancel();
       }
       const session = await getSession();
       if (session) {
+        const qPrev = await getQueueState();
+        const taskId = typeof message.taskId === 'string' ? message.taskId : null;
         await setQueueState({
+          ...qPrev,
           active: true,
           userId: session.device.userId,
-          taskId: typeof message.taskId === 'string' ? message.taskId : null,
+          taskId,
+          sourceTaskId: taskId ?? qPrev.sourceTaskId,
           nextDueAt: null,
+          loopRound: qPrev.taskId === taskId ? qPrev.loopRound : 1,
+          waitingNextRound: false,
+          lastLoopError: null,
         });
       }
       return publisher.start(String(message.itemId));

@@ -10,7 +10,14 @@ export default defineConfig(({ command, mode }) => {
   if (command === 'build' && demoFlag !== 'true' && !(demoFlag === 'false' && env.VITE_API_BASE_URL)) {
     throw new Error('Explicit DEMO or configured real API mode is required. New full-stack integration is IMPLEMENTED_NOT_TESTED; production acceptance is still required.');
   }
+  const manifestPath = path.resolve(__dirname, '../extension/manifest.json');
+  const latestExtensionVersion = fs.existsSync(manifestPath)
+    ? (JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version ?? '1.7.5')
+    : '1.7.5';
   return {
+    define: {
+      __LATEST_EXTENSION_VERSION__: JSON.stringify(String(latestExtensionVersion)),
+    },
     build: { target: 'es2022' },
     plugins: [
       react(),

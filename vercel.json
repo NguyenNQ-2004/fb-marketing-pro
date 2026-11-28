@@ -10,7 +10,7 @@
       "destination": "https://ipafnkgivbqsomylwqzy.supabase.co/functions/v1/fb-api/api/:path*"
     },
     {
-      "source": "/((?!api(?:/|$)).*)",
+      "source": "/((?!api(?:/|$)|downloads(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]

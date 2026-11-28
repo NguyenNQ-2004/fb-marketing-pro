@@ -1,8 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { IS_DEMO_MODE, IS_DEV_OR_DEMO } from '../config/demoConfig';
+import {
+  compareExtensionVersions,
+  EXTENSION_DOWNLOAD_FILENAME,
+  EXTENSION_DOWNLOAD_HREF,
+  LATEST_EXTENSION_VERSION,
+} from '../config/extensionRelease';
+import { getExtensionSyncStatus, type ExtensionSyncStatus } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
 import { ChangePasswordModal } from './ChangePasswordModal';
+import { ExtensionGuideModal } from './ExtensionGuideModal';
 
 interface LayoutShellProps {
   children: React.ReactNode;
@@ -16,10 +24,70 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+  const [liveExtStatus, setLiveExtStatus] = useState<ExtensionSyncStatus | null>(null);
+  const [extCheckedOnce, setExtCheckedOnce] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const activeDevices = devices.filter(
+    (d) => !d.revokedAt && (!d.tokenExpiresAt || new Date(d.tokenExpiresAt) > new Date())
+  );
   const hasConnectedDevice = devices.some((d) => d.connectionStatus === 'CONNECTED');
   const isAdmin = currentUser?.role === 'ADMIN';
+
+  useEffect(() => {
+    if (IS_DEMO_MODE || !currentUser?.id) {
+      setLiveExtStatus(null);
+      setExtCheckedOnce(false);
+      return;
+    }
+    let cancelled = false;
+    const probe = () => {
+      void getExtensionSyncStatus(currentUser.id).then((status) => {
+        if (cancelled) return;
+        setLiveExtStatus(status);
+        setExtCheckedOnce(true);
+      });
+    };
+    probe();
+    const timer = window.setInterval(probe, 30000);
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.data?.type === 'FB_POST_PRO_SYNC_UPDATED') {
+        probe();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('message', onMessage);
+    };
+  }, [currentUser?.id]);
+
+  // Any live Chrome extension older than 1.7.5 omits `extensionVersion` in `get-sync-status`,
+  // so treat a responding extension without `extensionVersion` as outdated vs LATEST_EXTENSION_VERSION.
+  const latestServerDeviceVersion =
+    [...activeDevices]
+      .sort((a, b) => new Date(b.lastSeenAt ?? 0).getTime() - new Date(a.lastSeenAt ?? 0).getTime())
+      .find((d) => d.extensionVersion)?.extensionVersion ?? null;
+
+  const installedExtensionVersion: string | null = liveExtStatus
+    ? liveExtStatus.extensionVersion || latestServerDeviceVersion || '1.7.4'
+    : latestServerDeviceVersion;
+
+  const needsExtensionUpdate =
+    !IS_DEMO_MODE &&
+    Boolean(currentUser) &&
+    Boolean(installedExtensionVersion) &&
+    compareExtensionVersions(installedExtensionVersion, LATEST_EXTENSION_VERSION) < 0;
+
+  const extensionMissing =
+    !IS_DEMO_MODE &&
+    Boolean(currentUser) &&
+    extCheckedOnce &&
+    liveExtStatus === null &&
+    !hasConnectedDevice;
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -119,6 +187,31 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
 
           {/* Right controls */}
           <div className="flex items-center gap-2.5 shrink-0">
+            {!IS_DEMO_MODE && currentUser && (
+              <button
+                type="button"
+                onClick={() => setExtensionModalOpen(true)}
+                title={
+                  needsExtensionUpdate
+                    ? `Có bản Extension mới v${LATEST_EXTENSION_VERSION} (bạn đang dùng v${installedExtensionVersion})`
+                    : extensionMissing
+                    ? `Tải Extension v${LATEST_EXTENSION_VERSION}`
+                    : `Extension v${LATEST_EXTENSION_VERSION} (Tải lại hoặc xem hướng dẫn)`
+                }
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  needsExtensionUpdate || extensionMissing
+                    ? 'border-rose-300 bg-rose-50/70 hover:bg-rose-100 text-rose-600'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[16px]">download</span>
+                <span>v{LATEST_EXTENSION_VERSION}</span>
+                {needsExtensionUpdate && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                )}
+              </button>
+            )}
+
             {IS_DEV_OR_DEMO && (
               <Link
                 to="/extension-preview"
@@ -319,6 +412,53 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         )}
       </header>
 
+      {/* Extension Update Alert Banner */}
+      {needsExtensionUpdate && !bannerDismissed && (
+        <div
+          role="alert"
+          className="bg-rose-50 border-b border-rose-200 text-rose-900"
+        >
+          <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs min-w-0">
+              <span className="material-symbols-outlined text-[18px] text-rose-600 shrink-0">
+                system_update
+              </span>
+              <span>
+                Web đã có phiên bản Extension mới <strong>v{LATEST_EXTENSION_VERSION}</strong> (bạn đang chạy{' '}
+                <strong>v{installedExtensionVersion}</strong>). Tải bản mới và bấm{' '}
+                <strong>Tải lại (Reload)</strong> trong <code className="font-mono">chrome://extensions</code> để tránh lỗi đăng bài.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={EXTENSION_DOWNLOAD_HREF}
+                download={EXTENSION_DOWNLOAD_FILENAME}
+                onClick={() => setExtensionModalOpen(true)}
+                className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-xs"
+              >
+                <span className="material-symbols-outlined text-[15px]">download</span>
+                Tải Extension v{LATEST_EXTENSION_VERSION}
+              </a>
+              <button
+                type="button"
+                onClick={() => setExtensionModalOpen(true)}
+                className="h-8 px-3 rounded-lg border border-rose-200 bg-white hover:bg-rose-100/70 text-rose-700 text-xs font-semibold"
+              >
+                Hướng dẫn
+              </button>
+              <button
+                type="button"
+                aria-label="Đóng thông báo cập nhật extension"
+                onClick={() => setBannerDismissed(true)}
+                className="w-7 h-7 rounded-lg text-rose-500 hover:bg-rose-100 inline-flex items-center justify-center"
+              >
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-6 py-5">
         {children}
@@ -327,6 +467,13 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       <ChangePasswordModal
         open={changePasswordOpen}
         onClose={() => setChangePasswordOpen(false)}
+      />
+
+      <ExtensionGuideModal
+        open={extensionModalOpen}
+        onClose={() => setExtensionModalOpen(false)}
+        installedVersion={installedExtensionVersion}
+        needsUpdate={needsExtensionUpdate}
       />
     </div>
   );

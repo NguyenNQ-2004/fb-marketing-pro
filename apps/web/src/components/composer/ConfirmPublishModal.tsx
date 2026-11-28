@@ -27,6 +27,10 @@ interface ConfirmPublishModalProps {
   onPostDelayChange?: (minutes: number) => void;
   autoStartExtension?: boolean;
   onAutoStartExtensionChange?: (enabled: boolean) => void;
+  loopEnabled?: boolean;
+  onLoopEnabledChange?: (enabled: boolean) => void;
+  loopDelayMinutes?: number;
+  onLoopDelayChange?: (minutes: number) => void;
   onClose: () => void;
   onConfirm: (pairs: PreviewPublishPair[]) => Promise<boolean>;
 }
@@ -42,6 +46,10 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
   onPostDelayChange,
   autoStartExtension = true,
   onAutoStartExtensionChange,
+  loopEnabled = false,
+  onLoopEnabledChange,
+  loopDelayMinutes = 10,
+  onLoopDelayChange,
   onClose,
   onConfirm,
 }) => {
@@ -202,6 +210,40 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
                     Tự động chạy tuần tự đúng các nhóm đã chọn qua Extension ngay sau khi tạo
                   </span>
                 </label>
+              )}
+              {autoStartExtension && onLoopEnabledChange && (
+                <div className="pt-2 border-t border-blue-200/70 space-y-2">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={loopEnabled}
+                      onChange={(e) => onLoopEnabledChange(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="font-semibold text-blue-900">
+                      Lặp lại liên tục sau khi hết lượt (tự quay lại từ đầu đến khi bấm Dừng)
+                    </span>
+                  </label>
+                  {loopEnabled && onLoopDelayChange && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                      <label htmlFor="confirm-loop-delay" className="text-slate-700 font-medium">
+                        Thời gian nghỉ trước khi quay lại vòng mới (phút):
+                      </label>
+                      <input
+                        id="confirm-loop-delay"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={loopDelayMinutes}
+                        onChange={(e) => {
+                          const val = Number.parseInt(e.target.value, 10);
+                          onLoopDelayChange(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                        }}
+                        className="w-24 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

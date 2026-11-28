@@ -16,6 +16,7 @@ import {
   getExtensionSyncStatus,
   openFacebookGroupsJoins,
   scanGroupsWithMeta,
+  setExtensionLoopConfig,
   setExtensionPostDelay,
   startExtensionTaskQueue,
   stopExtensionTaskQueue,
@@ -62,8 +63,11 @@ export const PostComposerPage: React.FC = () => {
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
   const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
   const [autoStartExtension, setAutoStartExtension] = useState<boolean>(true);
+  const [loopEnabled, setLoopEnabled] = useState<boolean>(false);
+  const [loopDelayMinutes, setLoopDelayMinutes] = useState<number>(10);
   const [syncStatus, setSyncStatus] = useState<ExtensionSyncStatus | null>(null);
   const [scanningGroups, setScanningGroups] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const initializedDelayRef = useRef(false);
   const navigate = useNavigate();
   const {
@@ -213,25 +217,50 @@ export const PostComposerPage: React.FC = () => {
     [accounts, selectedAccountId]
   );
 
-  // Load extension sync status & saved posting interval
+  // Load extension sync status, saved posting interval, and live queue/loop state
   useEffect(() => {
     if (IS_DEMO_MODE || !currentUser?.id) {
       setSyncStatus(null);
       return;
     }
     let cancelled = false;
-    void getExtensionSyncStatus(currentUser.id).then((status) => {
-      if (cancelled || !status) return;
-      setSyncStatus(status);
-      if (!initializedDelayRef.current && Number.isFinite(status.postDelayMinutes)) {
-        initializedDelayRef.current = true;
-        setPostDelayMinutes(Math.max(1, Math.min(1440, status.postDelayMinutes)));
-      }
-    });
+    const refreshStatus = () => {
+      void getExtensionSyncStatus(currentUser.id).then((status) => {
+        if (cancelled || !status) return;
+        setSyncStatus(status);
+        if (!initializedDelayRef.current) {
+          initializedDelayRef.current = true;
+          if (Number.isFinite(status.postDelayMinutes)) {
+            setPostDelayMinutes(Math.max(1, Math.min(1440, status.postDelayMinutes)));
+          }
+          if (status.queue?.active && Number.isFinite(status.queue.loopDelayMinutes)) {
+            setLoopEnabled(Boolean(status.queue.loopEnabled));
+            setLoopDelayMinutes(Math.max(1, Math.min(1440, status.queue.loopDelayMinutes)));
+          }
+        }
+        const activeQueueTaskId = status.queue?.active
+          ? status.queue.taskId ?? status.queue.sourceTaskId
+          : null;
+        if (activeQueueTaskId) {
+          setLiveTaskId((prev) => (prev === activeQueueTaskId ? prev : activeQueueTaskId));
+          setDismissedTaskId((prev) => (prev === activeQueueTaskId ? prev : null));
+        }
+      });
+    };
+    refreshStatus();
+    const poll = window.setInterval(refreshStatus, 5000);
     return () => {
       cancelled = true;
+      window.clearInterval(poll);
     };
-  }, [currentUser?.id, groups.length, facebookGroupsOpen]);
+  }, [currentUser?.id, groups.length, tasks.length, facebookGroupsOpen]);
+
+  useEffect(() => {
+    if (!syncStatus?.queue?.active || !syncStatus.queue.nextDueAt) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [syncStatus?.queue?.active, syncStatus?.queue?.nextDueAt]);
 
   // Groups strictly scoped to selected Facebook profile (plus unassigned legacy groups)
   const profileGroups = useMemo(() => {
@@ -780,18 +809,51 @@ export const PostComposerPage: React.FC = () => {
 
     if (!IS_DEMO_MODE && targetType === 'GROUP' && autoStartExtension && res.data && currentUser) {
       const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
-      void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay)
-        .then(() => addToast('success', 'Extension đã bắt đầu đăng tuần tự', `Khoảng cách giữa các nhóm: ${safeDelay} phút.`))
+      const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
+      void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay, {
+        loopEnabled,
+        loopDelayMinutes: safeLoopDelay,
+      })
+        .then(async () => {
+          addToast(
+            'success',
+            loopEnabled ? 'Extension đã bắt đầu đăng lặp tuần tự' : 'Extension đã bắt đầu đăng tuần tự',
+            loopEnabled
+              ? `Giãn cách ${safeDelay} phút/nhóm · Tự lặp vòng mới sau ${safeLoopDelay} phút nghỉ.`
+              : `Khoảng cách giữa các nhóm: ${safeDelay} phút.`
+          );
+          const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+          if (nextStatus) setSyncStatus(nextStatus);
+        })
         .catch((error) => addToast('warning', 'Tác vụ đã lưu nhưng extension chưa chạy',
           `${(error as Error).message} Bấm "Tiếp tục đăng" bên dưới hoặc mở popup extension khi kết nối ổn định.`));
     }
     return true;
   };
 
+  const liveQueueState = syncStatus?.queue ?? null;
+  const queueCountdownSec =
+    liveQueueState?.active && liveQueueState.nextDueAt && liveQueueState.nextDueAt > nowMs
+      ? Math.ceil((liveQueueState.nextDueAt - nowMs) / 1000)
+      : null;
+  const queueCountdownText =
+    queueCountdownSec !== null
+      ? `${String(Math.floor(queueCountdownSec / 60)).padStart(2, '0')}:${String(
+          queueCountdownSec % 60
+        ).padStart(2, '0')}`
+      : null;
+
   const liveImmediateTask: PublishingTask | null = useMemo(() => {
+    const queueFocusedId = liveQueueState?.active
+      ? liveQueueState.taskId ?? liveQueueState.sourceTaskId
+      : null;
     if (liveTaskId && liveTaskId !== dismissedTaskId) {
       const explicit = tasks.find((t) => t.id === liveTaskId);
       if (explicit) return explicit;
+    }
+    if (queueFocusedId && queueFocusedId !== dismissedTaskId) {
+      const fromQueue = tasks.find((t) => t.id === queueFocusedId);
+      if (fromQueue) return fromQueue;
     }
     return (
       tasks.find(
@@ -801,7 +863,7 @@ export const PostComposerPage: React.FC = () => {
           ['RUNNING', 'QUEUED', 'WAITING_CONFIRMATION', 'PAUSED'].includes(t.status)
       ) ?? null
     );
-  }, [tasks, liveTaskId, dismissedTaskId]);
+  }, [tasks, liveTaskId, dismissedTaskId, liveQueueState?.active, liveQueueState?.taskId, liveQueueState?.sourceTaskId]);
 
   const liveTaskProgress = useMemo(
     () => (liveImmediateTask ? getTaskProgress(liveImmediateTask.items) : null),
@@ -829,17 +891,61 @@ export const PostComposerPage: React.FC = () => {
     try {
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+        const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+        if (nextStatus) setSyncStatus(nextStatus);
       }
-      const res = await pauseTask(task.id);
-      if (!res.ok) {
-        addToast('error', 'Không thể tạm dừng lượt đăng', res.error);
-        return;
+      if (canPauseTask(task)) {
+        const res = await pauseTask(task.id);
+        if (!res.ok) {
+          addToast('error', 'Không thể tạm dừng lượt đăng', res.error);
+          return;
+        }
       }
       addToast(
         'info',
-        'Đã tạm dừng lượt đăng ngay',
-        'Các nhóm còn lại sẽ chờ. Bấm "Tiếp tục đăng" để chạy tiếp bất kỳ lúc nào.'
+        'Đã dừng lượt đăng ngay & tắt lặp',
+        'Extension đã dừng. Bấm "Tiếp tục đăng" khi muốn chạy tiếp.'
       );
+    } finally {
+      setTaskActionBusy(false);
+    }
+  };
+
+  const handleToggleLiveLoop = async (task: PublishingTask, nextEnabled: boolean) => {
+    if (IS_DEMO_MODE || !currentUser || taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
+      setLoopEnabled(nextEnabled);
+      setLoopDelayMinutes(safeLoopDelay);
+      await setExtensionLoopConfig(currentUser.id, nextEnabled, safeLoopDelay, task.id);
+      const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+      if (nextStatus) setSyncStatus(nextStatus);
+      addToast(
+        'info',
+        nextEnabled ? 'Đã bật lặp lại sau khi hết lượt' : 'Đã tắt lặp sau khi hết lượt',
+        nextEnabled
+          ? `Khi xong lượt này, extension nghỉ ${safeLoopDelay} phút rồi tự đăng lại từ đầu.`
+          : 'Lượt hiện tại sẽ chạy nốt rồi dừng hẳn.'
+      );
+    } catch (error) {
+      addToast('error', 'Không cập nhật được chế độ lặp', (error as Error).message);
+    } finally {
+      setTaskActionBusy(false);
+    }
+  };
+
+  const handleStopWaitingLoop = async () => {
+    if (IS_DEMO_MODE || !currentUser || taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      await stopExtensionTaskQueue(currentUser.id);
+      setLoopEnabled(false);
+      const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+      if (nextStatus) setSyncStatus(nextStatus);
+      addToast('info', 'Đã dừng chế độ lặp', 'Extension sẽ không tự chạy vòng tiếp theo.');
+    } catch (error) {
+      addToast('error', 'Không thể dừng chế độ lặp', (error as Error).message);
     } finally {
       setTaskActionBusy(false);
     }
@@ -858,13 +964,21 @@ export const PostComposerPage: React.FC = () => {
       }
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+        const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
         try {
-          await startExtensionTaskQueue(currentUser.id, task.id, safeDelay);
+          await startExtensionTaskQueue(currentUser.id, task.id, safeDelay, {
+            loopEnabled,
+            loopDelayMinutes: safeLoopDelay,
+          });
+          const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+          if (nextStatus) setSyncStatus(nextStatus);
           addToast(
             'success',
-            'Đã tiếp tục đăng tuần tự',
-            `Extension đang xử lý các nhóm còn lại (giãn cách ${safeDelay} phút).`
+            loopEnabled ? 'Đã tiếp tục đăng lặp tuần tự' : 'Đã tiếp tục đăng tuần tự',
+            loopEnabled
+              ? `Extension đang xử lý (${safeDelay} phút/nhóm) và sẽ tự lặp sau ${safeLoopDelay} phút.`
+              : `Extension đang xử lý các nhóm còn lại (giãn cách ${safeDelay} phút).`
           );
         } catch (error) {
           addToast(
@@ -892,9 +1006,15 @@ export const PostComposerPage: React.FC = () => {
       }
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+        const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
         try {
-          await startExtensionTaskQueue(currentUser.id, task.id, safeDelay);
+          await startExtensionTaskQueue(currentUser.id, task.id, safeDelay, {
+            loopEnabled,
+            loopDelayMinutes: safeLoopDelay,
+          });
+          const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+          if (nextStatus) setSyncStatus(nextStatus);
           addToast('success', 'Đã đưa các mục lỗi vào hàng chờ và chạy lại');
         } catch (error) {
           addToast(
@@ -1088,23 +1208,60 @@ export const PostComposerPage: React.FC = () => {
           </div>
 
           {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (
-            <div>
-              <label htmlFor="post-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
-                Giãn cách (phút)
-              </label>
-              <input
-                id="post-delay-input"
-                type="number"
-                min={1}
-                max={1440}
-                value={postDelayMinutes}
-                onChange={(e) => {
-                  const val = Number.parseInt(e.target.value, 10);
-                  handlePostDelayChange(Number.isFinite(val) ? val : 1);
-                }}
-                className="w-24 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-              />
-            </div>
+            <>
+              <div>
+                <label htmlFor="post-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Giãn cách (phút)
+                </label>
+                <input
+                  id="post-delay-input"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={postDelayMinutes}
+                  onChange={(e) => {
+                    const val = Number.parseInt(e.target.value, 10);
+                    handlePostDelayChange(Number.isFinite(val) ? val : 1);
+                  }}
+                  className="w-20 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                />
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Lặp liên tục
+                </span>
+                <label className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100/70 inline-flex items-center gap-1.5 cursor-pointer select-none text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={loopEnabled}
+                    onChange={(e) => setLoopEnabled(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Hết lượt quay lại</span>
+                </label>
+              </div>
+
+              {loopEnabled && (
+                <div>
+                  <label htmlFor="loop-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    Nghỉ vòng (phút)
+                  </label>
+                  <input
+                    id="loop-delay-input"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={loopDelayMinutes}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      setLoopDelayMinutes(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                    }}
+                    className="w-20 h-9 px-2.5 rounded-lg border border-blue-200 bg-blue-50/40 text-xs font-semibold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                  />
+                </div>
+              )}
+            </>
           )}
 
           {publishMode === 'SCHEDULE' && (
@@ -1163,6 +1320,14 @@ export const PostComposerPage: React.FC = () => {
                 >
                   {TASK_STATUS_META[liveImmediateTask.status].label}
                 </span>
+                {liveQueueState?.active && liveQueueState.loopEnabled && (
+                  <span className="px-2 py-0.5 rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold inline-flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[13px]">repeat</span>
+                    {liveQueueState.waitingNextRound
+                      ? `Chuẩn bị Vòng #${liveQueueState.loopRound}`
+                      : `Lặp liên tục · Vòng #${liveQueueState.loopRound}`}
+                  </span>
+                )}
                 <span className="text-xs font-semibold text-slate-700">
                   {liveTaskProgress.completed}/{liveTaskProgress.total} đã xong ({liveTaskProgress.progressPercent}%)
                 </span>
@@ -1197,6 +1362,46 @@ export const PostComposerPage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {!IS_DEMO_MODE && liveQueueState?.active && liveQueueState.waitingNextRound && (
+                <button
+                  type="button"
+                  disabled={taskActionBusy}
+                  onClick={() => void handleStopWaitingLoop()}
+                  className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-[15px]">stop_circle</span>
+                  Dừng lặp ngay
+                </button>
+              )}
+
+              {!IS_DEMO_MODE &&
+                liveImmediateTask.executionMode === 'MANUAL_GROUP' &&
+                !liveQueueState?.waitingNextRound &&
+                ['RUNNING', 'QUEUED', 'WAITING_CONFIRMATION', 'PAUSED'].includes(
+                  liveImmediateTask.status
+                ) && (
+                  <button
+                    type="button"
+                    disabled={taskActionBusy}
+                    onClick={() =>
+                      void handleToggleLiveLoop(
+                        liveImmediateTask,
+                        !(liveQueueState?.active ? liveQueueState.loopEnabled : loopEnabled)
+                      )
+                    }
+                    className={`h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50 ${
+                      (liveQueueState?.active ? liveQueueState.loopEnabled : loopEnabled)
+                        ? 'border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[15px]">repeat</span>
+                    {(liveQueueState?.active ? liveQueueState.loopEnabled : loopEnabled)
+                      ? 'Đang bật lặp (Tắt)'
+                      : 'Bật lặp vòng'}
+                  </button>
+                )}
+
               {canPauseTask(liveImmediateTask) && (
                 <button
                   type="button"
@@ -1216,7 +1421,8 @@ export const PostComposerPage: React.FC = () => {
                     liveImmediateTask.status
                   ) &&
                   liveTaskHasQueueWork &&
-                  !liveTaskIsProcessing)) && (
+                  !liveTaskIsProcessing &&
+                  !liveQueueState?.waitingNextRound)) && (
                 <button
                   type="button"
                   disabled={taskActionBusy}
@@ -1276,6 +1482,27 @@ export const PostComposerPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {!IS_DEMO_MODE && liveQueueState?.active && queueCountdownText && (
+            <div className="px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                {liveQueueState.waitingNextRound
+                  ? `Đã xong vòng vừa rồi — nghỉ ${liveQueueState.loopDelayMinutes} phút, tự quay lại Vòng #${liveQueueState.loopRound} sau ${queueCountdownText}`
+                  : `Đang chờ giãn cách giữa 2 nhóm — nhóm kế tiếp sau ${queueCountdownText}`}
+              </span>
+              {liveQueueState.loopEnabled && !liveQueueState.waitingNextRound && (
+                <span className="text-[11px] text-indigo-700">
+                  Hết lượt sẽ nghỉ {liveQueueState.loopDelayMinutes} phút rồi tự đăng lại
+                </span>
+              )}
+            </div>
+          )}
+
+          {!IS_DEMO_MODE && liveQueueState?.lastLoopError && (
+            <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              Đã dừng chế độ lặp: {liveQueueState.lastLoopError}
+            </div>
+          )}
 
           <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
             <div
@@ -2227,6 +2454,10 @@ export const PostComposerPage: React.FC = () => {
         onPostDelayChange={handlePostDelayChange}
         autoStartExtension={autoStartExtension}
         onAutoStartExtensionChange={setAutoStartExtension}
+        loopEnabled={loopEnabled}
+        onLoopEnabledChange={setLoopEnabled}
+        loopDelayMinutes={loopDelayMinutes}
+        onLoopDelayChange={setLoopDelayMinutes}
         onClose={() => setConfirmModalOpen(false)}
         onConfirm={handleConfirmCreateTask}
       />

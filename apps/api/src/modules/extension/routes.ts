@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
@@ -16,7 +17,7 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
   router.get('/devices',web,async(req,res)=>send(res,(await db.extensionDevice.findMany({where:{userId:req.auth!.userId}})).map(publicDevice)));router.delete('/devices/:id',web,async(req,res)=>{const id=validate(z.uuid(),req.params.id);await core.transaction(req.auth!.userId,async tx=>{const d=await tx.extensionDevice.findFirst({where:{id,userId:req.auth!.userId}});if(!d)throw fail('NOT_FOUND','Device not found.',404);if(!d.revokedAt)await tx.extensionDevice.update({where:{id},data:{revokedAt:new Date()}});await record(tx,req.auth!.userId,'DEVICE_REVOKED','extension_devices',id);});send(res,{revoked:true});});
   router.use(async(req,_res,next)=>{const token=req.headers.authorization?.match(/^Device ([A-Za-z0-9_-]{43})$/)?.[1];if(!token)throw fail('DEVICE_UNAUTHENTICATED','Device authentication is required.',401);const d=await db.extensionDevice.findUnique({where:{deviceTokenHash:tokenHash(token)},include:{user:true}});if(!d||d.revokedAt||d.tokenExpiresAt<=new Date()||d.user.status!=='ACTIVE')throw fail('DEVICE_REVOKED','Device is expired or revoked.',401);(req as any).device=d;next();});
   router.use(browserRoutes(db));
-  router.post('/heartbeat',async(req,res)=>{const device=(req as any).device;const token=opaqueToken();const updated=await db.extensionDevice.updateMany({where:{id:device.id,revokedAt:null,deviceTokenHash:device.deviceTokenHash,tokenExpiresAt:{gt:new Date()}},data:{lastSeenAt:new Date(),deviceTokenHash:tokenHash(token)}});if(updated.count!==1)throw fail('DEVICE_SESSION_CHANGED','Device session changed; pair again.',401);send(res,{deviceToken:token,expiresAt:device.tokenExpiresAt});});
+  router.post('/heartbeat',async(req,res)=>{const device=(req as any).device;const ver=typeof req.body?.extensionVersion==='string'&&/^\d+\.\d+\.\d+(?:[-+.\w]{0,20})?$/.test(req.body.extensionVersion.trim())?req.body.extensionVersion.trim().slice(0,30):undefined;const token=opaqueToken();const updated=await db.extensionDevice.updateMany({where:{id:device.id,revokedAt:null,deviceTokenHash:device.deviceTokenHash,tokenExpiresAt:{gt:new Date()}},data:{lastSeenAt:new Date(),deviceTokenHash:tokenHash(token),...(ver?{extensionVersion:ver}:{})}});if(updated.count!==1)throw fail('DEVICE_SESSION_CHANGED','Device session changed; pair again.',401);send(res,{deviceToken:token,expiresAt:device.tokenExpiresAt});});
   const imageUrl=z.string().url().max(2048).refine(v=>/^https?:/.test(v));
   router.post('/profile-sync',async(req,res)=>{const d=(req as any).device;const input=validate(z.object({displayName:z.string().trim().min(1).max(500),facebookUid:z.string().regex(/^\d+$/).nullable(),avatarUrl:imageUrl.nullable().optional()}).strict(),req.body);const account=await core.transaction(d.userId,async tx=>{const sub=await activePlan(tx,d.userId);const existing=input.facebookUid?await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:input.facebookUid,status:{not:'DISCONNECTED'}}}):await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:null,displayName:input.displayName,connectionType:'MANUAL_PROFILE',status:{not:'DISCONNECTED'}},orderBy:{createdAt:'asc'}});if(existing){const updated=await tx.facebookAccount.update({where:{id:existing.id},data:{displayName:/^Facebook #\d+$/.test(input.displayName)?existing.displayName:input.displayName,...(input.avatarUrl?{avatarUrl:input.avatarUrl}:{}),lastConnectedAt:new Date()}});await record(tx,d.userId,'BROWSER_PROFILE_SYNCED','facebook_accounts',updated.id);return updated;}if(await tx.facebookAccount.count({where:{userId:d.userId,status:{not:'DISCONNECTED'}}})>=sub.plan.maxFacebookAccounts)throw fail('QUOTA_EXCEEDED','Account quota reached.');const created=await tx.facebookAccount.create({data:{userId:d.userId,displayName:input.displayName,facebookUid:input.facebookUid,avatarUrl:input.avatarUrl??null,connectionType:'MANUAL_PROFILE',status:'UNVERIFIED',lastConnectedAt:new Date()}});await record(tx,d.userId,'BROWSER_PROFILE_SYNCED','facebook_accounts',created.id);return created;});send(res,{id:account.id,displayName:account.displayName,facebookUid:account.facebookUid,avatarUrl:account.avatarUrl,status:account.status,lastConnectedAt:account.lastConnectedAt});});
   router.post('/groups-sync',async(req,res)=>{
@@ -101,6 +102,53 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
     send(res,summary);
   });
   router.get('/tasks',async(req,res)=>{const d=(req as any).device;await db.$transaction(tx=>activePlan(tx,d.userId));const tasks=await db.publishingTask.findMany({where:{userId:d.userId,executionMode:'MANUAL_GROUP',status:{in:['WAITING_CONFIRMATION','QUEUED','RUNNING','NEEDS_REVIEW','PARTIAL_FAILED','PAUSED']},OR:[{scheduledAt:null},{scheduledAt:{lte:new Date()}}]},include:taskInclude,orderBy:{createdAt:'asc'},take:25});const result=tasks.map(taskDTO).filter(t=>t.items.some(i=>['WAITING_CONFIRMATION','NEEDS_REVIEW','PENDING','PROCESSING'].includes(i.status)));await attachSignedMediaPreviews(db,d.userId,result.flatMap(task=>task.items.flatMap(item=>item.mediaSnapshots)));send(res,result);});
+  router.get('/tasks/:id',async(req,res)=>{const d=(req as any).device;const taskId=validate(z.uuid(),req.params.id);await db.$transaction(tx=>activePlan(tx,d.userId));const task=await db.publishingTask.findFirst({where:{id:taskId,userId:d.userId,executionMode:'MANUAL_GROUP'},include:taskInclude});if(!task)throw fail('NOT_FOUND','Manual task not found.',404);const dto=taskDTO(task);await attachSignedMediaPreviews(db,d.userId,dto.items.flatMap(item=>item.mediaSnapshots));send(res,dto);});
+  router.post('/tasks/:id/clone-round',async(req,res)=>{
+    const d=(req as any).device;
+    const taskId=validate(z.uuid(),req.params.id);
+    const input=validate(z.object({idempotencyKey:z.string().trim().min(1).max(200)}).strict(),req.body);
+    const created=await core.transaction(d.userId,async tx=>{
+      await activePlan(tx,d.userId);
+      const existing=await tx.publishingTask.findUnique({where:{userId_idempotencyKey:{userId:d.userId,idempotencyKey:input.idempotencyKey}},include:taskInclude});
+      if(existing)return taskDTO(existing);
+      const source=await tx.publishingTask.findFirst({where:{id:taskId,userId:d.userId,executionMode:'MANUAL_GROUP'},include:taskInclude});
+      if(!source)throw fail('NOT_FOUND','Manual task not found.',404);
+      if(['PAUSED','CANCELLED'].includes(source.status))throw fail('LOOP_STOPPED','Task was paused or cancelled.',409);
+      if(source.facebookAccountId){
+        const acc=await tx.facebookAccount.findFirst({where:{id:source.facebookAccountId,userId:d.userId,status:{not:'DISCONNECTED'}}});
+        if(!acc)throw fail('ACCOUNT_UNAVAILABLE','Selected Facebook profile is unavailable.',403);
+      }
+      const groupIds=[...new Set(source.items.map(i=>i.groupId).filter((g):g is string=>Boolean(g)))];
+      const liveGroups=groupIds.length?new Set((await tx.facebookGroup.findMany({where:{id:{in:groupIds},userId:d.userId,archivedAt:null},select:{id:true}})).map(g=>g.id)):new Set<string>();
+      const sourceItems=source.items.filter(i=>!i.groupId||liveGroups.has(i.groupId));
+      if(!sourceItems.length)throw fail('DESTINATION_UNAVAILABLE','No active groups remain for repeat round.',409);
+      const mediaIds=[...new Set(sourceItems.flatMap(i=>i.media.map(m=>m.mediaId)))];
+      if(mediaIds.length&&await tx.mediaFile.count({where:{id:{in:mediaIds},userId:d.userId,status:'READY'}})!==mediaIds.length){
+        throw fail('INVALID_MEDIA','Attached media is no longer ready.',422);
+      }
+      const nextTask=await tx.publishingTask.create({data:{userId:d.userId,targetType:source.targetType,executionMode:'MANUAL_GROUP',facebookAccountId:source.facebookAccountId,scheduledAt:null,idempotencyKey:input.idempotencyKey,status:'WAITING_CONFIRMATION'}});
+      const nextItems=sourceItems.map(item=>({
+        id:randomUUID(),
+        taskId:nextTask.id,
+        userId:d.userId,
+        sourcePostId:item.sourcePostId,
+        groupId:item.groupId,
+        pageId:item.pageId,
+        contentSnapshot:item.contentSnapshot,
+        linkSnapshot:item.linkSnapshot,
+        destinationNameSnapshot:item.destinationNameSnapshot,
+        destinationUrlSnapshot:item.destinationUrlSnapshot,
+        status:'WAITING_CONFIRMATION' as const,
+      }));
+      await tx.publishingTaskItem.createMany({data:nextItems});
+      const nextMedia=sourceItems.flatMap((srcItem,idx)=>srcItem.media.map(m=>({taskItemId:nextItems[idx].id,userId:d.userId,mediaId:m.mediaId,sortOrder:m.sortOrder})));
+      if(nextMedia.length)await tx.taskItemMedia.createMany({data:nextMedia});
+      await record(tx,d.userId,'TASK_LOOP_CLONED','publishing_tasks',nextTask.id);
+      return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id:nextTask.id},include:taskInclude}));
+    });
+    await attachSignedMediaPreviews(db,d.userId,created.items.flatMap(i=>i.mediaSnapshots));
+    send(res,created);
+  });
   router.post('/items/:id/confirm',async(req,res)=>{const d=(req as any).device;const input=validate(z.object({status:z.enum(['SUCCESS','FAILED','NEEDS_REVIEW']),resultPostUrl:z.url().refine(v=>/^https?:/.test(v)).nullable().optional(),errorMessage:z.string().max(2000).nullable().optional()}).strict(),req.body);send(res,await core.itemAction(d.userId,validate(z.uuid(),req.params.id),'confirm',input));});
   router.post('/tasks/:id/:action',async(req,res)=>{const d=(req as any).device;const action=validate(z.enum(['pause','resume','cancel']),req.params.action);const task=await db.publishingTask.findFirst({where:{id:validate(z.uuid(),req.params.id),userId:d.userId,executionMode:'MANUAL_GROUP'}});if(!task)throw fail('NOT_FOUND','Manual task not found.',404);send(res,await core.taskAction(d.userId,task.id,action));});
   router.post('/disconnect',async(req,res)=>{const d=(req as any).device;await db.extensionDevice.updateMany({where:{id:d.id,revokedAt:null},data:{revokedAt:new Date()}});send(res,{revoked:true});});return router;

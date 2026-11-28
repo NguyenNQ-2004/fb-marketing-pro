@@ -290,9 +290,23 @@ function Popup() {
 
             {countdown && (
               <section role="status" className="notice">
-                <strong>Đang chờ giữa 2 lần đăng: {countdown}</strong>
-                <p style={{ margin: '4px 0 0' }}>Extension sẽ tự chạy nhóm tiếp theo khi hết thời gian chờ.</p>
+                <strong>
+                  {state.queue?.waitingNextRound
+                    ? `Nghỉ giữa 2 vòng (chuẩn bị Vòng #${state.queue.loopRound ?? 2}): ${countdown}`
+                    : `Đang chờ giữa 2 lần đăng: ${countdown}`}
+                </strong>
+                <p style={{ margin: '4px 0 0' }}>
+                  {state.queue?.waitingNextRound
+                    ? 'Hết thời gian nghỉ extension sẽ tự tạo vòng mới và đăng lại từ đầu.'
+                    : 'Extension sẽ tự chạy nhóm tiếp theo khi hết thời gian chờ.'}
+                </p>
               </section>
+            )}
+
+            {state.queue?.lastLoopError && (
+              <p role="alert" className="error">
+                Đã dừng chế độ lặp: {state.queue.lastLoopError}
+              </p>
             )}
 
             {browser && (
@@ -309,9 +323,13 @@ function Popup() {
 
             {!browser && state.queue?.active && (
               <section role="status">
-                <p>Chuỗi đăng tự động đang hoạt động hoặc đang chờ nhóm tiếp theo.</p>
+                <p>
+                  {state.queue?.loopEnabled
+                    ? `Chế độ lặp đang bật (Vòng #${state.queue.loopRound ?? 1}, nghỉ ${state.queue.loopDelayMinutes ?? 10} phút giữa vòng).`
+                    : 'Chuỗi đăng tự động đang hoạt động hoặc đang chờ nhóm tiếp theo.'}
+                </p>
                 <button className="danger" disabled={pending} onClick={() => void action({ action: 'browser-stop' })}>
-                  Dừng đăng tự động
+                  Dừng đăng &amp; tắt lặp
                 </button>
               </section>
             )}

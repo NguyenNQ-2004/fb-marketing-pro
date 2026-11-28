@@ -1,6 +1,19 @@
 import { normalizeFacebookGroupUrl } from '../utils/validation';
 export type FacebookGroupRead = { groupName: string; groupUrl: string; groupUid: string | null; avatarUrl?: string | null };
 export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string; avatarUrl?: string | null };
+export type ExtensionQueueState = {
+  active: boolean;
+  userId: string | null;
+  taskId: string | null;
+  sourceTaskId: string | null;
+  nextDueAt: number | null;
+  loopEnabled: boolean;
+  loopDelayMinutes: number;
+  loopRound: number;
+  waitingNextRound: boolean;
+  lastLoopError: string | null;
+};
+
 export type ExtensionSyncStatus = {
   syncedAt: string | null;
   readCount: number;
@@ -12,6 +25,8 @@ export type ExtensionSyncStatus = {
   facebookProfileName: string | null;
   facebookAccountId: string | null;
   postDelayMinutes: number;
+  extensionVersion?: string | null;
+  queue?: ExtensionQueueState | null;
 };
 
 const extensionId = 'jfpdjcolhdoepjofifnjfhpfmlcdlnhh';
@@ -22,6 +37,7 @@ type BridgeAction =
   | 'sync-profile-now'
   | 'get-sync-status'
   | 'set-post-delay'
+  | 'set-loop-config'
   | 'start-queue'
   | 'stop-queue'
   | 'open-fb-groups';
@@ -33,6 +49,7 @@ const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'sync-profile-now': 35000,
   'get-sync-status': 10000,
   'set-post-delay': 10000,
+  'set-loop-config': 10000,
   'start-queue': 15000,
   'stop-queue': 15000,
   'open-fb-groups': 10000,
@@ -43,12 +60,12 @@ async function extensionRequest(userId: string, action: BridgeAction, payload: R
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.4, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.5, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra phiên Facebook trong Chrome rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
     try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.4, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.5, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }
@@ -132,8 +149,34 @@ export async function setExtensionPostDelay(userId: string, minutes: number): Pr
   await extensionRequest(userId, 'set-post-delay', { minutes });
 }
 
-export async function startExtensionTaskQueue(userId: string, taskId: string, minutes?: number): Promise<void> {
-  await extensionRequest(userId, 'start-queue', minutes !== undefined ? { taskId, minutes } : { taskId });
+export async function setExtensionLoopConfig(
+  userId: string,
+  loopEnabled: boolean,
+  loopDelayMinutes: number,
+  taskId?: string | null
+): Promise<ExtensionQueueState | null> {
+  const data = await extensionRequest(userId, 'set-loop-config', {
+    loopEnabled,
+    loopDelayMinutes,
+    ...(taskId ? { taskId } : {}),
+  });
+  return data?.queue ?? null;
+}
+
+export async function startExtensionTaskQueue(
+  userId: string,
+  taskId: string,
+  minutes?: number,
+  options?: { loopEnabled?: boolean; loopDelayMinutes?: number }
+): Promise<void> {
+  await extensionRequest(userId, 'start-queue', {
+    taskId,
+    ...(minutes !== undefined ? { minutes } : {}),
+    ...(options?.loopEnabled !== undefined ? { loopEnabled: options.loopEnabled } : {}),
+    ...(options?.loopDelayMinutes !== undefined
+      ? { loopDelayMinutes: options.loopDelayMinutes }
+      : {}),
+  });
 }
 
 export async function stopExtensionTaskQueue(userId: string): Promise<void> {

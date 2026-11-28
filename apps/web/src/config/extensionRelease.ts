@@ -1,0 +1,40 @@
+declare const __LATEST_EXTENSION_VERSION__: string | undefined;
+
+export const LATEST_EXTENSION_VERSION =
+  typeof __LATEST_EXTENSION_VERSION__ === 'string' && __LATEST_EXTENSION_VERSION__.trim()
+    ? __LATEST_EXTENSION_VERSION__.trim()
+    : '1.7.5';
+
+export const EXTENSION_DOWNLOAD_HREF = '/downloads/companion-latest.zip';
+export const EXTENSION_DOWNLOAD_FILENAME = `FB-POST-PRO-Extension-${LATEST_EXTENSION_VERSION}.zip`;
+
+export const EXTENSION_RELEASE_HIGHLIGHTS = [
+  'Bật được chế độ lặp vòng liên tục sau khi hết lượt đến khi bấm Dừng.',
+  'Đợi Facebook gửi bài/ảnh hoàn tất rồi mới tự đóng tab nhóm.',
+  'Tự đồng bộ tên hiển thị, ảnh đại diện tài khoản và ảnh từng nhóm Facebook.',
+  'Khóa đúng hồ sơ Facebook theo từng Chrome Profile để tránh đăng nhầm nick.',
+];
+
+/**
+ * Compares dotted numeric extension version strings (e.g. "1.7.4" vs "1.7.5").
+ * Returns -1 when `installed < target`, 0 when equal, 1 when `installed > target`.
+ */
+export function compareExtensionVersions(
+  installed: string | null | undefined,
+  target: string = LATEST_EXTENSION_VERSION
+): number {
+  const parse = (v: string | null | undefined) =>
+    (v ?? '')
+      .trim()
+      .split('.')
+      .map((part) => Number.parseInt(part.replace(/\D.*$/, ''), 10) || 0);
+
+  const a = parse(installed);
+  const b = parse(target);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff < 0 ? -1 : 1;
+  }
+  return 0;
+}
