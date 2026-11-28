@@ -228,11 +228,15 @@
         let trigger = photo[0] ?? null;
         if (!trigger) {
           const addRow = [...run.dialog!.querySelectorAll<HTMLElement>('*')]
-            .find((e) => visible(e) && /^(Thêm vào bài viết của bạn|Add to your post)$/i.test((e.textContent ?? '').trim()));
-          const row = addRow?.parentElement;
-          const icons = row ? [...row.querySelectorAll<HTMLElement>('[role=button],button')]
-            .filter((e) => visible(e) && !e.contains(addRow!)) : [];
-          trigger = icons[0] ?? null;
+            .filter((e) => visible(e) && /^(Thêm vào bài viết của bạn|Add to your post)$/i.test((e.textContent ?? '').trim()))
+            .at(-1);
+          let row = addRow?.parentElement;
+          for (let depth = 0; row && depth < 4 && !trigger; depth++, row = row.parentElement) {
+            const icons = [...row.querySelectorAll<HTMLElement>('[role=button],button')]
+              .filter((e) => visible(e) && !e.contains(addRow!));
+            // This row contains the photo, tag, location and emoji controls.
+            if (icons.length >= 3 && icons.length <= 6) trigger = icons[0];
+          }
         }
         if (!trigger) throw Error('MEDIA_FAILED:Không tìm thấy nút đính kèm ảnh/video trong hộp soạn bài.');
         photoClicked = true;
