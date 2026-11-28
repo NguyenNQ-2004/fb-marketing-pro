@@ -14,5 +14,6 @@ infrastructure/certs
 packages/database/src/generated
 supabase/.temp
 supabase/.branches
-FB-POST-PRO-Extension-*/
-FB-POST-PRO-Extension-*.zip
+/FB-POST-PRO-Extension-*/
+/FB-POST-PRO-Extension-*.zip
+!apps/web/public/downloads/FB-POST-PRO-Extension-*.zip
