@@ -1,24 +1,57 @@
 import { normalizeFacebookGroupUrl } from '../utils/validation';
 export type FacebookGroupRead = { groupName: string; groupUrl: string; groupUid: string | null };
+export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string };
+export type ExtensionSyncStatus = {
+  syncedAt: string | null;
+  readCount: number;
+  insertedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  complete: boolean;
+  lastError: string | null;
+  facebookProfileName: string | null;
+  facebookAccountId: string | null;
+  postDelayMinutes: number;
+};
+
 const extensionId = 'jfpdjcolhdoepjofifnjfhpfmlcdlnhh';
-async function extensionRequest(userId: string, action: 'resolve-group' | 'scan-groups' | 'read-profile', url?: string): Promise<any> {
+type BridgeAction =
+  | 'resolve-group'
+  | 'scan-groups'
+  | 'read-profile'
+  | 'get-sync-status'
+  | 'set-post-delay'
+  | 'start-queue'
+  | 'open-fb-groups';
+
+const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
+  'scan-groups': 90000,
+  'resolve-group': 35000,
+  'read-profile': 30000,
+  'get-sync-status': 10000,
+  'set-post-delay': 10000,
+  'start-queue': 15000,
+  'open-fb-groups': 10000,
+};
+
+async function extensionRequest(userId: string, action: BridgeAction, payload: Record<string, unknown> = {}): Promise<any> {
   const runtime = (window as unknown as { chrome?: { runtime?: {
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.5.1, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.6.5, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra tab Facebook rồi thử lại.')), 30000);
-    try { runtime.sendMessage(extensionId, { action, userId, url }, response => {
+    const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra tab Facebook rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
+    try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.5.1, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.6.5, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }
   });
   return data;
 }
-export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string };
+
 export async function readProfileFromBrowser(userId: string): Promise<BrowserFacebookProfile> {
   const data = await extensionRequest(userId, 'read-profile');
   if (typeof data?.displayName !== 'string' || !data.displayName.trim() || data.displayName.length > 500 || typeof data.profileUrl !== 'string') throw Error('Hồ sơ đọc được không hợp lệ.');
@@ -27,12 +60,47 @@ export async function readProfileFromBrowser(userId: string): Promise<BrowserFac
   if (data.facebookUid !== null && (typeof data.facebookUid !== 'string' || !/^\d+$/.test(data.facebookUid))) throw Error('Facebook UID không hợp lệ.');
   return { displayName: data.displayName.trim(), profileUrl: url.href, facebookUid: data.facebookUid };
 }
-export async function readGroupsFromBrowser(userId: string, action: 'resolve-group' | 'scan-groups', url?: string): Promise<FacebookGroupRead[]> {
-  const data = await extensionRequest(userId, action, url);
+
+function parseGroupRows(data: any): FacebookGroupRead[] {
   if (!Array.isArray(data?.groups) || data.groups.length > 2000) throw Error('Dữ liệu nhóm không hợp lệ.');
   return data.groups.map((row: any) => {
     const groupUrl = typeof row.groupUrl === 'string' ? normalizeFacebookGroupUrl(row.groupUrl) : null;
     if (!groupUrl || typeof row.groupName !== 'string' || !row.groupName.trim() || row.groupName.length > 500) throw Error('Extension trả về thông tin nhóm không hợp lệ.');
     return { groupName: row.groupName.trim(), groupUrl, groupUid: groupUrl.match(/\/groups\/(\d+)$/)?.[1] ?? null };
   });
+}
+
+export async function readGroupsFromBrowser(userId: string, action: 'resolve-group' | 'scan-groups', url?: string): Promise<FacebookGroupRead[]> {
+  const data = await extensionRequest(userId, action, { url });
+  return parseGroupRows(data);
+}
+
+export async function scanGroupsWithMeta(userId: string): Promise<{ groups: FacebookGroupRead[]; complete: boolean; profile: BrowserFacebookProfile | null }> {
+  const data = await extensionRequest(userId, 'scan-groups', { includeProfile: true });
+  return {
+    groups: parseGroupRows(data),
+    complete: Boolean(data?.complete),
+    profile: data?.profile && typeof data.profile.displayName === 'string' ? data.profile : null,
+  };
+}
+
+export async function getExtensionSyncStatus(userId: string): Promise<ExtensionSyncStatus | null> {
+  try {
+    const data = await extensionRequest(userId, 'get-sync-status');
+    return data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setExtensionPostDelay(userId: string, minutes: number): Promise<void> {
+  await extensionRequest(userId, 'set-post-delay', { minutes });
+}
+
+export async function startExtensionTaskQueue(userId: string, taskId: string, minutes: number): Promise<void> {
+  await extensionRequest(userId, 'start-queue', { taskId, minutes });
+}
+
+export async function openFacebookGroupsJoins(userId: string): Promise<void> {
+  await extensionRequest(userId, 'open-fb-groups');
 }

@@ -1,53 +1,138 @@
 import React, { useState } from 'react';
 import { useApp } from '../../state/AppContext';
-import { readGroupsFromBrowser, type FacebookGroupRead } from '../../services/extensionBridge';
-import { normalizeFacebookGroupUrl } from '../../utils/validation';
+import { openFacebookGroupsJoins, scanGroupsWithMeta, type BrowserFacebookProfile, type FacebookGroupRead } from '../../services/extensionBridge';
+import { findDuplicateGroup, normalizeFacebookGroupUrl } from '../../utils/validation';
 
-export function FacebookGroupsImportModal({ onClose }: { onClose: () => void }) {
-  const { currentUser, groups, importGroups, addToast } = useApp();
+export function FacebookGroupsImportModal({
+  selectedAccountId,
+  onClose,
+}: {
+  selectedAccountId?: string | null;
+  onClose: () => void;
+}) {
+  const { currentUser, accounts, groups, importGroups, createManualProfile, addToast } = useApp();
   const [rows, setRows] = useState<FacebookGroupRead[]>([]);
+  const [scannedProfile, setScannedProfile] = useState<BrowserFacebookProfile | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [scanned, setScanned] = useState(false);
-  const existing = new Set(groups.map(g => normalizeFacebookGroupUrl(g.groupUrl)?.toLowerCase()));
-  const candidates = rows.filter(g => !existing.has(g.groupUrl.toLowerCase()));
+
+  const matchedAccount = scannedProfile
+    ? accounts.find(
+        (a) =>
+          a.status !== 'DISCONNECTED' &&
+          ((scannedProfile.facebookUid && a.facebookUid === scannedProfile.facebookUid) ||
+            (!scannedProfile.facebookUid && a.displayName === scannedProfile.displayName))
+      )
+    : selectedAccountId
+    ? accounts.find((a) => a.id === selectedAccountId && a.status !== 'DISCONNECTED')
+    : undefined;
+
+  const targetAccountId = matchedAccount?.id ?? (selectedAccountId || null);
+  const candidates = rows.filter(
+    (g) => !findDuplicateGroup(groups, g.groupUrl, g.groupUid, undefined, targetAccountId)
+  );
+
   const scan = async () => {
     if (!currentUser) return;
     setBusy(true); setError('');
     try {
-      const data = await readGroupsFromBrowser(currentUser.id, 'scan-groups');
-      const unique = [...new Map(data.map(g => [g.groupUrl.toLowerCase(), g])).values()];
-      setRows(unique); setSelected(new Set(unique.filter(g => !existing.has(g.groupUrl.toLowerCase())).map(g => g.groupUrl))); setScanned(true);
+      const data = await scanGroupsWithMeta(currentUser.id);
+      const unique = [...new Map(data.groups.map((g) => [g.groupUrl.toLowerCase(), g])).values()];
+      setScannedProfile(data.profile);
+      setRows(unique);
+      const resolvedAcc = data.profile
+        ? accounts.find(
+            (a) =>
+              a.status !== 'DISCONNECTED' &&
+              ((data.profile!.facebookUid && a.facebookUid === data.profile!.facebookUid) ||
+                (!data.profile!.facebookUid && a.displayName === data.profile!.displayName))
+          )
+        : matchedAccount;
+      const scopeId = resolvedAcc?.id ?? (selectedAccountId || null);
+      setSelected(
+        new Set(
+          unique
+            .filter((g) => !findDuplicateGroup(groups, g.groupUrl, g.groupUid, undefined, scopeId))
+            .map((g) => g.groupUrl)
+        )
+      );
+      setScanned(true);
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   };
+
   const save = async () => {
     setBusy(true); setError(''); let saved = 0, skipped = 0;
     try {
-      const chosen = candidates.filter(g => selected.has(g.groupUrl));
+      let effectiveAccountId = targetAccountId;
+      if (!effectiveAccountId && scannedProfile) {
+        const createdAcc = await createManualProfile({
+          displayName: scannedProfile.displayName,
+          facebookUid: scannedProfile.facebookUid,
+        });
+        if (createdAcc.ok && createdAcc.data) {
+          effectiveAccountId = createdAcc.data.id;
+        }
+      }
+      const chosen = candidates.filter((g) => selected.has(g.groupUrl));
       for (let start = 0; start < chosen.length; start += 25) {
-        const result = await importGroups(chosen.slice(start, start + 25).map(g => ({ ...g, memberCount: null, requiresApproval: null, notes: null })));
+        const result = await importGroups(
+          chosen.slice(start, start + 25).map((g) => ({
+            ...g,
+            facebookAccountId: effectiveAccountId,
+            memberCount: null,
+            requiresApproval: null,
+            notes: null,
+          }))
+        );
         if (!result.ok || !result.data) throw Error(result.error ?? 'Không lưu được danh sách nhóm.');
         saved += result.data.inserted.length; skipped += result.data.skippedCount;
       }
-      addToast('info', `Đã nhập ${saved} nhóm`, skipped ? `${skipped} nhóm bị từ chối do trùng, dữ liệu không hợp lệ hoặc giới hạn.` : undefined);
+      addToast('info', `Đã lưu ${saved} nhóm lên máy chủ`, skipped ? `${skipped} nhóm bị bỏ qua do trùng, dữ liệu không hợp lệ hoặc giới hạn.` : undefined);
       if (skipped) setError(`${skipped} nhóm chưa lưu được. Danh sách hiện tại đã cập nhật; kiểm tra rồi thử lại.`);
       else onClose();
     } catch (cause) { setError(`Đã lưu ${saved} nhóm. ${(cause as Error).message}`); }
     finally { setBusy(false); }
   };
+
+  const handleOpenFacebookJoins = async () => {
+    if (!currentUser) return;
+    try {
+      await openFacebookGroupsJoins(currentUser.id);
+    } catch {
+      window.open('https://www.facebook.com/groups/joins/', '_blank', 'noopener,noreferrer');
+    }
+  };
+
   return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 p-4" role="dialog" aria-modal="true" aria-label="Lấy nhóm từ Facebook">
     <div className="w-full max-w-xl rounded-xl bg-white p-5 space-y-4">
-      <h3 className="text-sm font-bold">Lấy nhóm từ Facebook đang đăng nhập</h3>
-      <p className="text-xs text-slate-500">Dùng extension 1.4.0 đã tự kết nối. Bấm “Cho phép đọc Facebook” trong extension trước. Tool mở mục Nhóm của bạn, đọc danh sách hiển thị rồi cho bạn chọn để lưu. Facebook có thể chưa tải đủ mọi nhóm.</p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold">Lấy &amp; quét tiếp nhóm từ Facebook</h3>
+          {matchedAccount && (
+            <p className="text-[11px] text-blue-700 mt-0.5">
+              Lưu vào hồ sơ: <strong>{matchedAccount.displayName}</strong>
+            </p>
+          )}
+        </div>
+        <button type="button" disabled={busy} onClick={onClose} className="text-slate-400 hover:text-slate-700 text-xs">Đóng</button>
+      </div>
+      <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+        <p className="font-semibold">Facebook có thể chỉ tải một phần danh sách nhóm trong lần đầu.</p>
+        <p>Để quét đủ hơn: bấm <strong>Mở trang Nhóm FB</strong>, cuộn xuống để Facebook tải thêm nhóm trên màn hình, rồi bấm <strong>Quét tiếp từ Facebook</strong>.</p>
+      </div>
       {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
-      <button disabled={busy} className="text-xs font-semibold text-blue-600 disabled:opacity-50" onClick={() => void scan()}>{busy ? 'Đang xử lý…' : 'Lấy danh sách nhóm'}</button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={busy} className="h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50" onClick={() => void scan()}>{busy ? 'Đang quét Facebook…' : scanned ? 'Quét tiếp từ Facebook' : 'Quét danh sách nhóm'}</button>
+        <button type="button" disabled={busy} className="h-8 px-3 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50" onClick={() => void handleOpenFacebookJoins()}>Mở trang Nhóm FB để cuộn tải thêm ↗</button>
+      </div>
       {scanned && <>
-        <p className="text-xs text-slate-500">Đọc được {rows.length} nhóm; {rows.length - candidates.length} nhóm đã có trong tool. Bạn có thể cuộn trang Facebook rồi đọc lại nếu còn thiếu.</p>
-        <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy || !candidates.length} checked={candidates.length > 0 && candidates.every(g => selected.has(g.groupUrl))} onChange={event => setSelected(event.target.checked ? new Set(candidates.map(g => g.groupUrl)) : new Set())}/>Chọn tất cả nhóm mới</label>
-        <div className="max-h-64 overflow-auto space-y-2 border border-slate-200 rounded-lg p-3">{candidates.map(g => <label key={g.groupUrl} className="flex gap-2 text-xs"><input type="checkbox" disabled={busy} checked={selected.has(g.groupUrl)} onChange={event => setSelected(prev => { const next = new Set(prev); if (event.target.checked) next.add(g.groupUrl); else next.delete(g.groupUrl); return next; })}/><span><strong>{g.groupName}</strong><span className="block break-all text-slate-500">{g.groupUrl}</span></span></label>)}</div>
+        <p className="text-xs text-slate-600">Đọc được <strong>{rows.length}</strong> nhóm trong khung hình hiện tại ({rows.length - candidates.length} nhóm đã có trong tool, <strong>{candidates.length}</strong> nhóm mới). Kết quả này chưa chắc là toàn bộ nhóm của bạn nếu Facebook chưa tải hết.</p>
+        <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy || !candidates.length} checked={candidates.length > 0 && candidates.every(g => selected.has(g.groupUrl))} onChange={event => setSelected(event.target.checked ? new Set(candidates.map(g => g.groupUrl)) : new Set())}/>Chọn tất cả nhóm mới ({candidates.length})</label>
+        <div className="max-h-64 overflow-auto space-y-2 border border-slate-200 rounded-lg p-3">{candidates.length === 0 ? <p className="text-xs text-slate-500">Không có nhóm mới nào trong lượt quét này. Hãy cuộn thêm trên Facebook rồi bấm Quét tiếp.</p> : candidates.map(g => <label key={g.groupUrl} className="flex gap-2 text-xs"><input type="checkbox" disabled={busy} checked={selected.has(g.groupUrl)} onChange={event => setSelected(prev => { const next = new Set(prev); if (event.target.checked) next.add(g.groupUrl); else next.delete(g.groupUrl); return next; })}/><span><strong>{g.groupName}</strong><span className="block break-all text-slate-500">{g.groupUrl}</span></span></label>)}</div>
       </>}
-      <div className="flex justify-end gap-3 text-xs"><button disabled={busy} onClick={onClose}>Đóng</button><button disabled={busy || !candidates.some(g => selected.has(g.groupUrl))} onClick={() => void save()} className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">Nhập nhóm đã chọn</button></div>
+      <div className="flex justify-end gap-3 text-xs"><button type="button" disabled={busy} onClick={onClose}>Đóng</button><button type="button" disabled={busy || !candidates.some(g => selected.has(g.groupUrl))} onClick={() => void save()} className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">Lưu nhóm đã chọn</button></div>
     </div>
   </div>;
 }

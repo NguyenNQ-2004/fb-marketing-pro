@@ -122,13 +122,16 @@ export function findDuplicateGroup(
   existingGroups: FacebookGroup[],
   candidateUrl: string,
   candidateUid: string | null,
-  excludeGroupId?: string
+  excludeGroupId?: string,
+  candidateAccountId?: string | null
 ): FacebookGroup | undefined {
   const normalizedCandidateUrl = normalizeFacebookGroupUrl(candidateUrl)?.toLowerCase();
   const trimmedUid = candidateUid?.trim() || null;
+  const scopedAccountId = candidateAccountId ?? null;
 
   return existingGroups.find((g) => {
     if (excludeGroupId && g.id === excludeGroupId) return false;
+    if ((g.facebookAccountId ?? null) !== scopedAccountId) return false;
     const existingNormalized = (
       normalizeFacebookGroupUrl(g.groupUrl) ?? g.groupUrl.trim()
     ).toLowerCase();

@@ -9,6 +9,7 @@ import { readGroupsFromBrowser } from '../../services/extensionBridge';
 interface GroupFormModalProps {
   open: boolean;
   editingGroup: FacebookGroup | null;
+  selectedAccountId?: string | null;
   onClose: () => void;
   onSubmit: (req: UpsertGroupRequest, editingId?: string) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
@@ -16,6 +17,7 @@ interface GroupFormModalProps {
 export const GroupFormModal: React.FC<GroupFormModalProps> = ({
   open,
   editingGroup,
+  selectedAccountId,
   onClose,
   onSubmit,
 }) => {
@@ -112,6 +114,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
         requiresApproval:
           requiresApproval === 'unknown' ? null : requiresApproval === 'yes',
         notes: notes.trim() || null,
+        facebookAccountId: editingGroup ? editingGroup.facebookAccountId ?? null : selectedAccountId ?? null,
       },
       editingGroup?.id
     );

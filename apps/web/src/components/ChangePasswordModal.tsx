@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
 
 interface ChangePasswordModalProps {
@@ -42,7 +43,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ open, 
       setError(res.error ?? 'Không thể đổi mật khẩu.');
       return;
     }
-    addToast('success', 'Đã đổi mật khẩu (DEMO)', res.data?.message);
+    addToast('success', IS_DEMO_MODE ? 'Đã đổi mật khẩu (DEMO)' : 'Đã đổi mật khẩu', res.data?.message);
     onClose();
   };
 
@@ -64,7 +65,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({ open, 
               Đổi mật khẩu tài khoản
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Chế độ DEMO — thay đổi chỉ áp dụng cho phiên trình duyệt hiện tại.
+              {IS_DEMO_MODE ? 'Chế độ DEMO — thay đổi chỉ áp dụng cho phiên trình duyệt hiện tại.' : 'Các phiên đăng nhập khác sẽ bị thu hồi sau khi đổi mật khẩu.'}
             </p>
           </div>
           <button

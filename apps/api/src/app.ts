@@ -74,9 +74,11 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
   app.use((req, res, next) => (req.path === '/api/auth' || req.path.startsWith('/api/auth/') ? authJson : appJson)(req, res, next));
   const cookieOptions = { httpOnly: true, secure: config.COOKIE_SECURE, sameSite: 'strict' as const, path: '/api/auth' };
   const clearCookie = (res: express.Response) => res.clearCookie(refreshCookieName(config), cookieOptions);
-  const limiter = (namespace: string) => rateLimit({ windowMs: config.AUTH_RATE_WINDOW_MS, limit: config.AUTH_RATE_LIMIT, standardHeaders: 'draft-8', legacyHeaders: false,
+  const limiter = (namespace: string, max = config.AUTH_RATE_LIMIT, skip?: (req: Request) => boolean) => rateLimit({ windowMs: config.AUTH_RATE_WINDOW_MS, limit: max, standardHeaders: 'draft-8', legacyHeaders: false,
+    ...(skip ? { skip } : {}),
     ...(options.rateLimitStore ? { store: options.rateLimitStore(namespace) } : {}),
     handler: (_req, _res, next) => next(new ApiError(429, 'RATE_LIMITED', 'Too many requests. Try again later.')) });
+  const refreshLimiter = limiter('refresh', Math.max(config.AUTH_RATE_LIMIT, 120), req => !readCookie(req, refreshCookieName(config)));
   const protectedRoute = requireAuth(db, config);
   app.get('/api/health', (_req, res) => res.json({ data: { status: 'ok' } }));
   app.get('/api/ready', async (_req, res) => {
@@ -89,7 +91,7 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
     res.cookie(refreshCookieName(config), session.refresh, { ...cookieOptions, expires: session.expiresAt });
     res.json({ data: session.data });
   });
-  app.post('/api/auth/refresh', limiter('refresh'), async (req, res) => {
+  app.post('/api/auth/refresh', refreshLimiter, async (req, res) => {
     try {
       const token = readCookie(req, refreshCookieName(config)); if (!token) throw unauthenticated();
       const session = await auth.refresh(token);

@@ -6,7 +6,7 @@ interface CollectionModalProps {
   editingCollection: GroupCollection | null;
   selectedGroupCount: number;
   onClose: () => void;
-  onSubmit: (name: string, editingId?: string) => { ok: boolean; error?: string };
+  onSubmit: (name: string, editingId?: string) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 export const CollectionModal: React.FC<CollectionModalProps> = ({

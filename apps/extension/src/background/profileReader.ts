@@ -12,7 +12,7 @@ export async function readFacebookProfile(options: { active?: boolean; closeAfte
     }
     const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'ISOLATED', func: async () => {
       const visible = (node: Element) => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
-      for (let attempt = 0; attempt < 16; attempt++) {
+      for (let attempt = 0; attempt < 20; attempt++) {
         if (location.hostname !== 'www.facebook.com' || /login|checkpoint|challenge/i.test(location.pathname) || [...document.querySelectorAll('input[type=password]')].some(visible)) throw Error('Hãy đăng nhập Facebook và xử lý xác nhận trong tab Facebook trước.');
         const url = new URL(location.href);
         const path = url.pathname.replace(/\/$/, '');
@@ -21,7 +21,15 @@ export async function readFacebookProfile(options: { active?: boolean; closeAfte
         const validId = numericId && /^\d+$/.test(numericId) ? numericId : null;
         const validSlug = slug && !['me','profile.php','groups','home.php','watch','marketplace','friends','notifications','settings','reel','stories'].includes(slug.toLowerCase());
         const profileUrl = validId ? `https://www.facebook.com/profile.php?id=${validId}` : validSlug ? `https://www.facebook.com/${slug}` : null;
-        const names = [...new Set([...document.querySelectorAll('[role=main] h1, [role=main] [role=heading][aria-level="1"]')].filter(visible).map(n => (n.textContent ?? '').replace(/\s+/g, ' ').trim()).filter(n => n.length > 0 && n.length <= 500 && !/^(Facebook|Home|Trang chủ)$/i.test(n)))];
+        const extractNames = (selector: string) =>
+          [...new Set(
+            [...document.querySelectorAll(selector)]
+              .filter(visible)
+              .map(n => (n.textContent ?? '').replace(/\s+/g, ' ').trim())
+              .filter(n => n.length > 0 && n.length <= 500 && !/^(Facebook|Home|Trang chủ|Profiles?|Trang cá nhân|Notifications?|Thông báo)$/i.test(n))
+          )];
+        const primary = extractNames('[role=main] h1');
+        const names = primary.length > 0 ? primary : extractNames('[role=main] [role=heading][aria-level="1"]');
         if (profileUrl && names.length === 1) return { displayName: names[0], facebookUid: validId, profileUrl };
         await new Promise(resolve => setTimeout(resolve, 500));
       }

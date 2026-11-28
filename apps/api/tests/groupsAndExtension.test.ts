@@ -1,0 +1,347 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Server } from 'node:http';
+import { getDatabase, disconnectDatabase } from '@fb-marketing-pro/database';
+import { assertLocalDatabase } from '../../../packages/database/src/environment.ts';
+import { parseConfig } from '../src/config/env.ts';
+import { createApp } from '../src/app.ts';
+import { CaptureEmailService } from '../src/modules/auth/email.ts';
+
+assertLocalDatabase(process.env.TEST_DATABASE_URL, 'test');
+assert.equal(process.env.DATABASE_URL, process.env.TEST_DATABASE_URL);
+
+const db = getDatabase();
+const mail = new CaptureEmailService();
+const prevFreeAccess = process.env.FREE_ACCESS;
+process.env.FREE_ACCESS = 'true';
+
+const config = parseConfig({
+  ...process.env,
+  JWT_SECRET: randomBytes(48).toString('base64url'),
+  AUTH_RATE_LIMIT: '200',
+  EMAIL_PROVIDER: 'capture',
+  COOKIE_SECURE: 'false',
+});
+const password = 'Phase03!Only-demo-password';
+let server: Server;
+let origin: string;
+
+before(async () => {
+  assert.equal((await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`)[0].name, 'fb_post_pro_test');
+  const app = await createApp(db, config, mail, () => {});
+  server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+
+after(async () => {
+  if (prevFreeAccess === undefined) delete process.env.FREE_ACCESS;
+  else process.env.FREE_ACCESS = prevFreeAccess;
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await disconnectDatabase();
+});
+
+async function api(
+  baseOrigin: string,
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string;
+    deviceToken?: string;
+    cookie?: string;
+  } = {}
+) {
+  const method = options.method ?? (options.body !== undefined ? 'POST' : 'GET');
+  const headers: Record<string, string> = {};
+  if (method !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    headers.Origin = config.APP_ORIGIN;
+    headers['X-CSRF-Protection'] = '1';
+  }
+  if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  if (options.deviceToken) headers.Authorization = `Device ${options.deviceToken}`;
+  if (options.cookie) headers.Cookie = options.cookie;
+
+  const res = await fetch(baseOrigin + path, {
+    method,
+    headers,
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+  return {
+    status: res.status,
+    body: (await res.json()) as any,
+    cookies: res.headers.getSetCookie(),
+  };
+}
+
+async function registerAndLogin(label: string) {
+  const email = `ext-${label}-${randomUUID()}@demo.invalid`;
+  const reg = await api(origin, '/api/auth/register', {
+    body: { email, displayName: `User ${label}`, password },
+  });
+  assert.equal(reg.status, 201);
+  const loginRes = await api(origin, '/api/auth/login', {
+    body: { email, password },
+  });
+  assert.equal(loginRes.status, 200);
+  return {
+    userId: reg.body.data.user.id as string,
+    email,
+    accessToken: loginRes.body.data.accessToken as string,
+  };
+}
+
+test('EXT-01: unauthenticated /auth/refresh without cookie does not burn shared auth rate limit bucket', async () => {
+  const strictConfig = parseConfig({
+    ...process.env,
+    JWT_SECRET: randomBytes(48).toString('base64url'),
+    AUTH_RATE_LIMIT: '5',
+    EMAIL_PROVIDER: 'capture',
+    COOKIE_SECURE: 'false',
+  });
+  const app = await createApp(db, strictConfig, mail, () => {});
+  const strictServer = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => strictServer.once('listening', resolve));
+  const strictOrigin = `http://127.0.0.1:${(strictServer.address() as { port: number }).port}`;
+
+  try {
+    for (let i = 0; i < 12; i++) {
+      const r = await api(strictOrigin, '/api/auth/refresh', { body: {} });
+      assert.equal(r.status, 401);
+      assert.equal(r.body.error.code, 'UNAUTHENTICATED');
+    }
+    const afterRefreshStorm = await api(strictOrigin, '/api/auth/login', {
+      body: { email: 'nobody@demo.invalid', password },
+    });
+    assert.equal(afterRefreshStorm.status, 401);
+  } finally {
+    strictServer.closeAllConnections();
+    await new Promise<void>((resolve) => strictServer.close(() => resolve()));
+  }
+});
+
+test('EXT-02: /extension/pair rotates previousDeviceId for same user and ignores foreign user device ID', async () => {
+  const userA = await registerAndLogin('a');
+  const userB = await registerAndLogin('b');
+
+  const code1 = await api(origin, '/api/extension/pairing-code', {
+    token: userA.accessToken,
+    body: {},
+  });
+  assert.equal(code1.status, 200);
+  const pair1 = await api(origin, '/api/extension/pair', {
+    body: {
+      code: code1.body.data.code,
+      deviceName: 'Chrome Companion',
+      extensionVersion: '1.6.5',
+    },
+  });
+  assert.equal(pair1.status, 200);
+  const device1Id = pair1.body.data.device.id as string;
+
+  // User B pairs and maliciously passes User A's device ID — User A's device MUST stay active!
+  const codeB = await api(origin, '/api/extension/pairing-code', {
+    token: userB.accessToken,
+    body: {},
+  });
+  const pairB = await api(origin, '/api/extension/pair', {
+    body: {
+      code: codeB.body.data.code,
+      deviceName: 'Chrome Companion',
+      extensionVersion: '1.6.5',
+      previousDeviceId: device1Id,
+    },
+  });
+  assert.equal(pairB.status, 200);
+
+  const devicesAAfterForeign = await api(origin, '/api/extension/devices', {
+    token: userA.accessToken,
+  });
+  const activeA1 = devicesAAfterForeign.body.data.filter((d: any) => !d.revokedAt);
+  assert.equal(activeA1.length, 1);
+  assert.equal(activeA1[0].id, device1Id);
+
+  // User A reloads/restarts Chrome and re-pairs with previousDeviceId = device1Id -> revokes device1Id cleanly
+  const code2 = await api(origin, '/api/extension/pairing-code', {
+    token: userA.accessToken,
+    body: {},
+  });
+  const pair2 = await api(origin, '/api/extension/pair', {
+    body: {
+      code: code2.body.data.code,
+      deviceName: 'Chrome Companion',
+      extensionVersion: '1.6.5',
+      previousDeviceId: device1Id,
+    },
+  });
+  assert.equal(pair2.status, 200);
+  const device2Id = pair2.body.data.device.id as string;
+  assert.notEqual(device2Id, device1Id);
+
+  const devicesAfter = await api(origin, '/api/extension/devices', {
+    token: userA.accessToken,
+  });
+  const activeAfter = devicesAfter.body.data.filter((d: any) => !d.revokedAt);
+  const revokedAfter = devicesAfter.body.data.filter((d: any) => Boolean(d.revokedAt));
+  assert.equal(activeAfter.length, 1);
+  assert.equal(activeAfter[0].id, device2Id);
+  assert.equal(revokedAfter.length, 1);
+  assert.equal(revokedAfter[0].id, device1Id);
+});
+
+test('EXT-03: per-profile group sync deduplicates case-insensitively, restores archived groups, and isolates tasks per profile', async () => {
+  const user = await registerAndLogin('profiles');
+
+  const code = await api(origin, '/api/extension/pairing-code', {
+    token: user.accessToken,
+    body: {},
+  });
+  const pair = await api(origin, '/api/extension/pair', {
+    body: {
+      code: code.body.data.code,
+      deviceName: 'Chrome Companion',
+      extensionVersion: '1.6.5',
+    },
+  });
+  const deviceToken = pair.body.data.deviceToken as string;
+
+  // Profile 1 & Profile 2 synced
+  const prof1 = await api(origin, '/api/extension/profile-sync', {
+    deviceToken,
+    body: { displayName: 'Profile One', facebookUid: '100000111' },
+  });
+  assert.equal(prof1.status, 200);
+  const acc1Id = prof1.body.data.id as string;
+
+  const prof2 = await api(origin, '/api/extension/profile-sync', {
+    deviceToken,
+    body: { displayName: 'Profile Two', facebookUid: '100000222' },
+  });
+  assert.equal(prof2.status, 200);
+  const acc2Id = prof2.body.data.id as string;
+
+  // Same group URL with mixed casing/duplicates under Profile 1 -> only 1 saved; same URL also allowed independently under Profile 2!
+  const sync1 = await api(origin, '/api/extension/groups-sync', {
+    deviceToken,
+    body: {
+      facebookAccountId: acc1Id,
+      rows: [
+        { groupName: 'Marketing Group A', groupUrl: 'https://www.facebook.com/groups/marketing-slug/', groupUid: null },
+        { groupName: 'Duplicate Mixed Case', groupUrl: 'https://www.facebook.com/groups/Marketing-Slug', groupUid: null },
+        { groupName: 'Numeric Group', groupUrl: 'https://www.facebook.com/groups/987654321/', groupUid: '987654321' },
+      ],
+    },
+  });
+  assert.equal(sync1.status, 200);
+  assert.equal(sync1.body.data.insertedCount, 2);
+  assert.equal(sync1.body.data.skippedCount, 1);
+
+  const sync2 = await api(origin, '/api/extension/groups-sync', {
+    deviceToken,
+    body: {
+      facebookAccountId: acc2Id,
+      rows: [
+        { groupName: 'Marketing Group On Profile 2', groupUrl: 'https://www.facebook.com/groups/marketing-slug', groupUid: null },
+      ],
+    },
+  });
+  assert.equal(sync2.status, 200);
+  assert.equal(sync2.body.data.insertedCount, 1);
+
+  // Soft-delete group from Profile 1 via web /api/groups/:id, then re-add via /api/groups -> cleanly restored (not P2002!)
+  const list1 = await api(origin, `/api/groups?facebookAccountId=${acc1Id}`, {
+    token: user.accessToken,
+  });
+  assert.equal(list1.status, 200);
+  const p1Numeric = list1.body.data.items.find((g: any) => g.groupUid === '987654321');
+  assert(p1Numeric);
+  const p2Group = (await api(origin, `/api/groups?facebookAccountId=${acc2Id}`, { token: user.accessToken })).body.data.items.find(
+    (g: any) => g.facebookAccountId === acc2Id
+  );
+  assert(p2Group);
+
+  const delRes = await api(origin, `/api/groups/${p1Numeric.id}`, {
+    method: 'DELETE',
+    token: user.accessToken,
+    body: {},
+  });
+  assert.equal(delRes.status, 200);
+
+  const restoreRes = await api(origin, '/api/groups', {
+    token: user.accessToken,
+    body: {
+      facebookAccountId: acc1Id,
+      groupName: 'Numeric Group Restored',
+      groupUrl: 'https://www.facebook.com/groups/987654321',
+    },
+  });
+  assert.equal(restoreRes.status, 200);
+  assert.equal(restoreRes.body.data.id, p1Numeric.id);
+  assert.equal(restoreRes.body.data.archivedAt, null);
+  assert.equal(restoreRes.body.data.groupName, 'Numeric Group Restored');
+
+  // Cannot create a GROUP task under Profile 1 using a group owned strictly by Profile 2!
+  const draft = await api(origin, '/api/posts/drafts/1', {
+    method: 'PUT',
+    token: user.accessToken,
+    body: { content: 'Valid group test post', media: [] },
+  });
+  assert.equal(draft.status, 200);
+
+  const wrongProfileTask = await api(origin, '/api/tasks', {
+    token: user.accessToken,
+    body: {
+      targetType: 'GROUP',
+      executionMode: 'MANUAL_GROUP',
+      facebookAccountId: acc1Id,
+      scheduledAt: null,
+      idempotencyKey: `task-wrong-${randomUUID()}`,
+      pairs: [{ postId: draft.body.data.id, groupId: p2Group.id }],
+    },
+  });
+  assert.equal(wrongProfileTask.status, 403);
+  assert.equal(wrongProfileTask.body.error.code, 'DESTINATION_UNAVAILABLE');
+
+  // Valid profile task + browser claim + browser-result keeps NEEDS_REVIEW (never auto-SUCCESS) and stores concrete detail
+  const okTask = await api(origin, '/api/tasks', {
+    token: user.accessToken,
+    body: {
+      targetType: 'GROUP',
+      executionMode: 'MANUAL_GROUP',
+      facebookAccountId: acc1Id,
+      scheduledAt: null,
+      idempotencyKey: `task-ok-${randomUUID()}`,
+      pairs: [{ postId: draft.body.data.id, groupId: p1Numeric.id }],
+    },
+  });
+  assert.equal(okTask.status, 200);
+  const itemId = okTask.body.data.items[0].id as string;
+
+  const claim = await api(origin, `/api/extension/items/${itemId}/browser-claim`, {
+    deviceToken,
+    body: {},
+  });
+  assert.equal(claim.status, 200);
+
+  const submitResult = await api(origin, `/api/extension/items/${itemId}/browser-result`, {
+    deviceToken,
+    body: {
+      claim: claim.body.data.claim,
+      outcome: 'SUBMITTED',
+      reason: 'SUBMISSION_SENT',
+      detail: 'Đã bấm Đăng; cần kiểm tra bài thực tế trên nhóm.',
+    },
+  });
+  assert.equal(submitResult.status, 200);
+
+  const fetchedTask = await api(origin, `/api/tasks/${okTask.body.data.id}`, {
+    token: user.accessToken,
+  });
+  assert.equal(fetchedTask.status, 200);
+  assert.equal(fetchedTask.body.data.items[0].status, 'NEEDS_REVIEW');
+  assert.equal(fetchedTask.body.data.items[0].errorCode, 'BROWSER_RESULT_UNVERIFIED');
+  assert.equal(fetchedTask.body.data.items[0].errorMessage, 'Đã bấm Đăng; cần kiểm tra bài thực tế trên nhóm.');
+});

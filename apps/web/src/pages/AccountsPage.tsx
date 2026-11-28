@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConnectAccountModal } from '../components/ConnectAccountModal';
 import { ExtensionGuideModal } from '../components/ExtensionGuideModal';
-import { IS_DEV_OR_DEMO } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DEV_OR_DEMO } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
 import type {
   DeviceConnectionStatus,
@@ -67,7 +67,9 @@ export const AccountsPage: React.FC = () => {
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   // Retain revoked records on the server for audit purposes, but keep the
   // everyday device list focused on extensions that can still be used.
-  const activeDevices = devices.filter((device) => !device.revokedAt);
+  const activeDevices = devices.filter(
+    (device) => !device.revokedAt && (!device.tokenExpiresAt || new Date(device.tokenExpiresAt) > new Date())
+  );
 
   const handleRefreshAccount = async (acc: FacebookAccount) => {
     const res = await refreshAccountStatus(acc.id);
@@ -80,8 +82,10 @@ export const AccountsPage: React.FC = () => {
       'info',
       `Trạng thái hiện tại: ${label}`,
       res.data.connectionType === 'MANUAL_PROFILE'
-        ? 'Hồ sơ thủ công không tự xác minh qua Meta OAuth.'
-        : 'Chế độ DEMO giữ nguyên trạng thái thực tế của hồ sơ.'
+        ? 'Hồ sơ trình duyệt/thủ công không tự xác minh qua Meta OAuth.'
+        : IS_DEMO_MODE
+        ? 'Chế độ DEMO giữ nguyên trạng thái thực tế của hồ sơ.'
+        : 'Đã cập nhật trạng thái kết nối từ Meta.'
     );
   };
 
@@ -100,7 +104,7 @@ export const AccountsPage: React.FC = () => {
       addToast('error', 'Không thể kiểm tra kết nối', res.error);
       return;
     }
-    addToast('success', 'Đã cập nhật tín hiệu thiết bị (DEMO)', deviceName);
+    addToast('success', IS_DEMO_MODE ? 'Đã cập nhật tín hiệu thiết bị (DEMO)' : 'Thiết bị đang kết nối', deviceName);
   };
 
   return (
@@ -112,7 +116,7 @@ export const AccountsPage: React.FC = () => {
             Tài khoản Facebook, Fanpage &amp; Thiết bị Extension
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Quản lý hồ sơ kết nối ({usageSummary.accountsUsed}/{usageSummary.accountsLimit}
+            Quản lý hồ sơ kết nối ({usageSummary.accountsUsed}/{usageSummary.accountsLimit}{' '}
             hiện tại), quyền đăng Fanpage và thiết bị tiện ích mở rộng.
           </p>
         </div>

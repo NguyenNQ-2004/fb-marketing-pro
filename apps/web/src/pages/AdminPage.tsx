@@ -237,7 +237,9 @@ export const AdminPage: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-5 text-xs text-slate-600 space-y-2">
-            <h2 className="text-sm font-bold text-slate-900">Ghi chú vận hành (DEMO)</h2>
+            <h2 className="text-sm font-bold text-slate-900">
+              {IS_DEMO_MODE ? 'Ghi chú vận hành (DEMO)' : 'Ghi chú vận hành'}
+            </h2>
             <p>
               Toàn bộ số liệu trên màn hình này được tính trực tiếp từ kho dữ liệu DEMO hiện tại,
               không sử dụng số liệu KPI cố định.

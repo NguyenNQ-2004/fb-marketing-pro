@@ -7,6 +7,17 @@ import { validate } from '../auth/validation.ts';
 import { CoreService, activePlan, fail, record, taskInclude, taskDTO, json } from '../core/service.ts';
 import { S3MediaStorage } from '../core/adapters.ts';
 
+const REASON_MESSAGES: Record<string, string> = {
+  COMPOSER_UNAVAILABLE: 'Không tìm thấy khung tạo bài viết trên nhóm Facebook này (có thể bạn chưa tham gia nhóm hoặc bị hạn chế đăng).',
+  AUTH_REQUIRED: 'Facebook yêu cầu đăng nhập hoặc vượt qua bước xác nhận bảo mật trong trình duyệt.',
+  RESTRICTION: 'Tài khoản Facebook đang bị hạn chế hoặc tạm chặn đăng bài.',
+  MEDIA_FAILED: 'Không thể tải hoặc đính kèm ảnh/video vào khung đăng bài Facebook.',
+  CONTENT_MISMATCH: 'Nội dung điền vào khung đăng Facebook không khớp với bản gốc nên đã dừng để tránh đăng sai.',
+  SUBMISSION_SENT: 'Đã bấm nút Đăng trên Facebook. Hãy mở nhóm kiểm tra bài viết (hoặc chờ quản trị viên duyệt) rồi xác nhận kết quả.',
+  DOM_CHANGED: 'Giao diện nhóm Facebook tải chậm hoặc thay đổi cấu trúc trước khi gửi bài.',
+  CANCELLED: 'Người dùng đã dừng thao tác trước khi gửi bài.',
+  CONNECTION_LOST: 'Mất kết nối hoặc phiên chạy bị gián đoạn; hãy kiểm tra trực tiếp trên Facebook trước khi thử lại.',
+};
 // A browser claim is an exclusive, single-use permission to attempt one explicit
 // task item. No DOM result is accepted as an official Meta API success.
 export function browserRoutes(db:PrismaClient){
@@ -52,12 +63,13 @@ export function browserRoutes(db:PrismaClient){
   });
   router.post('/items/:id/browser-result',async(req,res)=>{
     const d=(req as any).device,id=validate(z.uuid(),req.params.id);
-    const input=validate(z.object({claim:z.string().regex(/^[A-Za-z0-9_-]{43}$/),outcome:z.enum(['NOT_SUBMITTED','SUBMITTED','UNKNOWN']),reason:z.enum(['COMPOSER_UNAVAILABLE','AUTH_REQUIRED','RESTRICTION','MEDIA_FAILED','CONTENT_MISMATCH','SUBMISSION_SENT','DOM_CHANGED','CANCELLED','CONNECTION_LOST'])}).strict(),req.body);
+    const input=validate(z.object({claim:z.string().regex(/^[A-Za-z0-9_-]{43}$/),outcome:z.enum(['NOT_SUBMITTED','SUBMITTED','UNKNOWN']),reason:z.enum(['COMPOSER_UNAVAILABLE','AUTH_REQUIRED','RESTRICTION','MEDIA_FAILED','CONTENT_MISMATCH','SUBMISSION_SENT','DOM_CHANGED','CANCELLED','CONNECTION_LOST']),detail:z.string().trim().max(500).nullable().optional()}).strict(),req.body);
+    const resolvedMessage=input.detail||REASON_MESSAGES[input.reason]||input.reason;
     await core.transaction(d.userId,async tx=>{
       await deviceLive(tx,d);
       const item=await tx.publishingTaskItem.findFirst({where:{id,userId:d.userId}});if(!item)throw fail('NOT_FOUND','Item not found.',404);
       await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${item.taskId}::uuid FOR UPDATE`;
-      const changed=await tx.publishingTaskItem.updateMany({where:{id,userId:d.userId,status:'PROCESSING',leaseOwner:owner(d,input.claim)},data:{status:input.outcome==='NOT_SUBMITTED'?'FAILED':'NEEDS_REVIEW',errorCode:input.outcome==='NOT_SUBMITTED'?'BROWSER_NOT_SUBMITTED':'BROWSER_RESULT_UNVERIFIED',errorMessage:input.reason,leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});
+      const changed=await tx.publishingTaskItem.updateMany({where:{id,userId:d.userId,status:'PROCESSING',leaseOwner:owner(d,input.claim)},data:{status:input.outcome==='NOT_SUBMITTED'?'FAILED':'NEEDS_REVIEW',errorCode:input.outcome==='NOT_SUBMITTED'?'BROWSER_NOT_SUBMITTED':'BROWSER_RESULT_UNVERIFIED',errorMessage:resolvedMessage,leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});
       if(!changed.count)throw fail('BROWSER_LEASE_LOST','Attempt already finalized or changed; do not resubmit.');
       await aggregate(tx,item.taskId);await record(tx,d.userId,`BROWSER_${input.outcome}`,'publishing_task_items',id);
     });send(res,{recorded:true});

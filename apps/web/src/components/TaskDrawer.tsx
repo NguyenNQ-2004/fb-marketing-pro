@@ -514,7 +514,13 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                   )}
 
                   {item.errorMessage && (
-                    <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                    <div
+                      className={`text-xs rounded-lg px-3 py-2 border ${
+                        item.status === 'NEEDS_REVIEW'
+                          ? 'text-purple-800 bg-purple-50 border-purple-200'
+                          : 'text-rose-700 bg-rose-50 border-rose-200'
+                      }`}
+                    >
                       <span className="font-bold">
                         {item.errorCode ? `[${item.errorCode}] ` : ''}
                       </span>

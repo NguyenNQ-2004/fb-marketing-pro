@@ -10,6 +10,14 @@ import {
 import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
+import {
+  getExtensionSyncStatus,
+  openFacebookGroupsJoins,
+  scanGroupsWithMeta,
+  setExtensionPostDelay,
+  startExtensionTaskQueue,
+  type ExtensionSyncStatus,
+} from '../services/extensionBridge';
 import { demoMediaStorage } from '../services/mediaStorage';
 import { apiClient } from '../services/apiClient';
 import { IS_DEMO_MODE } from '../config/demoConfig';
@@ -23,12 +31,14 @@ import type {
 } from '../types/domain';
 import { exportGroupsToCsv } from '../utils/csv';
 import {
+  formatVietnamDateTime,
   getDefaultFutureLocalDateTime,
   isFutureTimestamp,
   vietnamDatetimeLocalToIso,
 } from '../utils/dateTime';
 import { formatFileSize, formatMemberCount, generateId } from '../utils/formatters';
 import {
+  findDuplicateGroup,
   hasPublishableContent,
   MAX_MEDIA_PER_POST,
   validateMediaFileInput,
@@ -38,6 +48,11 @@ import {
 export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
+  const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
+  const [autoStartExtension, setAutoStartExtension] = useState<boolean>(true);
+  const [syncStatus, setSyncStatus] = useState<ExtensionSyncStatus | null>(null);
+  const [scanningGroups, setScanningGroups] = useState(false);
+  const initializedDelayRef = useRef(false);
   const navigate = useNavigate();
   const {
     currentUser,
@@ -172,6 +187,32 @@ export const PostComposerPage: React.FC = () => {
     [accounts, selectedAccountId]
   );
 
+  // Load extension sync status & saved posting interval
+  useEffect(() => {
+    if (IS_DEMO_MODE || !currentUser?.id) {
+      setSyncStatus(null);
+      return;
+    }
+    let cancelled = false;
+    void getExtensionSyncStatus(currentUser.id).then((status) => {
+      if (cancelled || !status) return;
+      setSyncStatus(status);
+      if (!initializedDelayRef.current && Number.isFinite(status.postDelayMinutes)) {
+        initializedDelayRef.current = true;
+        setPostDelayMinutes(Math.max(1, Math.min(1440, status.postDelayMinutes)));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, groups.length, facebookGroupsOpen]);
+
+  // Groups strictly scoped to selected Facebook profile (plus unassigned legacy groups)
+  const profileGroups = useMemo(() => {
+    if (!selectedAccountId) return groups;
+    return groups.filter((g) => !g.facebookAccountId || g.facebookAccountId === selectedAccountId);
+  }, [groups, selectedAccountId]);
+
   // Fanpages strictly filtered by selectedAccountId
   const accountPages = useMemo(
     () => pages.filter((p) => p.facebookAccountId === selectedAccountId),
@@ -192,14 +233,16 @@ export const PostComposerPage: React.FC = () => {
     return result;
   }, [collections, collectionItems]);
 
-  // Count per collection
+  // Count per collection scoped to selected profile
   const groupCountByCollection = useMemo(() => {
+    const profileGroupIds = new Set(profileGroups.map((g) => g.id));
     const counts = new Map<string, number>();
     for (const item of collectionItems) {
+      if (!profileGroupIds.has(item.groupId)) continue;
       counts.set(item.collectionId, (counts.get(item.collectionId) ?? 0) + 1);
     }
     return counts;
-  }, [collectionItems]);
+  }, [collectionItems, profileGroups]);
 
   // Filtered groups
   const filteredGroups = useMemo(() => {
@@ -213,7 +256,7 @@ export const PostComposerPage: React.FC = () => {
               .map((ci) => ci.groupId)
           );
 
-    return groups.filter((g) => {
+    return profileGroups.filter((g) => {
       if (activeColGroupIds && !activeColGroupIds.has(g.id)) return false;
       if (approvalFilter === 'YES' && g.requiresApproval !== true) return false;
       if (approvalFilter === 'NO' && g.requiresApproval !== false) return false;
@@ -226,7 +269,7 @@ export const PostComposerPage: React.FC = () => {
       }
       return true;
     });
-  }, [groups, groupSearch, activeCollectionId, collectionItems, approvalFilter]);
+  }, [profileGroups, groupSearch, activeCollectionId, collectionItems, approvalFilter]);
 
   const handleAccountChange = (newAccountId: string) => {
     setSelectedAccountId(newAccountId);
@@ -411,10 +454,73 @@ export const PostComposerPage: React.FC = () => {
     }
   };
 
+  const handlePostDelayChange = (nextMinutes: number) => {
+    const safe = Number.isFinite(nextMinutes)
+      ? Math.max(1, Math.min(1440, Math.round(nextMinutes)))
+      : 2;
+    setPostDelayMinutes(safe);
+    if (!IS_DEMO_MODE && currentUser?.id) {
+      void setExtensionPostDelay(currentUser.id, safe).catch(() => {});
+    }
+  };
+
+  const handleQuickScanGroups = async () => {
+    if (IS_DEMO_MODE || !currentUser || scanningGroups) return;
+    setScanningGroups(true);
+    try {
+      const data = await scanGroupsWithMeta(currentUser.id);
+      const unique = [...new Map(data.groups.map((g) => [g.groupUrl.toLowerCase(), g])).values()];
+      const resolvedAccount = data.profile
+        ? accounts.find(
+            (a) =>
+              a.status !== 'DISCONNECTED' &&
+              ((data.profile?.facebookUid && a.facebookUid === data.profile.facebookUid) ||
+                (!data.profile?.facebookUid && a.displayName === data.profile?.displayName))
+          )
+        : undefined;
+      const targetAccountId = resolvedAccount?.id ?? (selectedAccountId || null);
+      const newRows = unique
+        .filter((g) => !findDuplicateGroup(groups, g.groupUrl, g.groupUid, undefined, targetAccountId))
+        .map((g) => ({
+          groupName: g.groupName,
+          groupUrl: g.groupUrl,
+          groupUid: g.groupUid,
+          memberCount: null,
+          requiresApproval: null,
+          notes: null,
+          facebookAccountId: targetAccountId,
+        }));
+      if (newRows.length > 0) {
+        const res = await importGroups(newRows);
+        if (res.ok && res.data) {
+          addToast(
+            'success',
+            `Đã đồng bộ thêm ${res.data.inserted.length} nhóm từ Facebook`,
+            data.complete ? undefined : 'Facebook mới tải một phần nhóm; có thể cuộn trang Nhóm FB và bấm Quét tiếp.'
+          );
+        } else if (!res.ok) {
+          addToast('error', 'Không lưu được nhóm vừa quét', res.error);
+        }
+      } else {
+        addToast(
+          'info',
+          `Đã quét ${unique.length} nhóm trên Facebook, không có nhóm mới`,
+          'Nếu danh sách còn thiếu, hãy mở trang Nhóm FB và cuộn xuống cuối rồi bấm Quét tiếp.'
+        );
+      }
+      const nextStatus = await getExtensionSyncStatus(currentUser.id);
+      if (nextStatus) setSyncStatus(nextStatus);
+    } catch (e) {
+      addToast('error', 'Không quét được nhóm từ Facebook', e instanceof Error ? e.message : undefined);
+    } finally {
+      setScanningGroups(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const targetGroups =
       selectedGroupIds.length > 0
-        ? groups.filter((g) => selectedGroupIds.includes(g.id))
+        ? profileGroups.filter((g) => selectedGroupIds.includes(g.id))
         : filteredGroups;
 
     if (targetGroups.length === 0) {
@@ -495,7 +601,7 @@ export const PostComposerPage: React.FC = () => {
     // Build exact per-draft (post, destination) pairs — NO implicit Cartesian product
     const pairs: PreviewPublishPair[] = [];
     if (targetType === 'GROUP') {
-      const groupMap = new Map(groups.map((g) => [g.id, g]));
+      const groupMap = new Map(profileGroups.map((g) => [g.id, g]));
       for (const post of chosenDrafts) {
         const assignedIds = (groupIdsByDraftId[post.id] ?? []).filter((id) => groupMap.has(id));
         if (assignedIds.length === 0) {
@@ -584,17 +690,31 @@ export const PostComposerPage: React.FC = () => {
       return;
     }
 
+    let queueStarted = false;
+    if (!IS_DEMO_MODE && targetType === 'GROUP' && !pendingScheduledIso && autoStartExtension && res.data && currentUser) {
+      const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+      try {
+        await setExtensionPostDelay(currentUser.id, safeDelay);
+        await startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay);
+        queueStarted = true;
+      } catch {
+        // Task is safely created on server; user can also trigger sequential run from popup
+      }
+    }
+
     addToast(
       'success',
-      'Đã tạo tác vụ mô phỏng',
-      `Tác vụ gồm ${finalPairs.length} mục đã được lưu vào Tổng quan & Lịch đăng.`
+      IS_DEMO_MODE ? 'Đã tạo tác vụ mô phỏng' : 'Đã tạo tác vụ đăng bài',
+      queueStarted
+        ? `Tác vụ gồm ${finalPairs.length} mục đã lưu và bắt đầu chạy tuần tự qua Extension (giãn cách ${Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2))} phút).`
+        : `Tác vụ gồm ${finalPairs.length} mục đã được lưu vào Tổng quan & Lịch đăng.`
     );
     navigate('/dashboard');
   };
 
   // Accurate exact pair count across checked drafts (never Cartesian product)
   const totalAssignedPairsCount = useMemo(() => {
-    const validGroupIds = new Set(groups.map((g) => g.id));
+    const validGroupIds = new Set(profileGroups.map((g) => g.id));
     const validPageIds = new Set(accountPages.filter((p) => p.canPublish).map((p) => p.id));
     let count = 0;
     for (const draft of draftPosts) {
@@ -606,7 +726,7 @@ export const PostComposerPage: React.FC = () => {
       }
     }
     return count;
-  }, [draftPosts, selectedDraftIds, targetType, groupIdsByDraftId, pageIdsByDraftId, groups, accountPages]);
+  }, [draftPosts, selectedDraftIds, targetType, groupIdsByDraftId, pageIdsByDraftId, profileGroups, accountPages]);
 
   const allVisibleGroupsSelected =
     filteredGroups.length > 0 && filteredGroups.every((g) => selectedGroupIds.includes(g.id));
@@ -678,7 +798,7 @@ export const PostComposerPage: React.FC = () => {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Nhóm Facebook ({groups.length})
+                Nhóm Facebook ({profileGroups.length})
               </button>
               <button
                 type="button"
@@ -726,6 +846,26 @@ export const PostComposerPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (
+            <div>
+              <label htmlFor="post-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
+                Giãn cách (phút)
+              </label>
+              <input
+                id="post-delay-input"
+                type="number"
+                min={1}
+                max={1440}
+                value={postDelayMinutes}
+                onChange={(e) => {
+                  const val = Number.parseInt(e.target.value, 10);
+                  handlePostDelayChange(Number.isFinite(val) ? val : 1);
+                }}
+                className="w-24 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+              />
+            </div>
+          )}
 
           {publishMode === 'SCHEDULE' && (
             <div>
@@ -952,7 +1092,7 @@ export const PostComposerPage: React.FC = () => {
                 />
                 <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
                   <span>{activeDraft.content.length} ký tự</span>
-                  <span>Tự động lưu nháp cục bộ (DEMO)</span>
+                  <span>{IS_DEMO_MODE ? 'Tự động lưu nháp cục bộ (DEMO)' : 'Tự động lưu nháp lên máy chủ'}</span>
                 </div>
               </div>
 
@@ -981,8 +1121,8 @@ export const PostComposerPage: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-700">
                     Ảnh &amp; Video đính kèm ({activeDraft.media.length}/{MAX_MEDIA_PER_POST})
                   </label>
-                  <span className="text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
-                    Lưu tạm cục bộ trên trình duyệt (DEMO)
+                  <span className={`text-[11px] px-2 py-0.5 rounded ${IS_DEMO_MODE ? 'text-amber-700 bg-amber-50' : 'text-slate-600 bg-slate-100'}`}>
+                    {IS_DEMO_MODE ? 'Lưu tạm cục bộ trên trình duyệt (DEMO)' : 'Lưu an toàn trên máy chủ (tối đa 16MB/tệp)'}
                   </span>
                 </div>
 
@@ -1146,7 +1286,7 @@ export const PostComposerPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">
-                      Danh sách Nhóm Facebook ({groups.length}/{usageSummary.groupsLimit || '∞'})
+                      Danh sách Nhóm Facebook ({profileGroups.length}/{usageSummary.groupsLimit || '∞'})
                     </h2>
                     <p className="text-[11px] text-slate-500">
                       Đang gán cho <span className="font-bold text-slate-800">Bài nháp #{activeSlotNumber}</span>:{' '}
@@ -1186,6 +1326,57 @@ export const PostComposerPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {!IS_DEMO_MODE && (
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0 flex-1 text-slate-600">
+                      {syncStatus?.syncedAt ? (
+                        <p>
+                          <span className="font-semibold text-slate-800">Đồng bộ gần nhất:</span>{' '}
+                          {formatVietnamDateTime(syncStatus.syncedAt)} · Quét {syncStatus.readCount} nhóm
+                          {syncStatus.facebookProfileName ? ` (${syncStatus.facebookProfileName})` : ''}.{' '}
+                          <span className="text-amber-700">
+                            {syncStatus.complete
+                              ? 'Đã đồng bộ phần hiển thị.'
+                              : 'Facebook có thể chỉ nạp một phần danh sách; hãy cuộn trang Nhóm FB và quét tiếp.'}
+                          </span>
+                        </p>
+                      ) : (
+                        <p>
+                          Khi bạn mở Facebook trên cùng Chrome, extension sẽ tự đồng bộ thêm nhóm mới. Danh sách dài trên Facebook thường chỉ nạp một phần — dùng &ldquo;Quét tiếp&rdquo; sau khi cuộn.
+                        </p>
+                      )}
+                      {syncStatus?.lastError && (
+                        <p className="text-rose-700 font-medium mt-0.5">
+                          Lỗi đồng bộ gần nhất: {syncStatus.lastError}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (currentUser) {
+                            void openFacebookGroupsJoins(currentUser.id).catch(() =>
+                              addToast('warning', 'Không mở được trang Nhóm FB qua extension')
+                            );
+                          }
+                        }}
+                        className="h-7 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
+                      >
+                        Mở trang Nhóm FB
+                      </button>
+                      <button
+                        type="button"
+                        disabled={scanningGroups}
+                        onClick={handleQuickScanGroups}
+                        className="h-7 px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold"
+                      >
+                        {scanningGroups ? 'Đang quét...' : 'Quét tiếp'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Search & Approval Filter */}
                 <div className="flex items-center gap-2">
@@ -1228,7 +1419,7 @@ export const PostComposerPage: React.FC = () => {
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      Tất cả ({groups.length})
+                      Tất cả ({profileGroups.length})
                     </button>
                     {collections.map((col) => {
                       const isActive = activeCollectionId === col.id;
@@ -1325,8 +1516,8 @@ export const PostComposerPage: React.FC = () => {
                       groups
                     </span>
                     <p>
-                      {groups.length === 0
-                        ? 'Chưa có nhóm Facebook nào. Hãy bấm "Thêm nhóm" hoặc "Nhập CSV".'
+                      {profileGroups.length === 0
+                        ? 'Chưa có nhóm Facebook nào cho hồ sơ này. Hãy bấm "Lấy nhóm từ Facebook", "Thêm nhóm" hoặc "Nhập CSV".'
                         : 'Không tìm thấy nhóm phù hợp với bộ lọc hiện tại.'}
                     </p>
                   </div>
@@ -1536,10 +1727,16 @@ export const PostComposerPage: React.FC = () => {
       </div>
 
       {/* Modals */}
-      {facebookGroupsOpen && <FacebookGroupsImportModal onClose={() => setFacebookGroupsOpen(false)} />}
+      {facebookGroupsOpen && (
+        <FacebookGroupsImportModal
+          selectedAccountId={selectedAccountId || null}
+          onClose={() => setFacebookGroupsOpen(false)}
+        />
+      )}
       <GroupFormModal
         open={groupModalOpen}
         editingGroup={editingGroup}
+        selectedAccountId={selectedAccountId || null}
         onClose={() => setGroupModalOpen(false)}
         onSubmit={async (req, editingId) => {
           const res = editingId ? await updateGroup(editingId, req) : await createGroup(req);
@@ -1556,7 +1753,8 @@ export const PostComposerPage: React.FC = () => {
 
       <CsvImportModal
         open={csvModalOpen}
-        existingGroups={groups}
+        existingGroups={profileGroups}
+        selectedAccountId={selectedAccountId || null}
         onClose={() => setCsvModalOpen(false)}
         onConfirmImport={async (rows) => {
           const res = await importGroups(rows);
@@ -1599,6 +1797,10 @@ export const PostComposerPage: React.FC = () => {
         executionMode={targetType === 'GROUP' ? 'MANUAL_GROUP' : 'META_PAGE_API'}
         scheduledAtIso={pendingScheduledIso}
         initialPairs={pendingPairs}
+        postDelayMinutes={postDelayMinutes}
+        onPostDelayChange={handlePostDelayChange}
+        autoStartExtension={autoStartExtension}
+        onAutoStartExtensionChange={setAutoStartExtension}
         onClose={() => setConfirmModalOpen(false)}
         onConfirm={handleConfirmCreateTask}
       />

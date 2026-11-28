@@ -168,6 +168,7 @@ model FacebookAccount {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   pages FacebookPage[]
+  groups FacebookGroup[]
   tasks PublishingTask[]
   @@unique([id, userId])
   @@index([userId, status])
@@ -199,6 +200,7 @@ model FacebookPage {
 model FacebookGroup {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId String @map("user_id") @db.Uuid
+  facebookAccountId String? @map("facebook_account_id") @db.Uuid
   groupUid String? @map("group_uid")
   groupName String @map("group_name")
   groupUrl String @map("group_url")
@@ -210,11 +212,13 @@ model FacebookGroup {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account FacebookAccount? @relation(fields: [facebookAccountId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   collectionItems GroupCollectionItem[]
   taskItems PublishingTaskItem[]
   @@unique([id, userId])
-  @@unique([userId, groupUid])
-  @@unique([userId, groupUrl])
+  @@unique([userId, facebookAccountId, groupUid])
+  @@unique([userId, facebookAccountId, groupUrl])
+  @@index([facebookAccountId, userId])
   @@index([userId, groupName])
   @@map("groups")
 }

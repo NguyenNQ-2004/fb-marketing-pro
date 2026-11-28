@@ -98,64 +98,64 @@ interface AppContextValue {
   addToast: (type: ToastType, title: string, description?: string) => void;
   dismissToast: (id: string) => void;
   // Auth actions
-  login: (req: LoginRequest) => ServiceResult<User>;
-  loginAsDemoUser: (userId: string) => ServiceResult<User>;
-  register: (req: RegisterRequest) => ServiceResult<User>;
-  forgotPassword: (req: ForgotPasswordRequest) => ServiceResult<{ resetTokenPreview: string }>;
-  resetPassword: (req: ResetPasswordRequest) => ServiceResult<{ message: string }>;
-  changePassword: (req: ChangePasswordRequest) => ServiceResult<{ message: string }>;
-  logout: () => void;
+  login: (req: LoginRequest) => Promise<ServiceResult<User>>;
+  loginAsDemoUser: (userId: string) => Promise<ServiceResult<User>>;
+  register: (req: RegisterRequest) => Promise<ServiceResult<User>>;
+  forgotPassword: (req: ForgotPasswordRequest) => Promise<ServiceResult<{ resetTokenPreview: string }>>;
+  resetPassword: (req: ResetPasswordRequest) => Promise<ServiceResult<{ message: string }>>;
+  changePassword: (req: ChangePasswordRequest) => Promise<ServiceResult<{ message: string }>>;
+  logout: () => Promise<void>;
   resetDemoData: () => void;
   // Post actions
   updateDraftSlot: (
     slotNumber: number,
     patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
-  ) => ServiceResult<Post>;
-  resetDraftSlot: (slotNumber: number) => ServiceResult<Post>;
-  savePostTemplate: (req: SavePostTemplateRequest) => ServiceResult<Post>;
-  deleteSavedPost: (postId: string) => ServiceResult<void>;
+  ) => Promise<ServiceResult<Post>>;
+  resetDraftSlot: (slotNumber: number) => Promise<ServiceResult<Post>>;
+  savePostTemplate: (req: SavePostTemplateRequest) => Promise<ServiceResult<Post>>;
+  deleteSavedPost: (postId: string) => Promise<ServiceResult<void>>;
   // Group & Collection actions
-  createGroup: (req: UpsertGroupRequest) => ServiceResult<FacebookGroup>;
-  updateGroup: (groupId: string, req: UpsertGroupRequest) => ServiceResult<FacebookGroup>;
-  deleteGroup: (groupId: string) => ServiceResult<void>;
+  createGroup: (req: UpsertGroupRequest) => Promise<ServiceResult<FacebookGroup>>;
+  updateGroup: (groupId: string, req: UpsertGroupRequest) => Promise<ServiceResult<FacebookGroup>>;
+  deleteGroup: (groupId: string) => Promise<ServiceResult<void>>;
   importGroups: (
     rows: UpsertGroupRequest[]
-  ) => ServiceResult<{ inserted: FacebookGroup[]; skippedCount: number }>;
-  createCollection: (name: string, groupIds: string[]) => ServiceResult<GroupCollection>;
-  renameCollection: (collectionId: string, name: string) => ServiceResult<GroupCollection>;
-  setCollectionGroups: (collectionId: string, groupIds: string[]) => ServiceResult<void>;
-  deleteCollection: (collectionId: string) => ServiceResult<void>;
+  ) => Promise<ServiceResult<{ inserted: FacebookGroup[]; skippedCount: number }>>;
+  createCollection: (name: string, groupIds: string[]) => Promise<ServiceResult<GroupCollection>>;
+  renameCollection: (collectionId: string, name: string) => Promise<ServiceResult<GroupCollection>>;
+  setCollectionGroups: (collectionId: string, groupIds: string[]) => Promise<ServiceResult<void>>;
+  deleteCollection: (collectionId: string) => Promise<ServiceResult<void>>;
   // Task actions
-  createTask: (req: CreatePublishingTaskRequest) => ServiceResult<PublishingTask>;
-  rescheduleTask: (req: RescheduleTaskRequest) => ServiceResult<PublishingTask>;
-  triggerDueScheduledTaskDemo: (taskId: string) => ServiceResult<PublishingTask>;
-  pauseTask: (taskId: string) => ServiceResult<PublishingTask>;
-  resumeTask: (taskId: string) => ServiceResult<PublishingTask>;
-  cancelTask: (taskId: string) => ServiceResult<PublishingTask>;
-  confirmTaskItem: (req: ConfirmTaskItemRequest) => ServiceResult<PublishingTask>;
-  retryTaskItem: (taskId: string, itemId: string) => ServiceResult<PublishingTask>;
-  retryFailedItems: (taskId: string) => ServiceResult<PublishingTask>;
+  createTask: (req: CreatePublishingTaskRequest) => Promise<ServiceResult<PublishingTask>>;
+  rescheduleTask: (req: RescheduleTaskRequest) => Promise<ServiceResult<PublishingTask>>;
+  triggerDueScheduledTaskDemo: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  pauseTask: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  resumeTask: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  cancelTask: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  confirmTaskItem: (req: ConfirmTaskItemRequest) => Promise<ServiceResult<PublishingTask>>;
+  retryTaskItem: (taskId: string, itemId: string) => Promise<ServiceResult<PublishingTask>>;
+  retryFailedItems: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
   // Account & Device actions
-  createManualProfile: (req: CreateManualProfileRequest) => ServiceResult<FacebookAccount>;
+  createManualProfile: (req: CreateManualProfileRequest) => Promise<ServiceResult<FacebookAccount>>;
   simulateDemoOAuthConnect: (
     displayName: string
-  ) => ServiceResult<{ account: FacebookAccount; pages: FacebookPage[] }>;
-  refreshAccountStatus: (accountId: string) => ServiceResult<FacebookAccount>;
-  disconnectAccount: (accountId: string) => ServiceResult<FacebookAccount>;
-  syncPages: (accountId: string) => ServiceResult<{ pages: FacebookPage[]; message: string }>;
-  connectExtensionDevice: (deviceName: string) => ServiceResult<ExtensionDevice>;
-  checkDeviceConnection: (deviceId: string) => ServiceResult<ExtensionDevice>;
-  revokeDevice: (deviceId: string) => ServiceResult<ExtensionDevice>;
+  ) => Promise<ServiceResult<{ account: FacebookAccount; pages: FacebookPage[] }>>;
+  refreshAccountStatus: (accountId: string) => Promise<ServiceResult<FacebookAccount>>;
+  disconnectAccount: (accountId: string) => Promise<ServiceResult<FacebookAccount>>;
+  syncPages: (accountId: string) => Promise<ServiceResult<{ pages: FacebookPage[]; message: string }>>;
+  connectExtensionDevice: (deviceName: string) => Promise<ServiceResult<ExtensionDevice>>;
+  checkDeviceConnection: (deviceId: string) => Promise<ServiceResult<ExtensionDevice>>;
+  revokeDevice: (deviceId: string) => Promise<ServiceResult<ExtensionDevice>>;
   // Billing actions
-  createPaymentOrder: (req: CreatePaymentOrderRequest) => ServiceResult<PaymentOrder>;
-  checkOrderStatus: (orderId: string) => ServiceResult<PaymentOrder>;
-  cancelPaymentOrder: (orderId: string) => ServiceResult<PaymentOrder>;
+  createPaymentOrder: (req: CreatePaymentOrderRequest) => Promise<ServiceResult<PaymentOrder>>;
+  checkOrderStatus: (orderId: string) => Promise<ServiceResult<PaymentOrder>>;
+  cancelPaymentOrder: (orderId: string) => Promise<ServiceResult<PaymentOrder>>;
   // Admin actions
-  adminUpdateUser: (req: AdminUpdateUserRequest) => ServiceResult<User>;
-  adminUpsertPlan: (req: UpsertPlanRequest) => ServiceResult<Plan>;
+  adminUpdateUser: (req: AdminUpdateUserRequest) => Promise<ServiceResult<User>>;
+  adminUpsertPlan: (req: UpsertPlanRequest) => Promise<ServiceResult<Plan>>;
   adminConfirmPaymentDemo: (
     req: AdminConfirmPaymentRequest
-  ) => ServiceResult<{ order: PaymentOrder; subscription: Subscription }>;
+  ) => Promise<ServiceResult<{ order: PaymentOrder; subscription: Subscription }>>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);

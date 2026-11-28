@@ -103,7 +103,8 @@ function parseOptionalInt(raw: string): number | null {
  */
 export function parseGroupsCsv(
   csvText: string,
-  existingGroups: FacebookGroup[]
+  existingGroups: FacebookGroup[],
+  facebookAccountId?: string | null
 ): CsvParsePreview {
   const matrix = parseCsvMatrix(csvText);
   if (matrix.length === 0) {
@@ -186,7 +187,7 @@ export function parseGroupsCsv(
       continue;
     }
 
-    const existingDup = findDuplicateGroup(existingGroups, normalizedUrl, groupUid);
+    const existingDup = findDuplicateGroup(existingGroups, normalizedUrl, groupUid, undefined, facebookAccountId);
     const lowerUrl = normalizedUrl.toLowerCase();
     const intraFileDup = seenUrls.has(lowerUrl) || Boolean(groupUid && seenUids.has(groupUid));
 

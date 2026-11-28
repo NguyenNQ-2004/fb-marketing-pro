@@ -739,7 +739,8 @@ export class MockAppService
     }
 
     const resolvedUid = req.groupUid?.trim() || extractNumericGroupUid(normalizedUrl) || null;
-    const duplicate = findDuplicateGroup(userGroups, normalizedUrl, resolvedUid);
+    const targetAccountId = req.facebookAccountId ?? null;
+    const duplicate = findDuplicateGroup(userGroups, normalizedUrl, resolvedUid, undefined, targetAccountId);
     if (duplicate) {
       return {
         ok: false,
@@ -751,6 +752,7 @@ export class MockAppService
     const newGroup: FacebookGroup = {
       id: generateId(),
       userId,
+      facebookAccountId: targetAccountId,
       groupUid: resolvedUid,
       groupName,
       groupUrl: normalizedUrl,
@@ -790,7 +792,9 @@ export class MockAppService
 
     const resolvedUid = req.groupUid?.trim() || extractNumericGroupUid(normalizedUrl) || null;
     const userGroups = this.db.groups.filter((g) => g.userId === userId);
-    const duplicate = findDuplicateGroup(userGroups, normalizedUrl, resolvedUid, groupId);
+    const targetAccountId =
+      req.facebookAccountId !== undefined ? req.facebookAccountId : existing.facebookAccountId ?? null;
+    const duplicate = findDuplicateGroup(userGroups, normalizedUrl, resolvedUid, groupId, targetAccountId);
     if (duplicate) {
       return {
         ok: false,
@@ -800,6 +804,7 @@ export class MockAppService
 
     const updated: FacebookGroup = {
       ...existing,
+      facebookAccountId: targetAccountId,
       groupName,
       groupUrl: normalizedUrl,
       groupUid: resolvedUid,

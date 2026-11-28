@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { IS_DEMO_MODE } from '../../config/demoConfig';
 import type {
   FacebookAccount,
   Post,
@@ -22,6 +23,10 @@ interface ConfirmPublishModalProps {
   executionMode: TaskExecutionMode;
   scheduledAtIso: string | null;
   initialPairs: PreviewPublishPair[];
+  postDelayMinutes?: number;
+  onPostDelayChange?: (minutes: number) => void;
+  autoStartExtension?: boolean;
+  onAutoStartExtensionChange?: (enabled: boolean) => void;
   onClose: () => void;
   onConfirm: (pairs: PreviewPublishPair[]) => void;
 }
@@ -33,6 +38,10 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
   executionMode,
   scheduledAtIso,
   initialPairs,
+  postDelayMinutes = 2,
+  onPostDelayChange,
+  autoStartExtension = true,
+  onAutoStartExtensionChange,
   onClose,
   onConfirm,
 }) => {
@@ -80,7 +89,9 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
               Xác nhận tạo tác vụ đăng bài ({pairs.length} mục)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Kiểm tra danh sách cặp (Bài viết × Đích đăng) trước khi tạo tác vụ mô phỏng.
+              {IS_DEMO_MODE
+                ? 'Kiểm tra danh sách cặp (Bài viết × Đích đăng) trước khi tạo tác vụ mô phỏng.'
+                : 'Kiểm tra danh sách cặp (Bài viết × Đích đăng) trước khi tạo tác vụ đăng bài.'}
             </p>
           </div>
           <button
@@ -128,10 +139,49 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
             </span>
             <span>
               {executionMode === 'MANUAL_GROUP'
-                ? 'Đăng lên Nhóm Facebook không dùng auto-post ẩn. Mỗi mục sẽ tạo bản chụp nội dung (snapshot) và chờ bạn mở nhóm, đăng bài và xác nhận kết quả.'
-                : 'Chế độ DEMO: Tác vụ Fanpage sẽ được ghi nhận vào lịch sử mô phỏng (chưa gửi request tới Meta Graph API thực tế).'}
+                ? 'Đăng lên Nhóm Facebook không dùng auto-post ẩn. Mỗi mục sẽ tạo bản chụp nội dung (snapshot), thực thi tuần tự qua Extension (nếu bật) hoặc chờ bạn mở nhóm và xác nhận kết quả thực tế.'
+                : IS_DEMO_MODE
+                ? 'Chế độ DEMO: Tác vụ Fanpage sẽ được ghi nhận vào lịch sử mô phỏng (chưa gửi request tới Meta Graph API thực tế).'
+                : 'Tác vụ Fanpage sẽ được xếp hàng gửi qua Meta Graph API chính thức theo quyền đã cấp.'}
             </span>
           </div>
+
+          {!IS_DEMO_MODE && executionMode === 'MANUAL_GROUP' && !scheduledAtIso && (
+            <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 text-xs text-slate-800 space-y-2.5">
+              {onPostDelayChange && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="confirm-post-delay" className="font-semibold text-slate-800">
+                    Khoảng cách giữa các lần đăng (phút):
+                  </label>
+                  <input
+                    id="confirm-post-delay"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={postDelayMinutes}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      onPostDelayChange(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                    }}
+                    className="w-24 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-slate-900"
+                  />
+                </div>
+              )}
+              {onAutoStartExtensionChange && (
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoStartExtension}
+                    onChange={(e) => onAutoStartExtensionChange(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className="font-medium text-slate-800">
+                    Tự động chạy tuần tự đúng các nhóm đã chọn qua Extension ngay sau khi tạo
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
 
           {/* Explicit Pairs List */}
           <div>

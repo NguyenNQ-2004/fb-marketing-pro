@@ -54,6 +54,7 @@ export interface ChangePasswordRequest {
 }
 
 export interface UpsertGroupRequest {
+  facebookAccountId?: string | null;
   groupName: string;
   groupUrl: string;
   groupUid?: string | null;

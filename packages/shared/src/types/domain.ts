@@ -57,6 +57,7 @@ export interface FacebookPage {
 export interface FacebookGroup {
   id: string;
   userId: string;
+  facebookAccountId?: string | null;
   groupUid: string | null;
   groupName: string;
   groupUrl: string;
@@ -185,6 +186,7 @@ export interface ExtensionDevice {
   extensionVersion: string;
   lastSeenAt: string | null;
   revokedAt: string | null;
+  tokenExpiresAt?: string | null;
   createdAt: string;
 }
 
