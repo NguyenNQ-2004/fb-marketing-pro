@@ -56,6 +56,7 @@ export const PostComposerPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     currentUser,
+    workspaceLoaded,
     accounts,
     pages,
     groups,
@@ -731,8 +732,16 @@ export const PostComposerPage: React.FC = () => {
     <>
     {uploadProgress !== null && <div role="status" className="fixed bottom-4 right-4 z-[100] rounded-lg bg-slate-900 px-4 py-2 text-xs text-white">Đang tải tệp: {uploadProgress}%</div>}
     <div className="space-y-4">
+      {/* Loading Workspace Indicator */}
+      {!workspaceLoaded && (
+        <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-center gap-2.5">
+          <span className="material-symbols-outlined text-blue-600 text-[18px] shrink-0">sync</span>
+          <span>Đang tải hồ sơ Facebook, danh sách nhóm và các bài nháp từ máy chủ...</span>
+        </div>
+      )}
+
       {/* Expired / Inactive Subscription Guard Banner */}
-      {!usageSummary.isActive && (
+      {workspaceLoaded && !usageSummary.isActive && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <span className="material-symbols-outlined text-rose-600 text-[20px] mt-0.5">
@@ -880,14 +889,18 @@ export const PostComposerPage: React.FC = () => {
 
           <button
             type="button"
-            disabled={!usageSummary.isActive}
+            disabled={!workspaceLoaded || !usageSummary.isActive}
             onClick={handleOpenPublishConfirmation}
             className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs"
           >
             <span className="material-symbols-outlined text-[17px]">
               {publishMode === 'SCHEDULE' ? 'schedule_send' : 'send'}
             </span>
-            {publishMode === 'SCHEDULE' ? 'Lên lịch tác vụ' : 'Tạo tác vụ đăng'}
+            {!workspaceLoaded
+              ? 'Đang tải dữ liệu...'
+              : publishMode === 'SCHEDULE'
+              ? 'Lên lịch tác vụ'
+              : 'Tạo tác vụ đăng'}
             {totalAssignedPairsCount > 0 && (
               <span className="px-1.5 py-0.5 rounded bg-blue-500 text-[10px]">
                 {totalAssignedPairsCount} mục

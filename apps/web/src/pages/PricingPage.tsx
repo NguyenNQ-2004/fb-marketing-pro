@@ -18,6 +18,7 @@ const ORDER_STATUS_META: Record<PaymentOrderStatus, { label: string; badgeClass:
 export const PricingPage: React.FC = () => {
   const {
     freeAccess,
+    workspaceLoaded,
     activePlans,
     plans,
     orders,
@@ -94,6 +95,14 @@ export const PricingPage: React.FC = () => {
 
   const pct = (used: number, limit: number) =>
     limit <= 0 ? 0 : Math.min(100, Math.round((used / limit) * 100));
+
+  if (!workspaceLoaded) {
+    return (
+      <div className="p-8 text-center text-xs text-slate-500">
+        Đang tải thông tin gói dịch vụ...
+      </div>
+    );
+  }
 
   if (freeAccess) return <Navigate to="/post" replace />;
 

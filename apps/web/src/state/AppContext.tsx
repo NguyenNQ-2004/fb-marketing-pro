@@ -58,6 +58,7 @@ import {
 
 interface AppContextValue {
   freeAccess: boolean;
+  workspaceLoaded: boolean;
   connectionLoading: boolean;
   connectionError: string | null;
   networkPending: boolean;
@@ -168,8 +169,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mockAppService.getStoreSnapshot
   );
   const { db, currentUserId, schemaMigrationNotice } = storeSnapshot;
-  const network = storeSnapshot as typeof storeSnapshot & { freeAccess?: boolean; loading?: boolean; error?: string | null; pending?: number; adminStats?: any };
+  const network = storeSnapshot as typeof storeSnapshot & { freeAccess?: boolean; workspaceLoaded?: boolean; loading?: boolean; error?: string | null; pending?: number; adminStats?: any };
   const freeAccess = !IS_DEMO_MODE && network.freeAccess === true;
+  const workspaceLoaded = IS_DEMO_MODE ? true : Boolean(network.workspaceLoaded);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -627,6 +629,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const value: AppContextValue = {
     connectionLoading: !IS_DEMO_MODE && Boolean(network.loading),
+    workspaceLoaded,
     connectionError: !IS_DEMO_MODE ? network.error ?? null : null,
     networkPending: !IS_DEMO_MODE && Boolean(network.pending),
     adminStats: network.adminStats,

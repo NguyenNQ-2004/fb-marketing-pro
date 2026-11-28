@@ -377,3 +377,98 @@ test('EXT-03: per-profile group sync deduplicates case-insensitively, restores a
   assert.equal(fetchedTask.body.data.items[0].errorCode, 'BROWSER_RESULT_UNVERIFIED');
   assert.equal(fetchedTask.body.data.items[0].errorMessage, 'Đã bấm Đăng; cần kiểm tra bài thực tế trên nhóm.');
 });
+
+test('EXT-04: /api/workspace and /api/extension/tasks return deduplicated media previews across repeated task snapshots without crashing', async () => {
+  const user = await registerAndLogin('media-dedup');
+
+  const code = await api(origin, '/api/extension/pairing-code', {
+    token: user.accessToken,
+    body: {},
+  });
+  const pair = await api(origin, '/api/extension/pair', {
+    body: {
+      code: code.body.data.code,
+      deviceName: 'Chrome Companion',
+      extensionVersion: '1.7.2',
+    },
+  });
+  const deviceToken = pair.body.data.deviceToken as string;
+
+  const prof = await api(origin, '/api/extension/profile-sync', {
+    deviceToken,
+    body: { displayName: 'Media Dedup Profile', facebookUid: '1000888777' },
+  });
+  assert.equal(prof.status, 200);
+  const accId = prof.body.data.id as string;
+
+  // Seed 2 READY media rows + 15 groups so 1 post with 2 media across 15 items creates 30 repeated snapshots.
+  const mediaIds = [randomUUID(), randomUUID()];
+  for (const mediaId of mediaIds) {
+    await db.mediaFile.create({
+      data: {
+        id: mediaId,
+        userId: user.userId,
+        originalName: `img-${mediaId.slice(0, 6)}.png`,
+        mimeType: 'image/png',
+        sizeBytes: 128,
+        mediaType: 'IMAGE',
+        storageKey: `${user.userId}/${mediaId}.png`,
+        status: 'READY',
+      },
+    });
+  }
+
+  const sync = await api(origin, '/api/extension/groups-sync', {
+    deviceToken,
+    body: {
+      facebookAccountId: accId,
+      rows: Array.from({ length: 15 }, (_, idx) => ({
+        groupName: `Media Group ${idx + 1}`,
+        groupUrl: `https://www.facebook.com/groups/media-dedup-${idx}-${randomUUID()}`,
+        groupUid: null,
+      })),
+    },
+  });
+  assert.equal(sync.status, 200);
+
+  const groupsList = (await api(origin, `/api/groups?facebookAccountId=${accId}`, {
+    token: user.accessToken,
+  })).body.data.items;
+  assert.equal(groupsList.length, 15);
+
+  const draft = await api(origin, '/api/posts/drafts/1', {
+    method: 'PUT',
+    token: user.accessToken,
+    body: {
+      content: 'Post with repeated media across 15 groups',
+      media: mediaIds.map((id) => ({ id })),
+    },
+  });
+  assert.equal(draft.status, 200);
+
+  const taskRes = await api(origin, '/api/tasks', {
+    token: user.accessToken,
+    body: {
+      targetType: 'GROUP',
+      executionMode: 'MANUAL_GROUP',
+      facebookAccountId: accId,
+      scheduledAt: null,
+      idempotencyKey: `media-dedup-${randomUUID()}`,
+      pairs: groupsList.map((g: any) => ({ postId: draft.body.data.id, groupId: g.id })),
+    },
+  });
+  assert.equal(taskRes.status, 200);
+  assert.equal(taskRes.body.data.items.length, 15);
+
+  const wsRes = await api(origin, '/api/workspace', { token: user.accessToken });
+  assert.equal(wsRes.status, 200);
+  const wsTask = wsRes.body.data.tasks.find((t: any) => t.id === taskRes.body.data.id);
+  assert.equal(wsTask.items.length, 15);
+  assert.equal(wsTask.items[0].mediaSnapshots.length, 2);
+
+  const extTasksRes = await api(origin, '/api/extension/tasks', { deviceToken });
+  assert.equal(extTasksRes.status, 200);
+  const extTask = extTasksRes.body.data.find((t: any) => t.id === taskRes.body.data.id);
+  assert.equal(extTask.items.length, 15);
+  assert.equal(extTask.items[0].mediaSnapshots.length, 2);
+});

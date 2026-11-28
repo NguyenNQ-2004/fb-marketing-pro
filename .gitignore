@@ -21,3 +21,5 @@ supabase/.branches/
 .vercel
 .env*
 !.env.example
+FB-POST-PRO-Extension-*/
+FB-POST-PRO-Extension-*.zip
