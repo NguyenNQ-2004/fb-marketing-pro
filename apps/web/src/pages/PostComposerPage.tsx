@@ -50,6 +50,7 @@ import {
   vietnamDatetimeLocalToIso,
 } from '../utils/dateTime';
 import { formatFileSize, formatMemberCount, generateId } from '../utils/formatters';
+import { optimizeImageForUpload } from '../utils/imageOptimizer';
 import {
   findDuplicateGroup,
   hasPublishableContent,
@@ -357,7 +358,12 @@ export const PostComposerPage: React.FC = () => {
       }
       const mediaId = generateId();
       if (!IS_DEMO_MODE) {
-        try { setUploadProgress(0); const uploaded = await apiClient.upload(file, setUploadProgress); nextItems.push({ ...uploaded, sortOrder: currentMedia.length + nextItems.length }); }
+        try {
+          setUploadProgress(0);
+          const optimized = check.mediaType === 'IMAGE' ? await optimizeImageForUpload(file) : file;
+          const uploaded = await apiClient.upload(optimized, setUploadProgress);
+          nextItems.push({ ...uploaded, sortOrder: currentMedia.length + nextItems.length });
+        }
         catch (error) { addToast('error', 'Tải tệp thất bại', (error as Error).message); }
         finally { setUploadProgress(null); }
         continue;

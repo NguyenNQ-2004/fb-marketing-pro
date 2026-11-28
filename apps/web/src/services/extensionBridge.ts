@@ -60,12 +60,12 @@ async function extensionRequest(userId: string, action: BridgeAction, payload: R
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.5, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.6, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra phiên Facebook trong Chrome rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
     try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.5, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.6, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }

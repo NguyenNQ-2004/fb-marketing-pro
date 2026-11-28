@@ -3,16 +3,16 @@ declare const __LATEST_EXTENSION_VERSION__: string | undefined;
 export const LATEST_EXTENSION_VERSION =
   typeof __LATEST_EXTENSION_VERSION__ === 'string' && __LATEST_EXTENSION_VERSION__.trim()
     ? __LATEST_EXTENSION_VERSION__.trim()
-    : '1.7.5';
+    : '1.7.6';
 
 export const EXTENSION_DOWNLOAD_HREF = '/downloads/companion-latest.zip';
 export const EXTENSION_DOWNLOAD_FILENAME = `FB-POST-PRO-Extension-${LATEST_EXTENSION_VERSION}.zip`;
 
 export const EXTENSION_RELEASE_HIGHLIGHTS = [
+  'Cache ảnh/video trên máy theo ID (giảm ~95% lưu lượng Supabase Storage khi đăng lặp nhiều nhóm/vòng).',
   'Bật được chế độ lặp vòng liên tục sau khi hết lượt đến khi bấm Dừng.',
   'Đợi Facebook gửi bài/ảnh hoàn tất rồi mới tự đóng tab nhóm.',
   'Tự đồng bộ tên hiển thị, ảnh đại diện tài khoản và ảnh từng nhóm Facebook.',
-  'Khóa đúng hồ sơ Facebook theo từng Chrome Profile để tránh đăng nhầm nick.',
 ];
 
 /**

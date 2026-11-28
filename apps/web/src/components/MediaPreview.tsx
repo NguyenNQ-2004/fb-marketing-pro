@@ -4,14 +4,16 @@ import { IS_DEMO_MODE } from '../config/demoConfig';
 import { MediaService } from '../services/domainServices';
 import type { MediaAttachment } from '../types/domain';
 
+const IMAGE_CACHE_NAME = 'fb-post-pro-image-v1';
+
 interface MediaPreviewProps {
   media: MediaAttachment;
   className?: string;
 }
 
 /**
- * Resolves a MediaAttachment's preview cleanly from IndexedDB / memory cache by stable media.id.
- * Never assumes a serialized blob: URL survives reload; displays an honest unavailable state if missing.
+ * Resolves a MediaAttachment's preview cleanly from IndexedDB / CacheStorage by stable media.id.
+ * Avoids re-downloading Supabase Storage images across page reloads and task snapshots.
  */
 export const MediaPreview: React.FC<MediaPreviewProps> = ({
   media,
@@ -23,38 +25,112 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+    let createdObjectUrl: string | null = null;
     setStatus('loading');
     renewed.current = false;
 
-    (IS_DEMO_MODE ? demoMediaStorage.getMediaPreviewUrl(media.id) : media.previewUrl ? Promise.resolve(media.previewUrl) : MediaService.signed(media.id).then(result => result.url as string))
-      .then((url) => {
-        if (cancelled) return;
-        if (url) {
-          setResolvedUrl(url);
-          setStatus('ready');
-        } else if (media.previewUrl && /^https?:\/\//i.test(media.previewUrl)) {
-          setResolvedUrl(media.previewUrl);
-          setStatus('ready');
+    const finishWithUrl = (url: string | null, isObjectUrl = false) => {
+      if (cancelled) {
+        if (isObjectUrl && url) URL.revokeObjectURL(url);
+        return;
+      }
+      if (url) {
+        if (isObjectUrl) createdObjectUrl = url;
+        setResolvedUrl(url);
+        setStatus('ready');
+      } else {
+        setResolvedUrl(null);
+        setStatus('unavailable');
+      }
+    };
+
+    const resolveRemoteWithCache = async () => {
+      const cacheKey = `https://fb-marketing-pro.local/media-cache/${encodeURIComponent(media.id)}`;
+      const canUseCache =
+        media.mediaType === 'IMAGE' &&
+        typeof caches !== 'undefined' &&
+        typeof URL !== 'undefined';
+
+      if (canUseCache) {
+        try {
+          const cache = await caches.open(IMAGE_CACHE_NAME);
+          const cached = await cache.match(cacheKey);
+          if (cached) {
+            const blob = await cached.blob();
+            if (blob.size > 0) {
+              finishWithUrl(URL.createObjectURL(blob), true);
+              return;
+            }
+          }
+        } catch {
+          // Ignore cache access errors and resolve signed URL normally.
+        }
+      }
+
+      const signedUrl = media.previewUrl
+        ? media.previewUrl
+        : ((await MediaService.signed(media.id)).url as string);
+
+      if (!signedUrl) {
+        finishWithUrl(null);
+        return;
+      }
+
+      if (canUseCache) {
+        try {
+          const response = await fetch(signedUrl, { credentials: 'omit' });
+          if (response.ok) {
+            const cache = await caches.open(IMAGE_CACHE_NAME);
+            await cache.put(cacheKey, response.clone()).catch(() => {});
+            const blob = await response.blob();
+            if (blob.size > 0) {
+              finishWithUrl(URL.createObjectURL(blob), true);
+              return;
+            }
+          }
+        } catch {
+          // Fall back cleanly to direct signed URL on CORS or cache error.
+        }
+      }
+
+      finishWithUrl(signedUrl);
+    };
+
+    const promise = IS_DEMO_MODE
+      ? demoMediaStorage.getMediaPreviewUrl(media.id).then((url) => {
+          if (url) finishWithUrl(url);
+          else if (media.previewUrl && /^https?:\/\//i.test(media.previewUrl)) finishWithUrl(media.previewUrl);
+          else finishWithUrl(null);
+        })
+      : resolveRemoteWithCache();
+
+    promise.catch(() => {
+      if (!cancelled) {
+        if (media.previewUrl && /^https?:\/\//i.test(media.previewUrl)) {
+          finishWithUrl(media.previewUrl);
         } else {
-          setResolvedUrl(null);
-          setStatus('unavailable');
+          finishWithUrl(null);
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setResolvedUrl(null);
-          setStatus('unavailable');
-        }
-      });
+      }
+    });
 
     return () => {
       cancelled = true;
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
+      }
     };
   }, [media.id, media.status, IS_DEMO_MODE ? media.previewUrl : Boolean(media.previewUrl)]);
 
   const refreshPreview = async () => {
     if (IS_DEMO_MODE || renewed.current) { setStatus('unavailable'); return; }
     renewed.current = true;
+    if (typeof caches !== 'undefined') {
+      void caches
+        .open(IMAGE_CACHE_NAME)
+        .then((c) => c.delete(`https://fb-marketing-pro.local/media-cache/${encodeURIComponent(media.id)}`))
+        .catch(() => {});
+    }
     try { const result = await MediaService.signed(media.id); if (result.url === resolvedUrl) { setStatus('unavailable'); return; } setResolvedUrl(result.url); setStatus('ready'); }
     catch { setStatus('unavailable'); }
   };

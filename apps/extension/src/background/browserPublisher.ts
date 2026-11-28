@@ -1,3 +1,5 @@
+import { getCachedMediaBytes, putCachedMediaBytes } from './mediaCache';
+
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
 type Attempt = {
   itemId: string;
@@ -141,23 +143,33 @@ export function createBrowserPublisher(
         const url = new URL(media.url);
         if (
           !['https:', 'http:'].includes(url.protocol) ||
-          (url.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(url.hostname)) ||
-          !await chrome.permissions.contains({ origins: [url.origin + '/*'] })
+          (url.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(url.hostname))
         ) {
-          throw Error(`MEDIA_FAILED:Chưa có quyền tải tệp từ ${url.origin}.`);
+          throw Error(`MEDIA_FAILED:URL tải tệp không hợp lệ (${url.origin}).`);
         }
-        const response = await fetch(url, {
-          credentials: 'omit',
-          signal: AbortSignal.timeout(30000),
-        });
-        if (!response.ok) {
-          throw Error(`MEDIA_FAILED:Không tải được ảnh/video đính kèm (HTTP ${response.status}).`);
+
+        let bytes = await getCachedMediaBytes(String(media.id ?? ''), media.size, media.mime);
+        if (!bytes) {
+          if (!await chrome.permissions.contains({ origins: [url.origin + '/*'] })) {
+            throw Error(`MEDIA_FAILED:Chưa có quyền tải tệp từ ${url.origin}.`);
+          }
+          const response = await fetch(url, {
+            credentials: 'omit',
+            signal: AbortSignal.timeout(30000),
+          });
+          if (!response.ok) {
+            throw Error(`MEDIA_FAILED:Không tải được ảnh/video đính kèm (HTTP ${response.status}).`);
+          }
+          const blob = await response.blob();
+          if (blob.size !== media.size || blob.size > 104857600) {
+            throw Error('MEDIA_FAILED:Kích thước tệp đính kèm không khớp.');
+          }
+          bytes = new Uint8Array(await blob.arrayBuffer());
+          if (typeof media.id === 'string' && media.id) {
+            void putCachedMediaBytes(media.id, media.size, media.mime, bytes);
+          }
         }
-        const blob = await response.blob();
-        if (blob.size !== media.size || blob.size > 104857600) {
-          throw Error('MEDIA_FAILED:Kích thước tệp đính kèm không khớp.');
-        }
-        const bytes = new Uint8Array(await blob.arrayBuffer());
+
         const size = 512 * 1024;
         const chunks = Math.ceil(bytes.length / size);
         await command('file-begin', { chunks });
