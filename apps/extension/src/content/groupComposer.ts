@@ -21,11 +21,19 @@
 
   const visible = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const normalize = (text: string) =>
-    text
-      .replace(/\u00a0/g, ' ')
-      .replace(/\r\n/g, '\n')
-      .replace(/\n{2,}/g, '\n')
-      .trim();
+    text.replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').replace(/\u200b/g, '')
+      .split(/\n+/).map((line) => line.trim()).filter(Boolean).join('\n');
+  // Facebook's editor treats a single multi-line insertText as one edit and can
+  // collapse paragraph boundaries. Insert each paragraph explicitly.
+  const insertParagraphs = (input: HTMLElement, text: string) => {
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    input.focus();
+    for (let i = 0; i < lines.length; i++) {
+      if (i && !document.execCommand('insertParagraph')) return false;
+      if (lines[i] && !document.execCommand('insertText', false, lines[i])) return false;
+    }
+    return true;
+  };
 
   const guard = () => {
     if (!run || run.cancelled) throw Error('CANCELLED');
@@ -143,8 +151,7 @@
 
       const input = editor();
       if (normalize(input.innerText)) throw Error('CONTENT_MISMATCH:Hộp soạn bài đã có sẵn văn bản.');
-      input.focus();
-      if (run.text && !document.execCommand('insertText', false, run.text)) {
+      if (run.text && !insertParagraphs(input, run.text)) {
         throw Error('CONTENT_MISMATCH:Không chèn được nội dung vào ô soạn bài.');
       }
       if (normalize(input.innerText) !== normalize(run.text)) {
@@ -194,8 +201,11 @@
     }
 
     if (message.command === 'attach') {
+      const initialInputs = new Set(document.querySelectorAll<HTMLInputElement>('input[type=file]'));
+      let photoClicked = false;
       const findInput = () =>
-        [...run!.dialog!.querySelectorAll<HTMLInputElement>('input[type=file]')]
+        [...document.querySelectorAll<HTMLInputElement>('input[type=file]')]
+          .filter((e) => run!.dialog!.contains(e) || (photoClicked && !initialInputs.has(e)))
           .filter((e) =>
             run!.files.every(
               (file) =>
@@ -214,11 +224,24 @@
           .find((e) => run!.files.length === 1 || e.multiple) ?? null;
 
       if (!findInput()) {
-        const photo = buttons(run.dialog!, /^(Photo\/video|Ảnh\/video|Photo\/Video|Ảnh hoặc video)$/i);
-        if (photo.length === 0) throw Error('MEDIA_FAILED:Không tìm thấy nút đính kèm ảnh/video trong hộp soạn bài.');
-        photo[0].click();
+        const photo = buttons(run.dialog!, /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh)(?:\s*(?:\/|hoặc|và|and)\s*video)?(?:\s+vào\s+bài\s+viết)?$/i);
+        let trigger = photo[0] ?? null;
+        if (!trigger) {
+          const addRow = [...run.dialog!.querySelectorAll<HTMLElement>('*')]
+            .find((e) => visible(e) && /^(Thêm vào bài viết của bạn|Add to your post)$/i.test((e.textContent ?? '').trim()));
+          const row = addRow?.parentElement;
+          const icons = row ? [...row.querySelectorAll<HTMLElement>('[role=button],button')]
+            .filter((e) => visible(e) && !e.contains(addRow!)) : [];
+          trigger = icons[0] ?? null;
+        }
+        if (!trigger) throw Error('MEDIA_FAILED:Không tìm thấy nút đính kèm ảnh/video trong hộp soạn bài.');
+        photoClicked = true;
+        trigger.click();
       }
       const input = await wait(findInput, 20000, 'MEDIA_FAILED:Không tìm thấy ô chọn tệp ảnh/video.');
+      const existingPreviews = new Set(
+        [...run.dialog!.querySelectorAll<HTMLImageElement>('img')].map((image) => image.currentSrc || image.src)
+      );
       const files = new DataTransfer();
       for (const file of run.files) files.items.add(file);
       input.files = files.files;
@@ -231,7 +254,9 @@
           run!.dialog!,
           /^(Remove photo|Remove video|Remove attachment|Edit all|Xóa ảnh|Xóa video|Gỡ ảnh|Gỡ video|Chỉnh sửa tất cả)/i
         ).length;
-        const previews = [...run!.dialog!.querySelectorAll('img[src^="blob:"],video[src^="blob:"]')].filter(visible).length;
+        const previews = [...run!.dialog!.querySelectorAll<HTMLImageElement>('img')]
+          .filter((image) => visible(image) && !existingPreviews.has(image.currentSrc || image.src)
+            && image.naturalWidth >= 100 && image.naturalHeight >= 100).length;
         return !busy && (removeBtns >= 1 || previews >= expectedCount) && postButton() ? true : null;
       }, 60000, 'MEDIA_FAILED:Tải ảnh/video lên hộp soạn bài Facebook thất bại hoặc quá thời gian.');
 
@@ -249,7 +274,12 @@
       // and this run can never click Post a second time.
       run.submitted = true;
       button.click();
-      return { submitted: true };
+      await wait(
+        () => !run!.dialog!.isConnected || !visible(run!.dialog!) ? true : null,
+        60000,
+        'SUBMISSION_SENT:Facebook chưa đóng khung soạn bài sau khi bấm Đăng; hãy kiểm tra tab trước khi thử lại.'
+      );
+      return { submitted: true, composerClosed: true };
     }
 
     throw Error('DOM_CHANGED');

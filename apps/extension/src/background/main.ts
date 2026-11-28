@@ -132,7 +132,7 @@ async function handlePublisherFinished(info: {
   reason: string;
 }) {
   await notifyWebSyncUpdated();
-  if (['CANCELLED', 'AUTH_REQUIRED', 'RESTRICTION'].includes(info.reason)) {
+  if (info.outcome !== 'SUBMITTED' || ['CANCELLED', 'AUTH_REQUIRED', 'RESTRICTION'].includes(info.reason)) {
     await clearQueueState();
     return;
   }
@@ -282,6 +282,7 @@ const EXTERNAL_ACTIONS = new Set([
   'get-sync-status',
   'set-post-delay',
   'start-queue',
+  'stop-queue',
   'open-fb-groups',
 ]);
 
@@ -318,6 +319,12 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
       }
       await chrome.storage.local.set({ postDelayMinutes: minutes });
       return { minutes };
+    }
+
+    if (message.action === 'stop-queue') {
+      await clearQueueState();
+      await publisher.cancel();
+      return { stopped: true };
     }
 
     if (message.action === 'start-queue') {

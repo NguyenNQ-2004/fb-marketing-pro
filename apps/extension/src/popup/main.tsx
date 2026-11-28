@@ -292,11 +292,20 @@ function Popup() {
               <section role="status">
                 <strong>{browser.phase}</strong>
                 <p>{browser.message}</p>
-                {running && (
+                {(running || state.queue?.active) && (
                   <button className="danger" disabled={pending} onClick={() => void action({ action: 'browser-stop' })}>
                     Dừng đăng tự động
                   </button>
                 )}
+              </section>
+            )}
+
+            {!browser && state.queue?.active && (
+              <section role="status">
+                <p>Chuỗi đăng tự động đang hoạt động hoặc đang chờ nhóm tiếp theo.</p>
+                <button className="danger" disabled={pending} onClick={() => void action({ action: 'browser-stop' })}>
+                  Dừng đăng tự động
+                </button>
               </section>
             )}
 

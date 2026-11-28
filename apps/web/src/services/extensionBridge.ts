@@ -22,6 +22,7 @@ type BridgeAction =
   | 'get-sync-status'
   | 'set-post-delay'
   | 'start-queue'
+  | 'stop-queue'
   | 'open-fb-groups';
 
 const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
@@ -31,6 +32,7 @@ const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'get-sync-status': 10000,
   'set-post-delay': 10000,
   'start-queue': 15000,
+  'stop-queue': 15000,
   'open-fb-groups': 10000,
 };
 
@@ -39,12 +41,12 @@ async function extensionRequest(userId: string, action: BridgeAction, payload: R
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.0, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.1, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra phiên Facebook trong Chrome rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
     try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.0, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.1, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }
@@ -99,6 +101,10 @@ export async function setExtensionPostDelay(userId: string, minutes: number): Pr
 
 export async function startExtensionTaskQueue(userId: string, taskId: string, minutes: number): Promise<void> {
   await extensionRequest(userId, 'start-queue', { taskId, minutes });
+}
+
+export async function stopExtensionTaskQueue(userId: string): Promise<void> {
+  await extensionRequest(userId, 'stop-queue');
 }
 
 export async function openFacebookGroupsJoins(userId: string): Promise<void> {

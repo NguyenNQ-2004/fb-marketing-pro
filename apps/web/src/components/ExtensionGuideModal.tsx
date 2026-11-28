@@ -89,7 +89,7 @@ export const ExtensionGuideModal: React.FC<ExtensionGuideModalProps> = ({ open, 
             token ngầm hoặc né checkpoint. Đăng tự động chỉ chạy sau khi bạn chọn lượt và cấp quyền.
           </div>
 
-          {!IS_DEMO_MODE && <div className="rounded-lg border border-slate-200 p-3 text-xs">Dùng extension 1.7.0 trở lên. Mở biểu tượng FB POST PRO Companion trên Chrome: extension tự kết nối với tài khoản web đang đăng nhập, không cần nhập mã. Nếu chưa đăng nhập, hãy mở web và đăng nhập trước. Khi Chrome hỏi quyền truy cập web, hãy cho phép để kết nối tự động hoạt động.</div>}
+          {!IS_DEMO_MODE && <div className="rounded-lg border border-slate-200 p-3 text-xs">Dùng extension 1.7.1 trở lên. Mở biểu tượng FB POST PRO Companion trên Chrome: extension tự kết nối với tài khoản web đang đăng nhập, không cần nhập mã. Nếu chưa đăng nhập, hãy mở web và đăng nhập trước. Khi Chrome hỏi quyền truy cập web, hãy cho phép để kết nối tự động hoạt động.</div>}
           {IS_DEMO_MODE && (
             <form onSubmit={handleAddDemoDevice} className="pt-2 border-t border-slate-100 space-y-3">
               <label className="block text-xs font-semibold text-slate-700">

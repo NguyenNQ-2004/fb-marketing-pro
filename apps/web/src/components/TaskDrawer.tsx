@@ -22,6 +22,7 @@ import {
 } from '../utils/taskStatus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaPreview } from './MediaPreview';
+import { stopExtensionTaskQueue } from '../services/extensionBridge';
 
 interface TaskDrawerProps {
   taskId: string | null;
@@ -31,6 +32,7 @@ interface TaskDrawerProps {
 export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
   const {
     tasks,
+    currentUser,
     accounts,
     rescheduleTask,
     triggerDueScheduledTaskDemo,
@@ -295,6 +297,24 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
               >
                 <span className="material-symbols-outlined text-[16px]">pause</span>
                 Tạm dừng
+              </button>
+            )}
+            {!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP' &&
+              ['RUNNING', 'WAITING_CONFIRMATION', 'QUEUED'].includes(task.status) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await stopExtensionTaskQueue(currentUser.id);
+                    addToast('info', 'Đã dừng đăng tự động', 'Các nhóm tiếp theo sẽ không tự chạy. Nếu đã bấm Đăng trên Facebook, hãy kiểm tra kết quả.');
+                  } catch (error) {
+                    addToast('error', 'Không thể dừng extension', (error as Error).message);
+                  }
+                }}
+                className="h-9 px-3.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">stop_circle</span>
+                Dừng đăng tự động
               </button>
             )}
             {canResumeTask(task) && (

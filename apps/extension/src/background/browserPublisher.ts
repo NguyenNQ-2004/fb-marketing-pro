@@ -179,7 +179,8 @@ export function createBrowserPublisher(
       active!.submitted = true;
       await save();
 
-      await command('submit');
+      const submitted = await command('submit');
+      if (!submitted?.composerClosed) throw Error('SUBMISSION_SENT:Chưa xác nhận Facebook đã đóng khung soạn bài.');
       outcome = 'SUBMITTED';
       finalReason = 'SUBMISSION_SENT';
       active!.phase = 'NEEDS_REVIEW';
@@ -192,6 +193,18 @@ export function createBrowserPublisher(
         outcome: 'SUBMITTED',
         reason: 'SUBMISSION_SENT',
       });
+      // Only close the tab created for this attempt, after Facebook closes its
+      // composer and the server records the result. Leave uncertain attempts open.
+      try {
+        const currentTab = await chrome.tabs.get(tab.id);
+        const current = new URL(currentTab.url ?? '');
+        const target = new URL(payload.url);
+        if (current.origin === target.origin && current.pathname.replace(/\/$/, '') === target.pathname.replace(/\/$/, '')) {
+          await chrome.tabs.remove(tab.id);
+        }
+      } catch {
+        // The user may have closed or navigated the tab first.
+      }
     } catch (error) {
       if (active) {
         const parsed = parseErrorReason(error);
