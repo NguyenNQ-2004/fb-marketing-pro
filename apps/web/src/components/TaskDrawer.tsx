@@ -300,7 +300,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
               </button>
             )}
             {!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP' &&
-              ['RUNNING', 'WAITING_CONFIRMATION', 'QUEUED'].includes(task.status) && (
+              task.items.some((item) => ['PENDING', 'WAITING_CONFIRMATION', 'PROCESSING'].includes(item.status)) &&
+              ['RUNNING', 'WAITING_CONFIRMATION', 'QUEUED', 'NEEDS_REVIEW', 'PARTIAL_FAILED'].includes(task.status) && (
               <button
                 type="button"
                 onClick={async () => {
