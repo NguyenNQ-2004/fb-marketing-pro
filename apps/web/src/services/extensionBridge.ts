@@ -14,6 +14,14 @@ export type ExtensionQueueState = {
   lastLoopError: string | null;
 };
 
+export type ExtensionSafetyLock = {
+  locked: boolean;
+  reason: 'RESTRICTION' | 'AUTH_REQUIRED' | 'CONSECUTIVE_FAILURES';
+  message: string;
+  lockedAt: string;
+  facebookUid: string | null;
+};
+
 export type ExtensionSyncStatus = {
   syncedAt: string | null;
   readCount: number;
@@ -27,6 +35,7 @@ export type ExtensionSyncStatus = {
   postDelayMinutes: number;
   extensionVersion?: string | null;
   queue?: ExtensionQueueState | null;
+  safetyLock?: ExtensionSafetyLock | null;
 };
 
 const extensionId = 'jfpdjcolhdoepjofifnjfhpfmlcdlnhh';
@@ -40,6 +49,7 @@ type BridgeAction =
   | 'set-loop-config'
   | 'start-queue'
   | 'stop-queue'
+  | 'clear-safety-lock'
   | 'open-fb-groups';
 
 const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
@@ -52,6 +62,7 @@ const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'set-loop-config': 10000,
   'start-queue': 15000,
   'stop-queue': 15000,
+  'clear-safety-lock': 10000,
   'open-fb-groups': 10000,
 };
 
@@ -60,12 +71,12 @@ async function extensionRequest(userId: string, action: BridgeAction, payload: R
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.6, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.7, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra phiên Facebook trong Chrome rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
     try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.6, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.7, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }
@@ -181,6 +192,10 @@ export async function startExtensionTaskQueue(
 
 export async function stopExtensionTaskQueue(userId: string): Promise<void> {
   await extensionRequest(userId, 'stop-queue');
+}
+
+export async function clearExtensionSafetyLock(userId: string): Promise<void> {
+  await extensionRequest(userId, 'clear-safety-lock');
 }
 
 export async function openFacebookGroupsJoins(userId: string): Promise<void> {

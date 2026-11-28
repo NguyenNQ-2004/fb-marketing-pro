@@ -43,7 +43,12 @@ function parseErrorReason(error: unknown): { reason: string; detail?: string } {
 
 export function createBrowserPublisher(
   api: Api,
-  onFinished?: (info: { itemId: string; outcome: 'SUBMITTED' | 'NOT_SUBMITTED' | 'UNKNOWN'; reason: string }) => void
+  onFinished?: (info: {
+    itemId: string;
+    outcome: 'SUBMITTED' | 'NOT_SUBMITTED' | 'UNKNOWN';
+    reason: string;
+    detail?: string;
+  }) => void
 ) {
   let active: Attempt | null = null;
   let starting = false;
@@ -82,6 +87,7 @@ export function createBrowserPublisher(
     let finalizing = false;
     let outcome: 'SUBMITTED' | 'NOT_SUBMITTED' | 'UNKNOWN' = 'NOT_SUBMITTED';
     let finalReason = 'CONNECTION_LOST';
+    let finalDetail: string | undefined;
     const finishedItemId = active!.itemId;
 
     const timer = setInterval(() => {
@@ -228,11 +234,14 @@ export function createBrowserPublisher(
       if (active) {
         const parsed = parseErrorReason(error);
         finalReason = parsed.reason;
+        finalDetail = parsed.detail;
         outcome = active.submitted || finalizing ? 'UNKNOWN' : 'NOT_SUBMITTED';
         active.phase = outcome === 'UNKNOWN' ? 'NEEDS_REVIEW' : 'STOPPED';
         active.message =
           outcome === 'UNKNOWN'
-            ? 'Kết quả chưa xác định. Không tự đăng lại; kiểm tra Facebook.'
+            ? parsed.detail
+              ? `${parsed.detail} (Kết quả chưa rõ — kiểm tra Facebook trước khi chạy lại).`
+              : 'Kết quả chưa xác định. Không tự đăng lại; kiểm tra Facebook.'
             : parsed.detail
             ? `Đã dừng trước khi gửi (${parsed.reason}): ${parsed.detail}`
             : `Đã dừng trước khi gửi: ${parsed.reason}.`;
@@ -252,7 +261,7 @@ export function createBrowserPublisher(
     } finally {
       clearInterval(timer);
       active = null;
-      void onFinished?.({ itemId: finishedItemId, outcome, reason: finalReason });
+      void onFinished?.({ itemId: finishedItemId, outcome, reason: finalReason, detail: finalDetail });
     }
   };
 

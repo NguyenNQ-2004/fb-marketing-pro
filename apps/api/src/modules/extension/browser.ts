@@ -65,13 +65,29 @@ export function browserRoutes(db:PrismaClient){
     const d=(req as any).device,id=validate(z.uuid(),req.params.id);
     const input=validate(z.object({claim:z.string().regex(/^[A-Za-z0-9_-]{43}$/),outcome:z.enum(['NOT_SUBMITTED','SUBMITTED','UNKNOWN']),reason:z.enum(['COMPOSER_UNAVAILABLE','AUTH_REQUIRED','RESTRICTION','MEDIA_FAILED','CONTENT_MISMATCH','SUBMISSION_SENT','DOM_CHANGED','CANCELLED','CONNECTION_LOST']),detail:z.string().trim().max(500).nullable().optional()}).strict(),req.body);
     const resolvedMessage=input.detail||REASON_MESSAGES[input.reason]||input.reason;
+    const isEmergencySafety=input.reason==='RESTRICTION'||input.reason==='AUTH_REQUIRED';
     await core.transaction(d.userId,async tx=>{
       await deviceLive(tx,d);
       const item=await tx.publishingTaskItem.findFirst({where:{id,userId:d.userId}});if(!item)throw fail('NOT_FOUND','Item not found.',404);
       await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${item.taskId}::uuid FOR UPDATE`;
-      const changed=await tx.publishingTaskItem.updateMany({where:{id,userId:d.userId,status:'PROCESSING',leaseOwner:owner(d,input.claim)},data:{status:input.outcome==='NOT_SUBMITTED'?'FAILED':'NEEDS_REVIEW',errorCode:input.outcome==='NOT_SUBMITTED'?'BROWSER_NOT_SUBMITTED':'BROWSER_RESULT_UNVERIFIED',errorMessage:resolvedMessage,leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});
+      const changed=await tx.publishingTaskItem.updateMany({where:{id,userId:d.userId,status:'PROCESSING',leaseOwner:owner(d,input.claim)},data:{status:input.outcome==='NOT_SUBMITTED'?'FAILED':'NEEDS_REVIEW',errorCode:isEmergencySafety?input.reason:(input.outcome==='NOT_SUBMITTED'?'BROWSER_NOT_SUBMITTED':'BROWSER_RESULT_UNVERIFIED'),errorMessage:resolvedMessage,leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});
       if(!changed.count)throw fail('BROWSER_LEASE_LOST','Attempt already finalized or changed; do not resubmit.');
-      await aggregate(tx,item.taskId);await record(tx,d.userId,`BROWSER_${input.outcome}`,'publishing_task_items',id);
-    });send(res,{recorded:true});
+      if(isEmergencySafety){
+        const srcTask=await tx.publishingTask.findUniqueOrThrow({where:{id:item.taskId}});
+        await tx.publishingTask.updateMany({
+          where:{
+            userId:d.userId,
+            executionMode:'MANUAL_GROUP',
+            status:{in:['RUNNING','QUEUED','WAITING_CONFIRMATION']},
+            ...(srcTask.facebookAccountId?{OR:[{facebookAccountId:srcTask.facebookAccountId},{facebookAccountId:null}]}:{}),
+          },
+          data:{status:'PAUSED'},
+        });
+        await record(tx,d.userId,`BROWSER_EMERGENCY_PAUSED_${input.reason}`,'publishing_tasks',item.taskId);
+      }else{
+        await aggregate(tx,item.taskId);
+      }
+      await record(tx,d.userId,`BROWSER_${input.outcome}`,'publishing_task_items',id);
+    });send(res,{recorded:true,emergencyStopped:isEmergencySafety});
   });return router;
 }

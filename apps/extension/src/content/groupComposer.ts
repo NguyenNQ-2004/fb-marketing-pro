@@ -150,10 +150,39 @@
     return editorMatches(input, canonical);
   };
 
+  const AUTH_NOTICE_PATTERN =
+    /checkpoint|challenge|captcha|login|xác minh danh tính|xác nhận tài khoản|nhập mã bảo mật|phê duyệt đăng nhập|confirm your identity|security check|verify your account|session expired|phiên đã hết hạn/i;
+
+  const RESTRICTION_NOTICE_PATTERN =
+    /\bspam\b|temporarily blocked|you'?re blocked|account restricted|has been locked|account.*disabled|account.*suspended|going too fast|misusing this feature|limit how often|restrict(ed)? from posting|cannot post right now|can'?t post right now|feature.*unavailable|goes against.*community standards|violates.*community standards|try again later|tạm thời bị chặn|bị chặn tạm thời|chặn sử dụng tính năng|tính năng.*tạm thời bị chặn|tính năng hiện không khả dụng|tài khoản.*bị hạn chế|tài khoản.*bị khóa|đã bị khóa|bị vô hiệu hóa|tạm khóa|bị hạn chế|hạn chế đăng|hạn chế tính năng|hạn chế tần suất|quá nhanh|thao tác quá nhanh|đăng quá nhiều|lạm dụng|tiêu chuẩn cộng đồng|vi phạm tiêu chuẩn|bị gắn cờ|không thể đăng bài.*lúc này|bạn không thể đăng.*nhóm|tạm ngừng đăng|thử lại sau/i;
+
+  const isNonFeedNoticeElement = (el: Element): boolean =>
+    visible(el) && !el.closest('[role=article]') && !el.closest('[contenteditable=true]');
+
+  const readSystemNoticeTexts = (): string[] => {
+    const alertTexts = [...document.querySelectorAll('[role=alert],[role=status]')]
+      .filter(isNonFeedNoticeElement)
+      .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+
+    const modalTexts = [...document.querySelectorAll<HTMLElement>('[role=dialog]')]
+      .filter(
+        (dlg) =>
+          visible(dlg) &&
+          dlg !== run?.dialog &&
+          !dlg.querySelector('[role=article]') &&
+          !dlg.querySelector('[contenteditable=true][role=textbox]')
+      )
+      .map((dlg) => (dlg.textContent ?? '').replace(/\s+/g, ' ').trim())
+      .filter((txt) => txt.length > 0 && txt.length <= 1500);
+
+    return [...new Set([...alertTexts, ...modalTexts])];
+  };
+
   const guard = () => {
     if (!run || run.cancelled) throw Error('CANCELLED');
     if (
-      /checkpoint|challenge|captcha|login/i.test(location.pathname) ||
+      /checkpoint|challenge|captcha|login|locked/i.test(location.pathname) ||
       [...document.querySelectorAll('input[type=password],iframe[src*="captcha"]')].some(visible)
     ) {
       throw Error('AUTH_REQUIRED:Facebook yêu cầu đăng nhập hoặc xác nhận bảo mật.');
@@ -165,12 +194,14 @@
     ) {
       throw Error('DOM_CHANGED:Trang nhóm Facebook đã chuyển hướng ngoài dự kiến.');
     }
-    const alerts = [...document.querySelectorAll('[role=alert]')]
-      .filter(visible)
-      .map((e) => e.textContent ?? '')
-      .join(' ');
-    if (/temporarily blocked|account restricted|try again later|tạm thời bị chặn|tài khoản bị hạn chế|thử lại sau/i.test(alerts)) {
-      throw Error('RESTRICTION:Tài khoản Facebook đang bị hạn chế hoặc tạm chặn thao tác.');
+    const notices = readSystemNoticeTexts();
+    const restrictionHit = notices.find((txt) => RESTRICTION_NOTICE_PATTERN.test(txt));
+    if (restrictionHit) {
+      throw Error(`RESTRICTION:${restrictionHit.slice(0, 300)}`);
+    }
+    const authHit = notices.find((txt) => AUTH_NOTICE_PATTERN.test(txt));
+    if (authHit) {
+      throw Error(`AUTH_REQUIRED:${authHit.slice(0, 300)}`);
     }
   };
 
@@ -455,13 +486,18 @@
 
       while (Date.now() < maxSettleDeadline) {
         guard();
-        const notices = [...document.querySelectorAll('[role=alert],[role=status]')]
-          .filter(visible)
-          .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
-          .filter((txt) => txt && !baselineAlerts.has(txt));
+        const notices = readSystemNoticeTexts().filter((txt) => !baselineAlerts.has(txt));
 
+        const restrictionNotice = notices.find((txt) => RESTRICTION_NOTICE_PATTERN.test(txt));
+        if (restrictionNotice) {
+          throw Error(`RESTRICTION:${restrictionNotice.slice(0, 300)}`);
+        }
+        const authNotice = notices.find((txt) => AUTH_NOTICE_PATTERN.test(txt));
+        if (authNotice) {
+          throw Error(`AUTH_REQUIRED:${authNotice.slice(0, 300)}`);
+        }
         const blockingNotice = notices.find((txt) =>
-          /không thể đăng|đã xảy ra lỗi|không thành công|thử lại sau|tạm thời bị chặn|bị hạn chế|couldn't post|could not post|failed to post|something went wrong|you can't post|try again later/i.test(
+          /không thể đăng|đã xảy ra lỗi|không thành công|couldn't post|could not post|failed to post|something went wrong|you can't post/i.test(
             txt
           )
         );

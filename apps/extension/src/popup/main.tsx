@@ -119,6 +119,7 @@ function Popup() {
   const browser = state.browserAttempt;
   const running = browser && ['OPENING', 'PREPARING', 'SUBMITTING'].includes(browser.phase);
   const countdown = state.queue?.active ? formatCountdown(state.queue?.nextDueAt, nowMs) : null;
+  const safetyLocked = Boolean(state.safetyLock?.locked);
 
   const saveDelay = async (rawVal: string) => {
     editingDelayRef.current = false;
@@ -288,6 +289,33 @@ function Popup() {
               />
             </label>
 
+            {state.safetyLock?.locked && (
+              <section
+                role="alert"
+                className="error"
+                style={{
+                  border: '2px solid #dc2626',
+                  background: '#fef2f2',
+                  color: '#991b1b',
+                  padding: 10,
+                  borderRadius: 8,
+                }}
+              >
+                <strong style={{ display: 'block', marginBottom: 4 }}>
+                  ĐÃ DỪNG KHẨN CẤP (CHỐNG KHÓA NICK)
+                </strong>
+                <p style={{ margin: '0 0 8px' }}>{state.safetyLock.message}</p>
+                <button
+                  className="danger"
+                  style={{ width: '100%' }}
+                  disabled={pending}
+                  onClick={() => void action({ action: 'clear-safety-lock' })}
+                >
+                  Tôi đã kiểm tra Facebook — Mở khóa chạy lại
+                </button>
+              </section>
+            )}
+
             {countdown && (
               <section role="status" className="notice">
                 <strong>
@@ -303,7 +331,7 @@ function Popup() {
               </section>
             )}
 
-            {state.queue?.lastLoopError && (
+            {!safetyLocked && state.queue?.lastLoopError && (
               <p role="alert" className="error">
                 Đã dừng chế độ lặp: {state.queue.lastLoopError}
               </p>
@@ -384,13 +412,18 @@ function Popup() {
                   disabled={
                     pending ||
                     running ||
+                    safetyLocked ||
                     task.status === 'PAUSED' ||
                     !actionableItem ||
                     !['PENDING', 'WAITING_CONFIRMATION'].includes(actionableItem.status)
                   }
                   onClick={() => void start()}
                 >
-                  {actionableItem ? 'Đăng tự động tuần tự (từ lượt này)' : 'Đang chờ bạn xác nhận kết quả'}
+                  {safetyLocked
+                    ? 'Đang khóa chống spam — Mở khóa trước khi đăng'
+                    : actionableItem
+                    ? 'Đăng tự động tuần tự (từ lượt này)'
+                    : 'Đang chờ bạn xác nhận kết quả'}
                 </button>
                 <p className="notice">
                   Dùng phiên Facebook đang đăng nhập trong Chrome. Extension chỉ đánh dấu NEEDS_REVIEW sau khi bấm Đăng để bạn kiểm tra bài thực tế.
@@ -431,7 +464,7 @@ function Popup() {
                 <div className="row">
                   <button
                     className="secondary"
-                    disabled={pending}
+                    disabled={pending || (task.status === 'PAUSED' && safetyLocked)}
                     onClick={() =>
                       void action({
                         action: task.status === 'PAUSED' ? 'resume' : 'pause',

@@ -8,6 +8,15 @@ import { readBrowserIdentity } from './browserIdentity';
 
 const WEB_ORIGIN = 'https://fb-marketing-pro.vercel.app';
 const QUEUE_KEY = 'autoQueueState';
+const SAFETY_LOCK_KEY = 'safetyLockByUser';
+
+export type SafetyLockState = {
+  locked: boolean;
+  reason: 'RESTRICTION' | 'AUTH_REQUIRED' | 'CONSECUTIVE_FAILURES';
+  message: string;
+  lockedAt: string;
+  facebookUid: string | null;
+};
 
 type AutoQueueState = {
   active: boolean;
@@ -20,6 +29,7 @@ type AutoQueueState = {
   loopRound: number;
   waitingNextRound: boolean;
   lastLoopError: string | null;
+  consecutiveFailures: number;
 };
 
 const EMPTY_QUEUE: AutoQueueState = {
@@ -33,6 +43,7 @@ const EMPTY_QUEUE: AutoQueueState = {
   loopRound: 1,
   waitingNextRound: false,
   lastLoopError: null,
+  consecutiveFailures: 0,
 };
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -74,6 +85,7 @@ async function getQueueState(): Promise<AutoQueueState> {
   if (!raw || typeof raw.active !== 'boolean') return { ...EMPTY_QUEUE };
   const delayVal = Number(raw.loopDelayMinutes);
   const roundVal = Number(raw.loopRound);
+  const failuresVal = Number(raw.consecutiveFailures);
   return {
     active: raw.active,
     userId: typeof raw.userId === 'string' ? raw.userId : null,
@@ -85,6 +97,7 @@ async function getQueueState(): Promise<AutoQueueState> {
     loopRound: Number.isInteger(roundVal) && roundVal >= 1 ? roundVal : 1,
     waitingNextRound: raw.waitingNextRound === true,
     lastLoopError: typeof raw.lastLoopError === 'string' ? raw.lastLoopError : null,
+    consecutiveFailures: Number.isInteger(failuresVal) && failuresVal >= 0 ? failuresVal : 0,
   };
 }
 
@@ -97,6 +110,33 @@ async function clearQueueState(lastLoopError: string | null = null): Promise<voi
     [QUEUE_KEY]: { ...EMPTY_QUEUE, lastLoopError },
   });
   await chrome.alarms.clear('auto-next-post').catch(() => {});
+}
+
+async function getSafetyLock(userId?: string | null): Promise<SafetyLockState | null> {
+  if (!userId) return null;
+  const saved = await chrome.storage.local.get(SAFETY_LOCK_KEY);
+  const map = saved[SAFETY_LOCK_KEY] as Record<string, SafetyLockState> | undefined;
+  const entry = map?.[userId];
+  return entry?.locked ? entry : null;
+}
+
+async function setSafetyLock(userId: string, lock: SafetyLockState | null): Promise<void> {
+  const saved = await chrome.storage.local.get(SAFETY_LOCK_KEY);
+  const map = { ...((saved[SAFETY_LOCK_KEY] as Record<string, SafetyLockState> | undefined) ?? {}) };
+  if (lock?.locked) {
+    map[userId] = lock;
+  } else {
+    delete map[userId];
+  }
+  await chrome.storage.local.set({ [SAFETY_LOCK_KEY]: map });
+}
+
+async function clearSafetyLock(userId: string): Promise<void> {
+  await setSafetyLock(userId, null);
+  const qPrev = await getQueueState();
+  if (qPrev.lastLoopError || qPrev.consecutiveFailures > 0) {
+    await setQueueState({ ...qPrev, lastLoopError: null, consecutiveFailures: 0 });
+  }
 }
 
 async function getPostDelayMinutes(): Promise<number> {
@@ -172,22 +212,97 @@ async function syncAlreadyOpenedGroups() {
   if (count > 0) await notifyWebSyncUpdated();
 }
 
+async function pauseAllRunnableTasksOnServer(userId: string): Promise<void> {
+  try {
+    const [tasks, browserAccountId] = await Promise.all([
+      api('/tasks') as Promise<any[]>,
+      resolveCurrentBrowserAccountId(userId),
+    ]);
+    const activeTasks = tasks.filter(
+      (task) =>
+        task.executionMode === 'MANUAL_GROUP' &&
+        ['RUNNING', 'QUEUED', 'WAITING_CONFIRMATION'].includes(task.status) &&
+        (!browserAccountId || !task.facebookAccountId || task.facebookAccountId === browserAccountId)
+    );
+    await Promise.allSettled(activeTasks.map((t) => api(`/tasks/${t.id}/pause`, 'POST')));
+  } catch {
+    // Best-effort pause; server /browser-result also emergency-pauses matching tasks.
+  }
+}
+
+async function engageSafetyStop(
+  userId: string,
+  reason: SafetyLockState['reason'],
+  message: string
+): Promise<void> {
+  const identity = await readBrowserIdentity({ openProfileIfMissing: false }).catch(() => null);
+  await clearQueueState(message);
+  await setSafetyLock(userId, {
+    locked: true,
+    reason,
+    message,
+    lockedAt: new Date().toISOString(),
+    facebookUid: identity?.facebookUid ?? null,
+  });
+  await chrome.alarms.clear('auto-next-post').catch(() => {});
+  if (publisher.isBusy()) {
+    await publisher.cancel().catch(() => {});
+  }
+  await pauseAllRunnableTasksOnServer(userId);
+  await notifyWebSyncUpdated();
+}
+
 async function handlePublisherFinished(info: {
   itemId: string;
   outcome: 'SUBMITTED' | 'NOT_SUBMITTED' | 'UNKNOWN';
   reason: string;
+  detail?: string;
 }) {
   await notifyWebSyncUpdated();
-  if (info.outcome !== 'SUBMITTED' && ['CANCELLED', 'AUTH_REQUIRED', 'RESTRICTION'].includes(info.reason)) {
+  if (info.outcome !== 'SUBMITTED' && info.reason === 'CANCELLED') {
     await clearQueueState();
+    await notifyWebSyncUpdated();
     return;
   }
+
+  const session = await getSession();
+  if (info.reason === 'RESTRICTION' || info.reason === 'AUTH_REQUIRED') {
+    const detailText = info.detail?.trim() ? ` (${info.detail.trim().slice(0, 180)})` : '';
+    const stopMsg =
+      info.reason === 'RESTRICTION'
+        ? `Phát hiện cảnh báo spam/hạn chế từ Facebook${detailText}. Đã DỪNG TOÀN BỘ tiến trình để bảo vệ tài khoản!`
+        : `Facebook yêu cầu đăng nhập lại hoặc xác minh tài khoản${detailText}. Đã DỪNG TOÀN BỘ tiến trình để tránh khóa nick!`;
+    if (session?.device.userId) {
+      await engageSafetyStop(session.device.userId, info.reason, stopMsg);
+    } else {
+      await clearQueueState(stopMsg);
+      await notifyWebSyncUpdated();
+    }
+    return;
+  }
+
   const qState = await getQueueState();
   if (!qState.active) return;
 
-  const session = await getSession();
   if (!session || new Date(session.expiresAt) <= new Date() || (qState.userId && qState.userId !== session.device.userId)) {
     await clearQueueState();
+    await notifyWebSyncUpdated();
+    return;
+  }
+
+  if (await getSafetyLock(session.device.userId)) {
+    await clearQueueState();
+    await notifyWebSyncUpdated();
+    return;
+  }
+
+  const nextFailures = info.outcome === 'SUBMITTED' ? 0 : qState.consecutiveFailures + 1;
+  if (nextFailures >= 3) {
+    await engageSafetyStop(
+      session.device.userId,
+      'CONSECUTIVE_FAILURES',
+      `Có ${nextFailures} lượt đăng liên tiếp không gửi được lên Facebook. Đã tự động DỪNG TOÀN BỘ tiến trình để tránh dính spam/khóa tài khoản.`
+    );
     return;
   }
 
@@ -205,24 +320,29 @@ async function handlePublisherFinished(info: {
         nextDueAt,
         waitingNextRound: false,
         lastLoopError: null,
+        consecutiveFailures: nextFailures,
       });
       await chrome.alarms.create('auto-next-post', { when: nextDueAt });
+      await notifyWebSyncUpdated();
       return;
     }
 
     if (!qState.loopEnabled) {
       await clearQueueState();
+      await notifyWebSyncUpdated();
       return;
     }
 
     const finishedTaskId = qState.taskId ?? qState.sourceTaskId;
     if (!finishedTaskId) {
       await clearQueueState();
+      await notifyWebSyncUpdated();
       return;
     }
     const finishedTask = await serial(() => api(`/tasks/${finishedTaskId}`)).catch(() => null);
     if (!finishedTask || ['PAUSED', 'CANCELLED'].includes(finishedTask.status)) {
       await clearQueueState();
+      await notifyWebSyncUpdated();
       return;
     }
     const anySubmitted = (finishedTask.items ?? []).some((item: any) =>
@@ -247,11 +367,13 @@ async function handlePublisherFinished(info: {
       loopRound: qState.loopRound + 1,
       waitingNextRound: true,
       lastLoopError: null,
+      consecutiveFailures: nextFailures,
     });
     await chrome.alarms.create('auto-next-post', { when: nextDueAt });
     await notifyWebSyncUpdated();
   } catch {
     await clearQueueState();
+    await notifyWebSyncUpdated();
   }
 }
 
@@ -277,6 +399,12 @@ async function resumeAutoQueueIfDue() {
     await clearQueueState();
     return;
   }
+  const lock = await getSafetyLock(session.device.userId);
+  if (lock?.locked) {
+    await clearQueueState(lock.message);
+    await notifyWebSyncUpdated();
+    return;
+  }
   if (qState.nextDueAt && Date.now() < qState.nextDueAt) {
     await chrome.alarms.create('auto-next-post', { when: qState.nextDueAt });
     return;
@@ -287,6 +415,12 @@ async function resumeAutoQueueIfDue() {
     if (qState.waitingNextRound) {
       if (!qState.loopEnabled || !qState.sourceTaskId) {
         await clearQueueState();
+        return;
+      }
+      const sourceTask = await serial(() => api(`/tasks/${qState.sourceTaskId}`)).catch(() => null);
+      if (!sourceTask || ['PAUSED', 'CANCELLED'].includes(sourceTask.status)) {
+        await clearQueueState();
+        await notifyWebSyncUpdated();
         return;
       }
       const idempotencyKey = `loop-${qState.sourceTaskId}-r${qState.loopRound}`;
@@ -310,6 +444,7 @@ async function resumeAutoQueueIfDue() {
         nextDueAt: null,
         waitingNextRound: false,
         lastLoopError: null,
+        consecutiveFailures: 0,
       });
       await notifyWebSyncUpdated();
       await publisher.start(candidate.id);
@@ -329,6 +464,7 @@ async function resumeAutoQueueIfDue() {
       sourceTaskId: next.taskId,
       nextDueAt: null,
       waitingNextRound: false,
+      consecutiveFailures: qState.consecutiveFailures,
     });
     await publisher.start(next.itemId);
   } catch (err) {
@@ -363,10 +499,11 @@ async function readPopupState() {
     getPostDelayMinutes(),
     getQueueState(),
   ]);
-  if (!session) return { paired: false, tasks: [], postDelayMinutes: delay, queue: queueState };
-  const [tasks, syncStatus] = await Promise.all([
+  if (!session) return { paired: false, tasks: [], postDelayMinutes: delay, queue: queueState, safetyLock: null };
+  const [tasks, syncStatus, safetyLock] = await Promise.all([
     api('/tasks'),
     getSyncStatusForUser(session.device.userId),
+    getSafetyLock(session.device.userId),
   ]);
   const snap = local.autoProfileSnapshot as
     | { userId?: string; displayName: string; facebookUid: string | null; profileUrl: string; syncedAt?: string }
@@ -382,6 +519,7 @@ async function readPopupState() {
     syncStatus,
     postDelayMinutes: delay,
     queue: queueState,
+    safetyLock,
   };
 }
 
@@ -447,6 +585,7 @@ const EXTERNAL_ACTIONS = new Set([
   'set-loop-config',
   'start-queue',
   'stop-queue',
+  'clear-safety-lock',
   'open-fb-groups',
 ]);
 
@@ -469,17 +608,25 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     void serial(heartbeat).catch(() => {});
 
     if (message.action === 'get-sync-status') {
-      const [status, minutes, queueState] = await Promise.all([
+      const [status, minutes, queueState, safetyLock] = await Promise.all([
         getSyncStatusForUser(session.device.userId),
         getPostDelayMinutes(),
         getQueueState(),
+        getSafetyLock(session.device.userId),
       ]);
       return {
         ...status,
         postDelayMinutes: minutes,
         extensionVersion: chrome.runtime.getManifest().version,
         queue: queueState.userId && queueState.userId !== session.device.userId ? null : queueState,
+        safetyLock,
       };
+    }
+
+    if (message.action === 'clear-safety-lock') {
+      await clearSafetyLock(session.device.userId);
+      await notifyWebSyncUpdated();
+      return { cleared: true, safetyLock: null };
     }
 
     if (message.action === 'set-post-delay') {
@@ -494,6 +641,12 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     if (message.action === 'set-loop-config') {
       const qPrev = await getQueueState();
       const loopEnabled = Boolean(message.loopEnabled);
+      if (loopEnabled) {
+        const lock = await getSafetyLock(session.device.userId);
+        if (lock?.locked) {
+          throw Error(`Đang bật khóa an toàn chống spam: ${lock.message}`);
+        }
+      }
       const rawDelay = message.loopDelayMinutes !== undefined ? Number(message.loopDelayMinutes) : qPrev.loopDelayMinutes;
       const loopDelayMinutes =
         Number.isInteger(rawDelay) && rawDelay >= 1 && rawDelay <= 1440 ? rawDelay : qPrev.loopDelayMinutes;
@@ -525,6 +678,12 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
 
     if (message.action === 'start-queue') {
       await recovery;
+      const lock = await getSafetyLock(session.device.userId);
+      if (lock?.locked) {
+        throw Error(
+          `Đang bật khóa an toàn chống spam: ${lock.message} Hãy kiểm tra tài khoản Facebook và bấm "Mở khóa an toàn" trước khi đăng tiếp.`
+        );
+      }
       if (publisher.isBusy()) throw Error('Một lượt đăng đang chạy trên Facebook.');
       if (
         !await chrome.permissions.contains({
@@ -578,6 +737,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
         loopRound: qPrev.taskId === next.taskId && qPrev.loopRound >= 1 ? qPrev.loopRound : 1,
         waitingNextRound: false,
         lastLoopError: null,
+        consecutiveFailures: 0,
       });
       await publisher.start(next.itemId);
       return { started: true, itemId: next.itemId, queue: await getQueueState() };
@@ -757,6 +917,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
       const session = await getSession();
       if (session) {
+        const lock = await getSafetyLock(session.device.userId);
+        if (lock?.locked) {
+          throw Error(
+            `Đang bật khóa an toàn chống spam: ${lock.message} Hãy kiểm tra tài khoản Facebook và bấm "Mở khóa chạy lại" trước.`
+          );
+        }
         const qPrev = await getQueueState();
         const taskId = typeof message.taskId === 'string' ? message.taskId : null;
         await setQueueState({
@@ -769,6 +935,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
           loopRound: qPrev.taskId === taskId ? qPrev.loopRound : 1,
           waitingNextRound: false,
           lastLoopError: null,
+          consecutiveFailures: 0,
         });
       }
       return publisher.start(String(message.itemId));
@@ -873,8 +1040,23 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       return res;
     }
 
+    if (message.action === 'clear-safety-lock') {
+      const session = await getSession();
+      if (session) {
+        await clearSafetyLock(session.device.userId);
+        await notifyWebSyncUpdated();
+      }
+      return { cleared: true };
+    }
+
     if (['pause', 'resume', 'cancel'].includes(message.action)) {
-      if (message.action !== 'resume') {
+      if (message.action === 'resume') {
+        const session = await getSession();
+        const lock = await getSafetyLock(session?.device.userId);
+        if (lock?.locked) {
+          throw Error(`Đang bật khóa an toàn chống spam: ${lock.message} Hãy mở khóa trước khi tiếp tục.`);
+        }
+      } else {
         await clearQueueState();
         await publisher.cancel();
       }

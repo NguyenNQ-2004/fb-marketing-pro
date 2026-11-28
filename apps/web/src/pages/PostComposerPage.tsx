@@ -13,6 +13,7 @@ import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
 import {
+  clearExtensionSafetyLock,
   getExtensionSyncStatus,
   openFacebookGroupsJoins,
   scanGroupsWithMeta,
@@ -658,6 +659,15 @@ export const PostComposerPage: React.FC = () => {
       return;
     }
 
+    if (!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && syncStatus?.safetyLock?.locked) {
+      addToast(
+        'error',
+        'Đang bật khóa an toàn chống spam',
+        `${syncStatus.safetyLock.message} Hãy kiểm tra Facebook và bấm "Tôi đã kiểm tra Facebook — Mở khóa chạy lại" ở khung cảnh báo phía trên trước khi đăng tiếp.`
+      );
+      return;
+    }
+
     // Strictly respect user's draft checkboxes — never silently publish unselected drafts
     const chosenDrafts = draftPosts.filter((d) => selectedDraftIds.includes(d.id));
     if (chosenDrafts.length === 0) {
@@ -957,8 +967,35 @@ export const PostComposerPage: React.FC = () => {
     }
   };
 
+  const handleClearSafetyLock = async () => {
+    if (IS_DEMO_MODE || !currentUser || taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      await clearExtensionSafetyLock(currentUser.id);
+      const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
+      if (nextStatus) setSyncStatus(nextStatus);
+      addToast(
+        'info',
+        'Đã mở khóa an toàn',
+        'Bạn có thể bấm "Tiếp tục đăng" hoặc tạo lượt đăng mới khi Facebook đã ổn định.'
+      );
+    } catch (error) {
+      addToast('error', 'Không mở khóa được extension', (error as Error).message);
+    } finally {
+      setTaskActionBusy(false);
+    }
+  };
+
   const handleResumeLiveTask = async (task: PublishingTask) => {
     if (taskActionBusy) return;
+    if (!IS_DEMO_MODE && task.executionMode === 'MANUAL_GROUP' && syncStatus?.safetyLock?.locked) {
+      addToast(
+        'error',
+        'Không thể tiếp tục khi đang khóa chống spam',
+        `${syncStatus.safetyLock.message} Hãy kiểm tra nick Facebook rồi bấm nút Mở khóa an toàn trước.`
+      );
+      return;
+    }
     setTaskActionBusy(true);
     try {
       if (canResumeTask(task)) {
@@ -1111,6 +1148,40 @@ export const PostComposerPage: React.FC = () => {
             Xem gói dịch vụ
             <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
           </Link>
+        </div>
+      )}
+
+      {/* Emergency Spam / Restriction Safety Lock Alert */}
+      {!IS_DEMO_MODE && syncStatus?.safetyLock?.locked && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-rose-50 border-2 border-rose-400 shadow-xs flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <span className="material-symbols-outlined text-rose-600 text-[22px] mt-0.5 shrink-0">
+              gpp_bad
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-rose-900">
+                ĐÃ DỪNG KHẨN CẤP: Facebook cảnh báo spam / hạn chế đăng bài
+              </p>
+              <p className="text-xs text-rose-800 mt-0.5 break-words">
+                {syncStatus.safetyLock.message}
+              </p>
+              <p className="text-[11px] text-rose-700 mt-1">
+                Toàn bộ hàng chờ, chế độ lặp và các tác vụ đang chạy đã tự động tạm dừng để tránh khóa tài khoản lâu dài. Hãy mở tab Facebook kiểm tra tình trạng nick trước khi mở khóa.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={taskActionBusy}
+            onClick={() => void handleClearSafetyLock()}
+            className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+          >
+            <span className="material-symbols-outlined text-[16px]">lock_open</span>
+            Tôi đã kiểm tra Facebook — Mở khóa chạy lại
+          </button>
         </div>
       )}
 
@@ -1504,7 +1575,7 @@ export const PostComposerPage: React.FC = () => {
             </div>
           )}
 
-          {!IS_DEMO_MODE && liveQueueState?.lastLoopError && (
+          {!IS_DEMO_MODE && !syncStatus?.safetyLock?.locked && liveQueueState?.lastLoopError && (
             <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
               Đã dừng chế độ lặp: {liveQueueState.lastLoopError}
             </div>
