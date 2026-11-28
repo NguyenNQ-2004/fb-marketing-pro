@@ -26,15 +26,12 @@ export async function autoConnect(
     existingTabs.find((candidate) => candidate.active) ??
     existingTabs[0];
 
-  if (!existingTab && silent) {
-    return { paired: false };
+  if (!existingTab) {
+    if (silent) return { paired: false };
+    throw Error('Hãy mở và đăng nhập web FB POST PRO trong Chrome này trước.');
   }
-
-  let createdConnectorTab = !existingTab;
-  let tab =
-    existingTab ??
-    (await chrome.tabs.create({ url: origin + '/extension-connect', active: false }));
-  if (!tab.id) throw Error('Không mở được web để tự kết nối.');
+  const tab = existingTab;
+  if (!tab.id) throw Error('Không tìm thấy tab web FB POST PRO.');
 
   const waitForComplete = async (tabId: number) => {
     const deadline = Date.now() + 30000;
@@ -67,35 +64,16 @@ export async function autoConnect(
     result = await requestWebChallenge(tab.id);
   } catch {
     if (silent) return { paired: false };
-    // A content script is only injected after a page load. If the existing
-    // app tab predates an extension reload, use a fresh hidden connector tab.
-    if (!createdConnectorTab) {
-      tab = await chrome.tabs.create({ url: origin + '/extension-connect', active: false });
-      createdConnectorTab = true;
-      if (!tab.id) throw Error('Không mở được web để tự kết nối.');
-      try {
-        await waitForComplete(tab.id);
-        result = await requestWebChallenge(tab.id);
-      } catch {
-        await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-        throw Error('Hãy đăng nhập web FB POST PRO rồi mở lại extension.');
-      }
-    } else {
-      await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-      throw Error('Hãy đăng nhập web FB POST PRO rồi mở lại extension.');
-    }
+    throw Error('Hãy tải lại tab web FB POST PRO rồi mở lại extension.');
   }
 
   if (!result?.ok) {
     if (silent) {
-      if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
       return { paired: false };
     }
-    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
     throw Error(result?.error ?? 'Chưa đăng nhập web FB POST PRO.');
   }
   if (!/^[A-Za-z0-9_-]{43}$/.test(result.code) || typeof result.userId !== 'string') {
-    if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
     throw Error('Phản hồi kết nối không hợp lệ.');
   }
 
@@ -125,13 +103,11 @@ export async function autoConnect(
           lastPairedDevice: { id: updated.device.id, userId: updated.device.userId },
         });
       }
-      if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
       return { paired: true };
     } catch (err) {
       const stillValidSession = await getSession();
       if (stillValidSession) {
         // Transient network/server failure — preserve session rather than dropping device.
-        if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
         throw err;
       }
       // Server returned 401/revoked: transparently replace superseded device using the fresh code.
@@ -171,11 +147,9 @@ export async function autoConnect(
   });
   const data = await response.json();
   if (!response.ok) {
-    if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
     throw Error(data.error?.message ?? 'Không tự kết nối được. Hãy thử lại.');
   }
   if (data.data?.device?.userId !== result.userId) {
-    if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
     throw Error('Tài khoản kết nối không khớp.');
   }
 
@@ -189,6 +163,5 @@ export async function autoConnect(
     lastPairedDevice: { id: data.data.device.id, userId: result.userId },
   });
   await chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
-  if (createdConnectorTab) await chrome.tabs.remove(tab.id).catch(() => {});
   return { paired: true };
 }

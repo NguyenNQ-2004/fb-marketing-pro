@@ -1,10 +1,10 @@
 import { getSession, saveSession } from '../storage/session';
 import { createBrowserPublisher } from './browserPublisher';
 import { readFacebookGroups } from './groupReader';
-import { readFacebookProfile } from './profileReader';
 import { autoConnect } from './autoConnect';
 import { syncOpenedFacebookProfile } from './autoProfileSync';
 import { getSyncStatusForUser, syncOpenedFacebookGroups } from './autoGroupSync';
+import { readBrowserIdentity } from './browserIdentity';
 
 const WEB_ORIGIN = 'https://fb-marketing-pro.vercel.app';
 const QUEUE_KEY = 'autoQueueState';
@@ -113,6 +113,18 @@ const notifyWebSyncUpdated = async () => {
     )
   );
 };
+
+async function syncCurrentFacebookIdentity() {
+  const profile = await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
+  if (profile) await notifyWebSyncUpdated();
+  return profile;
+}
+
+async function syncAlreadyOpenedGroups() {
+  if (publisher.isBusy()) return;
+  const count = await syncOpenedFacebookGroups((path, method, body) => api(path, method, body));
+  if (count > 0) await notifyWebSyncUpdated();
+}
 
 async function handlePublisherFinished(info: {
   itemId: string;
@@ -345,7 +357,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     }
 
     if (message.action === 'read-profile') {
-      return await readFacebookProfile({ active: false, closeAfterRead: true });
+      return await readBrowserIdentity();
     }
 
     if (message.action === 'resolve-group') {
@@ -356,7 +368,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     let profile: { displayName: string; facebookUid: string | null; profileUrl: string } | null = null;
     if (message.includeProfile) {
       try {
-        profile = await readFacebookProfile({ active: false, closeAfterRead: true });
+        profile = await readBrowserIdentity();
       } catch {
         const saved = await chrome.storage.local.get('autoProfileSnapshot');
         const snap = saved.autoProfileSnapshot as
@@ -382,10 +394,27 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   void chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
-  void serial(() =>
-    autoConnect(heartbeat, () => publisher.cancel(), false, { silent: true })
-  ).catch(() => {});
+  void serial(async () => {
+    await autoConnect(heartbeat, () => publisher.cancel(), false, { silent: true });
+    await syncCurrentFacebookIdentity();
+    await syncAlreadyOpenedGroups();
+  }).catch(() => {});
   void resumeAutoQueueIfDue();
+});
+
+chrome.cookies.onChanged.addListener((change) => {
+  if (change.removed || !['c_user', 'xs'].includes(change.cookie.name) ||
+      !/(^|\.)facebook\.com$/.test(change.cookie.domain)) return;
+  void serial(syncCurrentFacebookIdentity).catch(() => {});
+});
+
+chrome.tabs.onUpdated.addListener((_tabId, change, tab) => {
+  if (change.status !== 'complete' ||
+      !/^https:\/\/www\.facebook\.com\/groups\/joins(?:[/?#]|$)/.test(tab.url ?? '')) return;
+  void serial(async () => {
+    await syncCurrentFacebookIdentity();
+    await syncAlreadyOpenedGroups();
+  }).catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -417,6 +446,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             preferredTabId: sender.tab?.id,
           });
         }
+        await syncCurrentFacebookIdentity();
+        await syncAlreadyOpenedGroups();
       }).catch(() => {});
       respond({ ok: true });
       return false;
@@ -465,11 +496,19 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
   void serial(async () => {
     if (message.action === 'auto-connect') {
-      return await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
+      const result = await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
+      if (result.paired) await syncCurrentFacebookIdentity();
+      return result;
     }
 
     if (message.action === 'scan-groups-now') {
       return await syncFacebookContext({ forceProfile: true, forceGroups: true });
+    }
+
+    if (message.action === 'sync-profile-now') {
+      const profile = await syncOpenedFacebookProfile((path, method, body) => api(path, method, body), { force: true });
+      if (profile) await notifyWebSyncUpdated();
+      return profile;
     }
 
     if (message.action === 'open-fb-groups') {

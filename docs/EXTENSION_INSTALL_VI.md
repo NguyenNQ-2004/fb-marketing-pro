@@ -1,24 +1,9 @@
-# Cài FB POST PRO Companion 1.6.5 — tự kết nối
+# Cài FB POST PRO Companion 1.7.0
 
-1. Nếu đang cài từ `apps/extension/dist` trên máy này, mở `chrome://extensions` và bấm Reload ở FB POST PRO Companion. Chrome có thể yêu cầu cho phép truy cập đúng website FB POST PRO sau cập nhật; hãy chấp nhận nếu muốn dùng kết nối tự động.
-2. Nếu cài từ ZIP, giải nén `FB-POST-PRO-Extension-1.6.5.zip`, bấm Load unpacked và chọn thư mục chứa `manifest.json`. Khi cập nhật, thay file trong thư mục đã cài rồi Reload.
-3. Đăng nhập `https://fb-marketing-pro.vercel.app` trong cùng Chrome profile. Extension tự nhận sự kiện đăng nhập/đăng xuất của web và tự kết nối thầm lặng (thay thế phiên thiết bị cũ trước đó bằng `previousDeviceId` để không sinh nhiều bản ghi trùng).
-4. Bạn cũng có thể mở biểu tượng extension để xem trạng thái ghép nối, tự đọc hồ sơ Facebook đang mở và đồng bộ nhóm bổ sung. Không nhập API hoặc sao chép mã.
-5. Muốn đọc hồ sơ/nhóm Facebook và đăng bài tự động tuần tự, đăng nhập Facebook trong cùng Chrome profile và bấm **Cho phép đọc Facebook** trong popup một lần khi Chrome hỏi quyền. Host media Supabase (`ipafnkgivbqsomylwqzy.supabase.co`) đã được khai báo sẵn trong `manifest.json`.
+1. Giải nén `FB-POST-PRO-Extension-1.7.0.zip`. Mở `chrome://extensions`, bật Chế độ dành cho nhà phát triển, chọn **Tải tiện ích đã giải nén** và trỏ tới thư mục có `manifest.json`. Nếu đang dùng bản cũ, thay các tệp trong thư mục đã cài rồi bấm **Tải lại**.
+2. Đăng nhập `https://fb-marketing-pro.vercel.app` và Facebook trong cùng Chrome profile. Chrome có thể hỏi quyền đọc cookie trên `facebook.com`; cấp quyền một lần để nhận diện tài khoản tự động.
+3. Mở lại web. Extension dùng tab web đang mở để kết nối thiết bị và đọc UID Facebook tại chỗ, không mở tab `/me` hay `/extension-connect`. Hồ sơ hiện trong trang **Tài khoản**. Tên có thể tạm là `Facebook #UID` nếu chưa đọc được tên từ trang cá nhân.
+4. Nhóm đã lưu tải từ server khi mở web. Khi bạn mở **Nhóm của bạn** (`https://www.facebook.com/groups/joins/`), extension đọc các nhóm đang hiển thị và đồng bộ vào đúng hồ sơ Facebook. Facebook có thể chỉ tải một phần danh sách; cuộn trang để nạp thêm và dùng **Quét tiếp nhóm** khi cần. Thao tác quét chủ động có thể mở tab danh sách nhóm.
+5. Tạo tác vụ trên web bằng cách chọn bài, hình ảnh, nhóm và thời gian giãn cách (phút). Khởi chạy từ web hoặc popup. Extension dùng Facebook đang đăng nhập trong Chrome; mỗi Chrome profile chỉ hoạt động với một tài khoản Facebook tại một thời điểm. Sau khi bấm Đăng, kết quả giữ trạng thái **Cần kiểm tra** cho tới khi bạn xác nhận bài trên Facebook.
 
-## Thêm hồ sơ Facebook vào web
-
-Trên web vào Tài khoản → Thêm hồ sơ Facebook → Facebook trình duyệt → Đọc Facebook đang đăng nhập. Hoặc mở Facebook để extension tự đồng bộ hồ sơ lên server; mở lại web vẫn hiển thị danh sách đã lưu. Hồ sơ được lưu dưới dạng MANUAL_PROFILE/UNVERIFIED, chưa phải quyền Meta OAuth hay quyền đăng Fanpage. Không đoán UID nếu URL dùng username.
-
-## Đọc và nhập nhóm
-
-- Danh sách nhóm gắn với từng hồ sơ Facebook đã chọn và chống trùng theo URL/UID ngay trên server và giao diện web.
-- Thêm nhóm: dán link rồi bấm Lấy tên nhóm từ link, hoặc bấm Thêm nhóm để đọc tên trước khi lưu.
-- Lấy nhóm từ Facebook / Quét tiếp: đọc danh sách hiển thị ở mục Nhóm của bạn (`groups/joins`), loại bỏ nhãn nút bấm/thống kê rác, hiển thị tình trạng đồng bộ và nhắc mở trang Nhóm FB cuộn thêm nếu Facebook mới nạp một phần danh sách (không khẳng định đã lấy hết toàn bộ nhóm).
-- Tạo tác vụ đăng Nhóm trên web (chọn nội dung, ảnh, nhóm thuộc hồ sơ đó và đặt giãn cách phút giữa các lần đăng), rồi chạy tuần tự qua Extension (bắt đầu ngay hoặc từ popup). Trạng thái luôn giữ `NEEDS_REVIEW` sau khi bấm Đăng để bạn kiểm tra bài thực tế trên Facebook; không tự ghi `SUCCESS` chỉ vì đã bấm nút Đăng.
-
-## Kết nối tự động, khôi phục và ngắt kết nối
-
-Kết nối dựa trên tài khoản WEB FB POST PRO đang đăng nhập, không thu thập mật khẩu/cookie Facebook. Phiên thiết bị và hàng đợi chạy tuần tự (`autoQueueState`, `postDelayMinutes`) được lưu bền vững để khôi phục nếu extension sleep hoặc trình duyệt khởi động lại, không bắn bù trùng lặp. Khi đăng xuất trên web hoặc bấm Ngắt kết nối thiết bị, phiên thiết bị được thu hồi trên server (chỉ còn lịch sử đối soát ẩn khỏi danh sách thiết bị đang dùng).
-
-ID cố định: `jfpdjcolhdoepjofifnjfhpfmlcdlnhh`. Package không chứa mật khẩu, cookie, JWT hoặc khóa bí mật. Các kiểm thử build/unit được thực hiện tự động; phần thao tác Facebook thật cần kiểm chứng trực tiếp trên Chrome đã đăng nhập Facebook thử nghiệm.
+Extension chỉ đọc giá trị cookie `c_user` để lấy UID và kiểm tra sự tồn tại của `xs` trong Chrome profile hiện tại. Cookie phiên, mật khẩu Facebook và token Facebook không được gửi lên server hoặc lưu vào package. Hồ sơ browser không cấp quyền đăng Fanpage qua Meta OAuth. Nếu đăng xuất Facebook hoặc đổi tài khoản, hãy kiểm tra lại hồ sơ trước khi khởi chạy tác vụ cũ.

@@ -1,6 +1,7 @@
 import { readFacebookGroups } from './groupReader';
 import { getSession } from '../storage/session';
 import type { ProfileSnapshot } from './autoProfileSync';
+import { readBrowserIdentity } from './browserIdentity';
 
 const FACEBOOK_PATTERN = 'https://www.facebook.com/*';
 const COOLDOWN_MS = 30 * 60 * 1000;
@@ -54,8 +55,10 @@ export async function syncOpenedFacebookGroups(
   const session = await getSession();
   if (!session || new Date(session.expiresAt) <= new Date()) return 0;
   if (!await chrome.permissions.contains({ permissions: ['scripting'], origins: [FACEBOOK_PATTERN] })) return 0;
-  const facebookTabs = await chrome.tabs.query({ url: FACEBOOK_PATTERN });
-  if (!facebookTabs.length && !options.force) return 0;
+  // Passive sync observes the list the person already opened. Only an explicit
+  // scan action may create a new Facebook tab.
+  const joinedTabs = await chrome.tabs.query({ url: 'https://www.facebook.com/groups/joins*' });
+  if (!joinedTabs.length && !options.force) return 0;
 
   const userId = session.device.userId;
   const savedLocal = await chrome.storage.local.get('autoProfileSnapshot');
@@ -63,6 +66,12 @@ export async function syncOpenedFacebookGroups(
     options.profile ??
     (savedLocal.autoProfileSnapshot as ProfileSnapshot | undefined);
   const profileForUser = snapshot?.userId === userId ? snapshot : undefined;
+  const currentIdentity = await readBrowserIdentity().catch(() => null);
+  if (!profileForUser?.id || !currentIdentity ||
+      profileForUser.facebookUid !== currentIdentity.facebookUid) {
+    if (options.force) throw Error('Hồ sơ Facebook đang đăng nhập chưa được đồng bộ với web. Hãy thử lại sau khi mở web.');
+    return 0;
+  }
 
   const previous = await getSyncStatusForUser(userId);
   const currentAccountId = profileForUser?.id ?? null;

@@ -98,7 +98,7 @@ function Popup() {
         setError('Cần cho phép đọc Facebook để tự nhận diện hồ sơ, quét nhóm và đăng bài.');
         return;
       }
-      await send({ action: 'scan-groups-now' }).catch(() => {});
+      await send({ action: 'sync-profile-now' });
       await reload();
     } catch (e) {
       setError((e as Error).message);

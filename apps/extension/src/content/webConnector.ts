@@ -40,3 +40,6 @@ window.addEventListener('message', (event) => {
     void chrome.runtime.sendMessage({ action: 'web-session-logout' }).catch(() => {});
   }
 });
+
+// Covers the race where React reports login before document_idle injects us.
+window.postMessage({ type: 'FB_POST_PRO_EXTENSION_READY' }, location.origin);

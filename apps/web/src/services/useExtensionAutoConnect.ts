@@ -19,6 +19,10 @@ export function useExtensionAutoConnect(user: { id: string; displayName: string 
     }
     const listener = (event: MessageEvent) => {
       if (event.source !== window || event.origin !== location.origin) return;
+      if (event.data?.type === 'FB_POST_PRO_EXTENSION_READY') {
+        if (user) window.postMessage({ type: 'FB_POST_PRO_WEB_READY', userId: user.id }, location.origin);
+        return;
+      }
       if (event.data?.type === 'FB_POST_PRO_SYNC_UPDATED') {
         if (user) void apiAppService.reload().catch(() => {});
         return;

@@ -39,7 +39,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
   if (!open) return null;
   const readBrowser = async () => {
     if (!currentUser) return;
-    setBusy(true); setBusyMessage('Đang kiểm tra Facebook đang đăng nhập; tối đa khoảng 20 giây…'); setError(null); setBrowserProfile(null);
+    setBusy(true); setBusyMessage('Đang nhận diện Facebook trong Chrome…'); setError(null); setBrowserProfile(null);
     try { setBrowserProfile(await readProfileFromBrowser(currentUser.id)); }
     catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); setBusyMessage(''); }
@@ -173,8 +173,9 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
               <p className="font-bold text-slate-900">{browserProfile.displayName}</p>
               <a href={browserProfile.profileUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-blue-600">{browserProfile.profileUrl}</a>
               <p className="text-slate-500">{browserProfile.facebookUid ? `Facebook UID: ${browserProfile.facebookUid}` : 'Facebook chưa hiển thị UID số; tool giữ trống.'}</p>
-              <p className="text-slate-500">Xác nhận đây là hồ sơ bạn muốn dùng để đăng nhóm. Đây là thông tin đọc từ trình duyệt, chưa phải xác minh hoặc cấp quyền qua Meta.</p>
-              <button type="button" disabled={busy} onClick={() => void saveBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50">Xác nhận và thêm vào web</button>
+              {accounts.some(a => a.facebookUid === browserProfile.facebookUid && a.status !== 'DISCONNECTED')
+                ? <p className="text-emerald-700">Hồ sơ này đã được lưu trên web. Bạn có thể đóng cửa sổ này.</p>
+                : <button type="button" disabled={busy} onClick={() => void saveBrowser()} className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50">Lưu hồ sơ vào web</button>}
             </div>}
           </div> : tab === 'oauth' ? (
             IS_DEMO_MODE ? (
