@@ -5,6 +5,7 @@ import { publicUser } from '../users/projection.ts';
 import { S3MediaStorage } from './adapters.ts';
 import { FREE_ACCESS_LIMITS } from '@fb-marketing-pro/shared';
 import process from 'node:process';
+import { randomUUID } from 'node:crypto';
 export const isFreeAccess = () => process.env.FREE_ACCESS === 'true';
 export const fail=(code:string,message:string,status=409)=>new ApiError(status,code,message);
 export const json=<T>(value:T):any=>JSON.parse(JSON.stringify(value,(_key,v)=>typeof v==='bigint'?Number(v):v));
@@ -26,12 +27,36 @@ export class CoreService {
     const sub=await activePlan(tx,userId);const scheduledAt=input.scheduledAt?new Date(input.scheduledAt):null;if(scheduledAt&&scheduledAt<=new Date())throw fail('INVALID_SCHEDULE','Schedule must be in the future.',422);if(scheduledAt&&await tx.publishingTask.count({where:{userId,status:'SCHEDULED'}})>=sub.plan.maxScheduledTasks)throw fail('QUOTA_EXCEEDED','Concurrent scheduled-task quota reached.');
     const isPage=input.targetType==='PAGE';if(input.executionMode!==(isPage?'META_PAGE_API':'MANUAL_GROUP'))throw fail('INVALID_MODE','Destination and execution mode do not match.',422);
     if(input.facebookAccountId){const account=await tx.facebookAccount.findFirst({where:{id:input.facebookAccountId,userId}});if(!account||account.status==='DISCONNECTED'||isPage&&(account.status!=='CONNECTED'||account.connectionType!=='META_OAUTH'||!account.credentialEncrypted))throw fail('ACCOUNT_UNAVAILABLE','An authorized account is required.',403);}else if(isPage)throw fail('ACCOUNT_REQUIRED','Choose an authorized Meta account.',422);
-    const pairs=[...new Map(input.pairs.map((p:any)=>[`${p.postId}:${p.groupId??p.pageId}`,p])).values()] as any[];if(!pairs.length)throw fail('NO_DESTINATIONS','Select explicit post/destination pairs.',422);
-    const snapshots=[];for(const pair of pairs){if(Boolean(pair.groupId)===Boolean(pair.pageId)||isPage!==Boolean(pair.pageId))throw fail('INVALID_DESTINATION','Each pair must have one matching destination.',422);const post=await tx.post.findFirst({where:{id:pair.postId,userId},include:{media:{include:{media:true},orderBy:{sortOrder:'asc'}}}});if(!post||!validatePostForPublish(postDTO(post)).valid)throw fail('INVALID_POST','Source post is missing or not publishable.',422);const destination=isPage?await tx.facebookPage.findFirst({where:{id:pair.pageId,userId,archivedAt:null,facebookAccountId:input.facebookAccountId,canPublish:true}}):await tx.facebookGroup.findFirst({where:{id:pair.groupId,userId,archivedAt:null,...(input.facebookAccountId?{OR:[{facebookAccountId:input.facebookAccountId},{facebookAccountId:null}]}:{})}});if(!destination)throw fail('DESTINATION_UNAVAILABLE','Destination is unavailable or not authorized.',403);snapshots.push({post,pair,destination});}
+    const pairs=[...new Map(input.pairs.map((p:any)=>[`${p.postId}:${p.groupId??p.pageId}`,p])).values()] as any[];
+    if(!pairs.length)throw fail('NO_DESTINATIONS','Select explicit post/destination pairs.',422);
+    for(const pair of pairs)if(Boolean(pair.groupId)===Boolean(pair.pageId)||isPage!==Boolean(pair.pageId))throw fail('INVALID_DESTINATION','Each pair must have one matching destination.',422);
+    const posts=await tx.post.findMany({where:{id:{in:[...new Set(pairs.map(p=>p.postId))]},userId},include:{media:{include:{media:true},orderBy:{sortOrder:'asc'}}}});
+    const destinations=isPage
+      ? await tx.facebookPage.findMany({where:{id:{in:[...new Set(pairs.map(p=>p.pageId))]},userId,archivedAt:null,facebookAccountId:input.facebookAccountId,canPublish:true}})
+      : await tx.facebookGroup.findMany({where:{id:{in:[...new Set(pairs.map(p=>p.groupId))]},userId,archivedAt:null,...(input.facebookAccountId?{OR:[{facebookAccountId:input.facebookAccountId},{facebookAccountId:null}]}:{})}});
+    const postsById=new Map(posts.map(post=>[post.id,post]));
+    const destinationsById=new Map(destinations.map(destination=>[destination.id,destination]));
+    const snapshots=pairs.map(pair=>{
+      const post=postsById.get(pair.postId);
+      if(!post||!validatePostForPublish(postDTO(post)).valid)throw fail('INVALID_POST','Source post is missing or not publishable.',422);
+      const destination=destinationsById.get(pair.groupId??pair.pageId);
+      if(!destination)throw fail('DESTINATION_UNAVAILABLE','Destination is unavailable or not authorized.',403);
+      return {post,pair,destination};
+    });
     if(preview)return {pairs:snapshots.map(s=>({postId:s.post.id,groupId:s.pair.groupId??null,pageId:s.pair.pageId??null})),total:snapshots.length};
     const task=await tx.publishingTask.create({data:{userId,targetType:input.targetType,executionMode:input.executionMode,facebookAccountId:input.facebookAccountId??null,scheduledAt,idempotencyKey:input.idempotencyKey,status:scheduledAt?'SCHEDULED':isPage?'QUEUED':'WAITING_CONFIRMATION'}});
-    for(const s of snapshots){const d:any=s.destination;const item=await tx.publishingTaskItem.create({data:{taskId:task.id,userId,sourcePostId:s.post.id,groupId:s.pair.groupId??null,pageId:s.pair.pageId??null,contentSnapshot:s.post.content,linkSnapshot:s.post.linkUrl,destinationNameSnapshot:d.groupName??d.pageName,destinationUrlSnapshot:d.groupUrl??d.pageUrl,status:scheduledAt||isPage?'PENDING':'WAITING_CONFIRMATION'}});await tx.taskItemMedia.createMany({data:s.post.media.map(m=>({taskItemId:item.id,userId,mediaId:m.mediaId,sortOrder:m.sortOrder}))});}
-    await record(tx,userId,'TASK_CREATED','publishing_tasks',task.id);return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id:task.id},include:taskInclude}));
+    const itemStatus=scheduledAt||isPage?'PENDING' as const:'WAITING_CONFIRMATION' as const;
+    const items=snapshots.map(({post,pair,destination})=>({
+      id:randomUUID(),taskId:task.id,userId,sourcePostId:post.id,groupId:pair.groupId??null,pageId:pair.pageId??null,
+      contentSnapshot:post.content,linkSnapshot:post.linkUrl,
+      destinationNameSnapshot:'groupName' in destination?destination.groupName:destination.pageName,
+      destinationUrlSnapshot:'groupUrl' in destination?destination.groupUrl:destination.pageUrl,status:itemStatus,
+    }));
+    await tx.publishingTaskItem.createMany({data:items});
+    const media=snapshots.flatMap(({post},index)=>post.media.map(m=>({taskItemId:items[index].id,userId,mediaId:m.mediaId,sortOrder:m.sortOrder})));
+    if(media.length)await tx.taskItemMedia.createMany({data:media});
+    await record(tx,userId,'TASK_CREATED','publishing_tasks',task.id);
+    return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id:task.id},include:taskInclude}));
   });}
   async taskAction(userId:string,id:string,action:string,input:any={}){return this.transaction(userId,async tx=>{
     await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${id}::uuid AND user_id=${userId}::uuid FOR UPDATE`;const task=await tx.publishingTask.findFirst({where:{id,userId},include:taskInclude});if(!task)throw fail('NOT_FOUND','Task not found.',404);const dto=taskDTO(task);let status=task.status;

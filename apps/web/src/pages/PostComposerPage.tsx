@@ -684,32 +684,28 @@ export const PostComposerPage: React.FC = () => {
       })),
     });
 
-    setConfirmModalOpen(false);
     if (!res.ok) {
-      addToast('error', 'Không thể tạo tác vụ', res.error);
-      return;
+      addToast('error', 'Không thể tạo tác vụ',
+        `${res.error}${res.code === 'NETWORK_ERROR' ? ' Kiểm tra Tổng quan trước khi thử lại; bấm lại trong hộp thoại sẽ dùng cùng mã để tránh tạo trùng.' : ''}`);
+      return false;
     }
 
-    let queueStarted = false;
-    if (!IS_DEMO_MODE && targetType === 'GROUP' && !pendingScheduledIso && autoStartExtension && res.data && currentUser) {
-      const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
-      try {
-        await setExtensionPostDelay(currentUser.id, safeDelay);
-        await startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay);
-        queueStarted = true;
-      } catch {
-        // Task is safely created on server; user can also trigger sequential run from popup
-      }
-    }
-
+    setConfirmModalOpen(false);
     addToast(
       'success',
-      IS_DEMO_MODE ? 'Đã tạo tác vụ mô phỏng' : 'Đã tạo tác vụ đăng bài',
-      queueStarted
-        ? `Tác vụ gồm ${finalPairs.length} mục đã lưu và bắt đầu chạy tuần tự qua Extension (giãn cách ${Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2))} phút).`
-        : `Tác vụ gồm ${finalPairs.length} mục đã được lưu vào Tổng quan & Lịch đăng.`
+      IS_DEMO_MODE ? 'Đã tạo tác vụ mô phỏng' : 'Đã lưu tác vụ đăng bài',
+      `Đã lưu ${finalPairs.length} mục. Xem tiến độ trong Tổng quan & Lịch đăng.`
     );
     navigate('/dashboard');
+
+    if (!IS_DEMO_MODE && targetType === 'GROUP' && !pendingScheduledIso && autoStartExtension && res.data && currentUser) {
+      const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+      void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay)
+        .then(() => addToast('success', 'Extension đã bắt đầu đăng tuần tự', `Khoảng cách giữa các nhóm: ${safeDelay} phút.`))
+        .catch((error) => addToast('warning', 'Tác vụ đã lưu nhưng extension chưa chạy',
+          `${(error as Error).message} Mở popup extension để bắt đầu khi kết nối ổn định.`));
+    }
+    return true;
   };
 
   // Accurate exact pair count across checked drafts (never Cartesian product)

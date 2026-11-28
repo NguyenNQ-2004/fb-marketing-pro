@@ -320,6 +320,38 @@ test('EXT-03: per-profile group sync deduplicates case-insensitively, restores a
   assert.equal(okTask.status, 200);
   const itemId = okTask.body.data.items[0].id as string;
 
+  // Creating many destinations in one request must finish and keep one task per key.
+  const tenGroups = await api(origin, '/api/extension/groups-sync', {
+    deviceToken,
+    body: {
+      facebookAccountId: acc1Id,
+      rows: Array.from({ length: 10 }, (_, index) => ({
+        groupName: `Batch Group ${index + 1}`,
+        groupUrl: `https://www.facebook.com/groups/batch-${randomUUID()}`,
+        groupUid: null,
+      })),
+    },
+  });
+  assert.equal(tenGroups.status, 200);
+  const batchGroups = (await api(origin, `/api/groups?facebookAccountId=${acc1Id}`, {
+    token: user.accessToken,
+  })).body.data.items.filter((group: any) => group.groupName.startsWith('Batch Group '));
+  assert.equal(batchGroups.length, 10);
+  const batchBody = {
+    targetType: 'GROUP',
+    executionMode: 'MANUAL_GROUP',
+    facebookAccountId: acc1Id,
+    scheduledAt: null,
+    idempotencyKey: `task-batch-${randomUUID()}`,
+    pairs: batchGroups.map((group: any) => ({ postId: draft.body.data.id, groupId: group.id })),
+  };
+  const batchTask = await api(origin, '/api/tasks', { token: user.accessToken, body: batchBody });
+  assert.equal(batchTask.status, 200);
+  assert.equal(batchTask.body.data.items.length, 10);
+  const retriedBatchTask = await api(origin, '/api/tasks', { token: user.accessToken, body: batchBody });
+  assert.equal(retriedBatchTask.status, 200);
+  assert.equal(retriedBatchTask.body.data.id, batchTask.body.data.id);
+
   const claim = await api(origin, `/api/extension/items/${itemId}/browser-claim`, {
     deviceToken,
     body: {},

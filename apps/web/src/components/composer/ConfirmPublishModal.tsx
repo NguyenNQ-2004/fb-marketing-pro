@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { IS_DEMO_MODE } from '../../config/demoConfig';
 import type {
   FacebookAccount,
@@ -28,7 +28,7 @@ interface ConfirmPublishModalProps {
   autoStartExtension?: boolean;
   onAutoStartExtensionChange?: (enabled: boolean) => void;
   onClose: () => void;
-  onConfirm: (pairs: PreviewPublishPair[]) => void;
+  onConfirm: (pairs: PreviewPublishPair[]) => Promise<boolean>;
 }
 
 export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
@@ -47,17 +47,27 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
 }) => {
   const [pairs, setPairs] = useState<PreviewPublishPair[]>(initialPairs);
   const [submitting, setSubmitting] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     setPairs(initialPairs);
     setSubmitting(false);
+    setAttempted(false);
+    setSubmitError(false);
+    submittingRef.current = false;
+  }, [open, initialPairs]);
+
+  useEffect(() => {
+    if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !submitting) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, initialPairs, onClose, submitting]);
+  }, [open, onClose, submitting]);
 
   if (!open) return null;
 
@@ -65,10 +75,23 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
     setPairs((prev) => prev.filter((p) => p.pairKey !== pairKey));
   };
 
-  const handleConfirm = () => {
-    if (submitting || pairs.length === 0) return;
+  const handleConfirm = async () => {
+    if (submittingRef.current || pairs.length === 0) return;
+    submittingRef.current = true;
     setSubmitting(true);
-    onConfirm(pairs);
+    setAttempted(true);
+    setSubmitError(false);
+    try {
+      const created = await onConfirm(pairs);
+      if (!created) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    } catch {
+      setSubmitError(true);
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -183,6 +206,8 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
             </div>
           )}
 
+          {submitError && <p role="alert" className="text-xs text-rose-700">Không nhận được phản hồi khi tạo tác vụ. Kiểm tra Tổng quan trước khi thử lại.</p>}
+
           {/* Explicit Pairs List */}
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -226,6 +251,7 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
                     </div>
                     <button
                       type="button"
+                      disabled={attempted}
                       onClick={() => removePair(pair.pairKey)}
                       aria-label={`Gỡ cặp ${pair.destinationName}`}
                       className="text-slate-400 hover:text-rose-600 p-1 rounded-md hover:bg-rose-50"
@@ -255,7 +281,7 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
             className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <span className="material-symbols-outlined text-[16px]">check_circle</span>
-            {submitting ? 'Đang tạo tác vụ...' : `Xác nhận tạo tác vụ (${pairs.length} mục)`}
+            {submitting ? 'Đang lưu tác vụ...' : `Xác nhận tạo tác vụ (${pairs.length} mục)`}
           </button>
         </div>
       </div>
