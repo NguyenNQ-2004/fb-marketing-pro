@@ -479,6 +479,9 @@ async function resumeAutoQueueIfDue() {
   }
 }
 
+const HEARTBEAT_AT_KEY = 'lastHeartbeatAt';
+const HEARTBEAT_MIN_GAP_MS = 180_000;
+
 async function heartbeat() {
   const session = await getSession();
   if (!session) return;
@@ -490,6 +493,14 @@ async function heartbeat() {
     token: data.deviceToken,
     expiresAt: data.expiresAt,
   });
+  await chrome.storage.session.set({ [HEARTBEAT_AT_KEY]: Date.now() }).catch(() => {});
+}
+
+async function heartbeatIfStale(minGapMs = HEARTBEAT_MIN_GAP_MS) {
+  const stored = await chrome.storage.session.get(HEARTBEAT_AT_KEY).catch(() => ({} as any));
+  const lastAt = Number(stored?.[HEARTBEAT_AT_KEY] ?? 0);
+  if (lastAt && Date.now() - lastAt < minGapMs) return;
+  await heartbeat();
 }
 
 async function readPopupState() {
@@ -604,8 +615,8 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     }
 
     const session = await ensureConnectedForWebUser(message.userId, sender.tab?.id);
-    // Keep device fresh without waiting behind long DOM scans.
-    void serial(heartbeat).catch(() => {});
+    // Keep device fresh at most once every 3 minutes without flooding API/DB on 5s-15s UI checks.
+    void serial(() => heartbeatIfStale()).catch(() => {});
 
     if (message.action === 'get-sync-status') {
       const [status, minutes, queueState, safetyLock] = await Promise.all([
@@ -792,12 +803,12 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  void chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
+  void chrome.alarms.create('heartbeat', { periodInMinutes: 3 });
   void resumeAutoQueueIfDue();
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  void chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
+  void chrome.alarms.create('heartbeat', { periodInMinutes: 3 });
   void serial(async () => {
     await autoConnect(heartbeat, () => publisher.cancel(), false, { silent: true });
     await syncCurrentFacebookIdentity();
@@ -1014,7 +1025,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await chrome.storage.local.set({
         lastPairedDevice: { id: result.data.device.id, userId: result.data.device.userId },
       });
-      await chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
+      await chrome.alarms.create('heartbeat', { periodInMinutes: 3 });
+      await chrome.storage.session.set({ [HEARTBEAT_AT_KEY]: Date.now() }).catch(() => {});
       return { paired: true };
     }
 

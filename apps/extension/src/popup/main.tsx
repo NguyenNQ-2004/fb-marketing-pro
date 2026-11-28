@@ -59,7 +59,7 @@ function Popup() {
       .then(() => { if (!disposed) void reload(); })
       .catch((e) => { if (!disposed) setError((e as Error).message); })
       .finally(() => { if (!disposed) setAutoConnecting(false); });
-    const pollTimer = setInterval(() => void reload(), 5000);
+    const pollTimer = setInterval(() => void reload(), 12000);
     return () => {
       disposed = true;
       clearInterval(tickTimer);

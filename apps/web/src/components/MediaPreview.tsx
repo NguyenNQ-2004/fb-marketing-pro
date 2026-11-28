@@ -5,6 +5,34 @@ import { MediaService } from '../services/domainServices';
 import type { MediaAttachment } from '../types/domain';
 
 const IMAGE_CACHE_NAME = 'fb-post-pro-image-v1';
+const inFlightDownloads = new Map<string, Promise<Blob | null>>();
+
+async function downloadAndCacheImageBlob(mediaId: string, cacheKey: string, signedUrl: string): Promise<Blob | null> {
+  const existing = inFlightDownloads.get(mediaId);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const response = await fetch(signedUrl, { credentials: 'omit' });
+      if (!response.ok) return null;
+      try {
+        const cache = await caches.open(IMAGE_CACHE_NAME);
+        await cache.put(cacheKey, response.clone());
+      } catch {
+        // Ignore quota or cache errors and still return blob.
+      }
+      const blob = await response.blob();
+      return blob.size > 0 ? blob : null;
+    } catch {
+      return null;
+    } finally {
+      inFlightDownloads.delete(mediaId);
+    }
+  })();
+
+  inFlightDownloads.set(mediaId, task);
+  return task;
+}
 
 interface MediaPreviewProps {
   media: MediaAttachment;
@@ -77,19 +105,10 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
       }
 
       if (canUseCache) {
-        try {
-          const response = await fetch(signedUrl, { credentials: 'omit' });
-          if (response.ok) {
-            const cache = await caches.open(IMAGE_CACHE_NAME);
-            await cache.put(cacheKey, response.clone()).catch(() => {});
-            const blob = await response.blob();
-            if (blob.size > 0) {
-              finishWithUrl(URL.createObjectURL(blob), true);
-              return;
-            }
-          }
-        } catch {
-          // Fall back cleanly to direct signed URL on CORS or cache error.
+        const blob = await downloadAndCacheImageBlob(media.id, cacheKey, signedUrl);
+        if (blob) {
+          finishWithUrl(URL.createObjectURL(blob), true);
+          return;
         }
       }
 

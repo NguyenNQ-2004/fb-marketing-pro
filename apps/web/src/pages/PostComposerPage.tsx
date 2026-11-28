@@ -226,7 +226,8 @@ export const PostComposerPage: React.FC = () => {
       return;
     }
     let cancelled = false;
-    const refreshStatus = () => {
+    const refreshStatus = (forceVisible = false) => {
+      if (!forceVisible && typeof document !== 'undefined' && document.hidden) return;
       void getExtensionSyncStatus(currentUser.id).then((status) => {
         if (cancelled || !status) return;
         setSyncStatus(status);
@@ -249,11 +250,23 @@ export const PostComposerPage: React.FC = () => {
         }
       });
     };
-    refreshStatus();
-    const poll = window.setInterval(refreshStatus, 5000);
+    refreshStatus(true);
+    const poll = window.setInterval(() => refreshStatus(false), 10000);
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.data?.type === 'FB_POST_PRO_SYNC_UPDATED') {
+        refreshStatus(true);
+      }
+    };
+    const onVisibility = () => {
+      if (!document.hidden) refreshStatus(true);
+    };
+    window.addEventListener('message', onMessage);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
+      window.removeEventListener('message', onMessage);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [currentUser?.id, groups.length, tasks.length, facebookGroupsOpen]);
 

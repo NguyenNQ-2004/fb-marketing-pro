@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FB POST PRO Companion",
-  "version": "1.7.7",
+  "version": "1.7.8",
   "description": "Prepare and submit Facebook group posts through an explicitly authorized browser action, with outcome review.",
   "permissions": [
     "storage",

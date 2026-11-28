@@ -44,6 +44,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     }
     let cancelled = false;
     const probe = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void getExtensionSyncStatus(currentUser.id).then((status) => {
         if (cancelled) return;
         setLiveExtStatus(status);
@@ -51,17 +52,22 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
       });
     };
     probe();
-    const timer = window.setInterval(probe, 30000);
+    const timer = window.setInterval(probe, 60000);
     const onMessage = (event: MessageEvent) => {
       if (event.origin === window.location.origin && event.data?.type === 'FB_POST_PRO_SYNC_UPDATED') {
         probe();
       }
     };
+    const onVisibility = () => {
+      if (!document.hidden) probe();
+    };
     window.addEventListener('message', onMessage);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       window.removeEventListener('message', onMessage);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [currentUser?.id]);
 

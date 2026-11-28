@@ -3,12 +3,13 @@ declare const __LATEST_EXTENSION_VERSION__: string | undefined;
 export const LATEST_EXTENSION_VERSION =
   typeof __LATEST_EXTENSION_VERSION__ === 'string' && __LATEST_EXTENSION_VERSION__.trim()
     ? __LATEST_EXTENSION_VERSION__.trim()
-    : '1.7.7';
+    : '1.7.8';
 
 export const EXTENSION_DOWNLOAD_HREF = '/downloads/companion-latest.zip';
 export const EXTENSION_DOWNLOAD_FILENAME = `FB-POST-PRO-Extension-${LATEST_EXTENSION_VERSION}.zip`;
 
 export const EXTENSION_RELEASE_HIGHLIGHTS = [
+  'Tiết kiệm mạnh băng thông Supabase: throttle heartbeat thiết bị 3 phút/lần, tránh poll nền lặp và nén/cache ảnh đồng bộ.',
   'Tự động DỪNG TOÀN BỘ hàng chờ, tắt lặp và khóa an toàn khi Facebook báo spam hoặc hạn chế để bảo vệ nick.',
   'Cache ảnh/video trên máy theo ID (giảm ~95% lưu lượng Supabase Storage khi đăng lặp nhiều nhóm/vòng).',
   'Bật được chế độ lặp vòng liên tục sau khi hết lượt đến khi bấm Dừng.',

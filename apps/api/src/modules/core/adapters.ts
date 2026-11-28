@@ -10,11 +10,31 @@ function encryptionKey() { const key = Buffer.from(process.env.CREDENTIAL_ENCRYP
 export function encryptCredential(value: unknown) { const iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);const body=Buffer.concat([cipher.update(JSON.stringify(value),'utf8'),cipher.final()]);return ['v1',iv.toString('base64'),cipher.getAuthTag().toString('base64'),body.toString('base64')].join('.'); }
 export function decryptCredential(value: string) { try {const [v,iv,tag,body]=value.split('.');if(v!=='v1')throw Error();const d=createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(iv,'base64'));d.setAuthTag(Buffer.from(tag,'base64'));return JSON.parse(Buffer.concat([d.update(Buffer.from(body,'base64')),d.final()]).toString('utf8')) as {token:string;expiresAt?:number};}catch{throw unavailable('Credential decryption');} }
 export interface MediaStorage { put(key:string,body:Buffer,mime:string):Promise<void>; remove(key:string):Promise<void>; signed(key:string):Promise<string> }
+const SIGNED_URL_TTL_MS = 120_000;
+const SIGNED_URL_MAX_ENTRIES = 500;
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+function signedCacheKey(key: string) {
+  return `${process.env.MEDIA_STORAGE_PROVIDER ?? 's3'}:${process.env.MEDIA_BUCKET ?? process.env.S3_BUCKET ?? ''}:${key}`;
+}
+
 export class S3MediaStorage implements MediaStorage {
   private client(signing=false) { if(!process.env.S3_BUCKET||!process.env.S3_ACCESS_KEY||!process.env.S3_SECRET_KEY)throw unavailable('Private object storage');const endpoint=(signing?process.env.S3_SIGNING_ENDPOINT:undefined)||process.env.S3_ENDPOINT||undefined;if(endpoint&&process.env.NODE_ENV==='production'&&new URL(endpoint).protocol!=='https:')throw unavailable('TLS object storage');return new S3Client({region:process.env.S3_REGION??'us-east-1',endpoint,forcePathStyle:process.env.S3_FORCE_PATH_STYLE==='true',credentials:{accessKeyId:process.env.S3_ACCESS_KEY,secretAccessKey:process.env.S3_SECRET_KEY}}); }
-  async put(key:string,body:Buffer,mime:string){if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().put(key,body,mime);await this.client().send(new PutObjectCommand({Bucket:process.env.S3_BUCKET,Key:key,Body:body,ContentType:mime}));}
-  async remove(key:string){if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().remove(key);await this.client().send(new DeleteObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}));}
-  async signed(key:string){if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().signed(key);return getSignedUrl(this.client(true),new GetObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}),{expiresIn:300});}
+  async put(key:string,body:Buffer,mime:string){signedUrlCache.delete(signedCacheKey(key));if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().put(key,body,mime);await this.client().send(new PutObjectCommand({Bucket:process.env.S3_BUCKET,Key:key,Body:body,ContentType:mime}));}
+  async remove(key:string){signedUrlCache.delete(signedCacheKey(key));if(process.env.MEDIA_STORAGE_PROVIDER==='supabase')return new SupabaseMediaStorage().remove(key);await this.client().send(new DeleteObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}));}
+  async signed(key:string){
+    const cKey=signedCacheKey(key), now=Date.now(), cached=signedUrlCache.get(cKey);
+    if(cached && cached.expiresAt > now) return cached.url;
+    const url=process.env.MEDIA_STORAGE_PROVIDER==='supabase'
+      ? await new SupabaseMediaStorage().signed(key)
+      : await getSignedUrl(this.client(true),new GetObjectCommand({Bucket:process.env.S3_BUCKET,Key:key}),{expiresIn:300});
+    if(signedUrlCache.size>=SIGNED_URL_MAX_ENTRIES){
+      const first=signedUrlCache.keys().next().value;
+      if(first) signedUrlCache.delete(first);
+    }
+    signedUrlCache.set(cKey,{url,expiresAt:now+SIGNED_URL_TTL_MS});
+    return url;
+  }
 }
 export class MetaAdapter {
   constructor(private readonly deadline?: number) {}
