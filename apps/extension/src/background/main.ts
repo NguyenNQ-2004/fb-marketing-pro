@@ -308,6 +308,7 @@ const EXTERNAL_ACTIONS = new Set([
   'resolve-group',
   'scan-groups',
   'read-profile',
+  'sync-profile-now',
   'get-sync-status',
   'set-post-delay',
   'start-queue',
@@ -393,7 +394,13 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     }
 
     if (message.action === 'read-profile') {
-      return await readBrowserIdentity();
+      return await readBrowserIdentity({ openProfileIfMissing: true });
+    }
+
+    if (message.action === 'sync-profile-now') {
+      const profile = await syncOpenedFacebookProfile((path, method, body) => api(path, method, body), { force: true });
+      if (profile) await notifyWebSyncUpdated();
+      return profile;
     }
 
     if (message.action === 'resolve-group') {
@@ -401,14 +408,20 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     }
 
     // scan-groups
-    let profile: { displayName: string; facebookUid: string | null; profileUrl: string } | null = null;
+    let profile: { displayName: string; facebookUid: string | null; profileUrl: string; avatarUrl?: string | null } | null = null;
     if (message.includeProfile) {
       try {
-        profile = await readBrowserIdentity();
+        const synced = await syncOpenedFacebookProfile((path, method, body) => api(path, method, body), { force: true });
+        if (synced) {
+          profile = synced;
+          await notifyWebSyncUpdated();
+        } else {
+          profile = await readBrowserIdentity({ openProfileIfMissing: true });
+        }
       } catch {
         const saved = await chrome.storage.local.get('autoProfileSnapshot');
         const snap = saved.autoProfileSnapshot as
-          | { userId?: string; displayName: string; facebookUid: string | null; profileUrl: string }
+          | { userId?: string; displayName: string; facebookUid: string | null; profileUrl: string; avatarUrl?: string | null }
           | undefined;
         if (snap && snap.userId === session.device.userId) {
           profile = snap;

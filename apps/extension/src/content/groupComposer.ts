@@ -158,7 +158,11 @@
     ) {
       throw Error('AUTH_REQUIRED:Facebook yêu cầu đăng nhập hoặc xác nhận bảo mật.');
     }
-    if (location.origin !== 'https://www.facebook.com' || location.pathname.replace(/\/$/, '') !== run.path) {
+    const normalizedPath = location.pathname.replace(/\/$/, '');
+    if (
+      location.origin !== 'https://www.facebook.com' ||
+      (run.submitted ? !normalizedPath.startsWith(run.path) : normalizedPath !== run.path)
+    ) {
       throw Error('DOM_CHANGED:Trang nhóm Facebook đã chuyển hướng ngoài dự kiến.');
     }
     const alerts = [...document.querySelectorAll('[role=alert]')]
@@ -224,7 +228,8 @@
         (!editorEl || !editorEl.contains(e)) &&
         e.getAttribute('aria-disabled') !== 'true' &&
         !(e instanceof HTMLButtonElement && e.disabled) &&
-        getComputedStyle(e).pointerEvents !== 'none'
+        getComputedStyle(e).pointerEvents !== 'none' &&
+        getComputedStyle(e).cursor !== 'not-allowed'
     );
     if (found.length === 0) return null;
     return found[found.length - 1];
@@ -376,9 +381,11 @@
       input.files = files.files;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
+      // Let React/Comet mount thumbnail previews and upload progressbars before polling.
+      await sleep(700);
 
       const expectedCount = run.files.length;
-      await wait(() => {
+      const attachDone = () => {
         const busy = [...run!.dialog!.querySelectorAll('[role=progressbar],[aria-busy=true]')].some(visible);
         const removeBtns = buttons(
           run!.dialog!,
@@ -394,7 +401,11 @@
             return node.naturalWidth >= 80 && node.naturalHeight >= 80;
           }).length;
         return !busy && (removeBtns >= 1 || previews >= expectedCount) && postButton() ? true : null;
-      }, 60000, 'MEDIA_FAILED:Tải ảnh/video lên hộp soạn bài Facebook thất bại hoặc quá thời gian.');
+      };
+      await wait(attachDone, 60000, 'MEDIA_FAILED:Tải ảnh/video lên hộp soạn bài Facebook thất bại hoặc quá thời gian.');
+      // Confirm uploads stay settled for 1s so multi-file queues don't click Đăng between images.
+      await sleep(1000);
+      await wait(attachDone, 20000, 'MEDIA_FAILED:Ảnh/video vẫn đang tải dở lên Facebook.');
 
       run.files = [];
       return { attached: true };
@@ -406,18 +417,113 @@
       }
       const button = postButton();
       if (!button) throw Error('DOM_CHANGED:Nút Đăng chưa khả dụng hoặc không xác định.');
+
+      const baselineAlerts = new Set(
+        [...document.querySelectorAll('[role=alert],[role=status]')]
+          .filter(visible)
+          .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean)
+      );
+      const firstLine = run.text
+        .split(/\r?\n/)
+        .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+        .find((line) => line.length >= 10);
+      const postSnippet = firstLine ? firstLine.slice(0, 40).toLowerCase() : '';
+
       // Mark before the click: navigation/timeout after this point is uncertain,
       // and this run can never click Post a second time.
       run.submitted = true;
+      const submitStartedAt = Date.now();
       button.scrollIntoView({ block: 'center' });
       button.focus();
+      button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
       button.click();
+
       await wait(
-        () => !run!.dialog!.isConnected || !visible(run!.dialog!) ? true : null,
+        () => (!run!.dialog!.isConnected || !visible(run!.dialog!) ? true : null),
         60000,
         'SUBMISSION_SENT:Facebook chưa đóng khung soạn bài sau khi bấm Đăng; hãy kiểm tra tab trước khi thử lại.'
       );
-      return { submitted: true, composerClosed: true };
+
+      // Wait for Facebook's optimistic modal dismiss to actually finish posting & settling
+      // before browserPublisher considers closing the tab.
+      const dialogClosedAt = Date.now();
+      const maxSettleDeadline = dialogClosedAt + 35000;
+      let keepTabOpen = false;
+      let confirmedAt: number | null = null;
+
+      while (Date.now() < maxSettleDeadline) {
+        guard();
+        const notices = [...document.querySelectorAll('[role=alert],[role=status]')]
+          .filter(visible)
+          .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+          .filter((txt) => txt && !baselineAlerts.has(txt));
+
+        const blockingNotice = notices.find((txt) =>
+          /không thể đăng|đã xảy ra lỗi|không thành công|thử lại sau|tạm thời bị chặn|bị hạn chế|couldn't post|could not post|failed to post|something went wrong|you can't post|try again later/i.test(
+            txt
+          )
+        );
+        if (blockingNotice) {
+          throw Error(`SUBMISSION_SENT:${blockingNotice.slice(0, 300)}`);
+        }
+
+        const overlayBusy = [...document.querySelectorAll('[role=progressbar],[aria-busy=true]')]
+          .filter((el) => visible(el) && !el.closest('[role=article]'))
+          .length > 0;
+        const statusTextBusy = notices.some((txt) =>
+          /đang đăng|đang tải lên|đang gửi|posting|uploading|publishing|sending/i.test(txt)
+        );
+        const busy = overlayBusy || statusTextBusy;
+
+        const hasFollowUpDialog = [...document.querySelectorAll<HTMLElement>('[role=dialog]')].some(
+          (dlg) =>
+            visible(dlg) &&
+            dlg !== run!.dialog &&
+            Boolean(dlg.querySelector('input,textarea,[contenteditable=true],button,[role=button]')) &&
+            !/(bài viết.*đã được đăng|đang chờ phê duyệt|pending approval|post submitted)/i.test(
+              dlg.textContent ?? ''
+            )
+        );
+
+        const confirmationNotice = notices.some((txt) =>
+          /bài viết.*đã được đăng|bài viết.*đang chờ|chờ phê duyệt|đã gửi.*phê duyệt|đã đăng bài|your post.*published|your post is pending|pending approval|post submitted/i.test(
+            txt
+          )
+        );
+        const redirectedToPost =
+          location.pathname.replace(/\/$/, '').length > run.path.length &&
+          /\/(posts|permalink|pending)\b/i.test(location.pathname);
+        const snippetInFeed =
+          Boolean(postSnippet) &&
+          [...document.querySelectorAll('[role=main] [role=article]')].some(
+            (art) => visible(art) && (art.textContent ?? '').toLowerCase().includes(postSnippet)
+          );
+
+        if ((confirmationNotice || redirectedToPost || snippetInFeed) && confirmedAt === null) {
+          confirmedAt = Date.now();
+        }
+
+        const elapsedSinceClick = Date.now() - submitStartedAt;
+        const elapsedSinceClose = Date.now() - dialogClosedAt;
+
+        if (!busy) {
+          if (hasFollowUpDialog && elapsedSinceClose >= 4000) {
+            keepTabOpen = true;
+            break;
+          }
+          if (confirmedAt !== null && Date.now() - confirmedAt >= 3000 && elapsedSinceClick >= 6000) {
+            break;
+          }
+          if (elapsedSinceClick >= 10000 && elapsedSinceClose >= 8000) {
+            break;
+          }
+        }
+        await sleep(400);
+      }
+
+      return { submitted: true, composerClosed: true, settled: !keepTabOpen, keepTabOpen };
     }
 
     throw Error('DOM_CHANGED');

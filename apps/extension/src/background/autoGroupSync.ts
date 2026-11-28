@@ -99,9 +99,15 @@ export async function syncOpenedFacebookGroups(
           ? {
               displayName: profileForUser.displayName,
               facebookUid: profileForUser.facebookUid,
+              avatarUrl: profileForUser.avatarUrl ?? null,
             }
           : null,
-        rows: chunk,
+        rows: chunk.map((g) => ({
+          groupName: g.groupName,
+          groupUrl: g.groupUrl,
+          groupUid: g.groupUid,
+          avatarUrl: g.avatarUrl ?? null,
+        })),
       })) as {
         facebookAccountId?: string | null;
         insertedCount?: number;

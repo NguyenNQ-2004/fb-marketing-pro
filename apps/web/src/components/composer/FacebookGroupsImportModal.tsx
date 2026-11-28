@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../state/AppContext';
+import { AvatarImage } from '../AvatarImage';
 import { openFacebookGroupsJoins, scanGroupsWithMeta, type BrowserFacebookProfile, type FacebookGroupRead } from '../../services/extensionBridge';
 import { findDuplicateGroup, normalizeFacebookGroupUrl } from '../../utils/validation';
 
@@ -70,6 +71,7 @@ export function FacebookGroupsImportModal({
         const createdAcc = await createManualProfile({
           displayName: scannedProfile.displayName,
           facebookUid: scannedProfile.facebookUid,
+          avatarUrl: scannedProfile.avatarUrl ?? null,
         });
         if (createdAcc.ok && createdAcc.data) {
           effectiveAccountId = createdAcc.data.id;
@@ -80,6 +82,7 @@ export function FacebookGroupsImportModal({
         const result = await importGroups(
           chosen.slice(start, start + 25).map((g) => ({
             ...g,
+            avatarUrl: g.avatarUrl ?? null,
             facebookAccountId: effectiveAccountId,
             memberCount: null,
             requiresApproval: null,
@@ -110,10 +113,18 @@ export function FacebookGroupsImportModal({
       <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-bold">Lấy &amp; quét tiếp nhóm từ Facebook</h3>
-          {matchedAccount && (
-            <p className="text-[11px] text-blue-700 mt-0.5">
-              Lưu vào hồ sơ: <strong>{matchedAccount.displayName}</strong>
-            </p>
+          {(matchedAccount || scannedProfile) && (
+            <div className="flex items-center gap-2 mt-1">
+              <AvatarImage
+                src={scannedProfile?.avatarUrl ?? matchedAccount?.avatarUrl}
+                alt={scannedProfile?.displayName ?? matchedAccount?.displayName ?? 'Facebook'}
+                className="w-5 h-5 rounded-full object-cover border border-slate-200 shrink-0"
+                fallback={null}
+              />
+              <p className="text-[11px] text-blue-700">
+                Lưu vào hồ sơ: <strong>{matchedAccount?.displayName ?? scannedProfile?.displayName}</strong>
+              </p>
+            </div>
           )}
         </div>
         <button type="button" disabled={busy} onClick={onClose} className="text-slate-400 hover:text-slate-700 text-xs">Đóng</button>
@@ -130,7 +141,7 @@ export function FacebookGroupsImportModal({
       {scanned && <>
         <p className="text-xs text-slate-600">Đọc được <strong>{rows.length}</strong> nhóm trong khung hình hiện tại ({rows.length - candidates.length} nhóm đã có trong tool, <strong>{candidates.length}</strong> nhóm mới). Kết quả này chưa chắc là toàn bộ nhóm của bạn nếu Facebook chưa tải hết.</p>
         <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy || !candidates.length} checked={candidates.length > 0 && candidates.every(g => selected.has(g.groupUrl))} onChange={event => setSelected(event.target.checked ? new Set(candidates.map(g => g.groupUrl)) : new Set())}/>Chọn tất cả nhóm mới ({candidates.length})</label>
-        <div className="max-h-64 overflow-auto space-y-2 border border-slate-200 rounded-lg p-3">{candidates.length === 0 ? <p className="text-xs text-slate-500">Không có nhóm mới nào trong lượt quét này. Hãy cuộn thêm trên Facebook rồi bấm Quét tiếp.</p> : candidates.map(g => <label key={g.groupUrl} className="flex gap-2 text-xs"><input type="checkbox" disabled={busy} checked={selected.has(g.groupUrl)} onChange={event => setSelected(prev => { const next = new Set(prev); if (event.target.checked) next.add(g.groupUrl); else next.delete(g.groupUrl); return next; })}/><span><strong>{g.groupName}</strong><span className="block break-all text-slate-500">{g.groupUrl}</span></span></label>)}</div>
+        <div className="max-h-64 overflow-auto space-y-2 border border-slate-200 rounded-lg p-3">{candidates.length === 0 ? <p className="text-xs text-slate-500">Không có nhóm mới nào trong lượt quét này. Hãy cuộn thêm trên Facebook rồi bấm Quét tiếp.</p> : candidates.map(g => <label key={g.groupUrl} className="flex items-center gap-2.5 text-xs"><input type="checkbox" disabled={busy} checked={selected.has(g.groupUrl)} onChange={event => setSelected(prev => { const next = new Set(prev); if (event.target.checked) next.add(g.groupUrl); else next.delete(g.groupUrl); return next; })}/><AvatarImage src={g.avatarUrl} alt={g.groupName} className="w-7 h-7 rounded-md object-cover border border-slate-200 shrink-0" fallback={<span className="w-7 h-7 rounded-md bg-slate-100 text-slate-400 inline-flex items-center justify-center shrink-0"><span className="material-symbols-outlined text-[15px]">groups</span></span>} /><span className="min-w-0 flex-1"><strong className="block truncate">{g.groupName}</strong><span className="block truncate text-slate-500">{g.groupUrl}</span></span></label>)}</div>
       </>}
       <div className="flex justify-end gap-3 text-xs"><button type="button" disabled={busy} onClick={onClose}>Đóng</button><button type="button" disabled={busy || !candidates.some(g => selected.has(g.groupUrl))} onClick={() => void save()} className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">Lưu nhóm đã chọn</button></div>
     </div>

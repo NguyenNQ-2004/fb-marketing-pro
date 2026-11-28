@@ -17,23 +17,28 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
   router.use(async(req,_res,next)=>{const token=req.headers.authorization?.match(/^Device ([A-Za-z0-9_-]{43})$/)?.[1];if(!token)throw fail('DEVICE_UNAUTHENTICATED','Device authentication is required.',401);const d=await db.extensionDevice.findUnique({where:{deviceTokenHash:tokenHash(token)},include:{user:true}});if(!d||d.revokedAt||d.tokenExpiresAt<=new Date()||d.user.status!=='ACTIVE')throw fail('DEVICE_REVOKED','Device is expired or revoked.',401);(req as any).device=d;next();});
   router.use(browserRoutes(db));
   router.post('/heartbeat',async(req,res)=>{const device=(req as any).device;const token=opaqueToken();const updated=await db.extensionDevice.updateMany({where:{id:device.id,revokedAt:null,deviceTokenHash:device.deviceTokenHash,tokenExpiresAt:{gt:new Date()}},data:{lastSeenAt:new Date(),deviceTokenHash:tokenHash(token)}});if(updated.count!==1)throw fail('DEVICE_SESSION_CHANGED','Device session changed; pair again.',401);send(res,{deviceToken:token,expiresAt:device.tokenExpiresAt});});
-  router.post('/profile-sync',async(req,res)=>{const d=(req as any).device;const input=validate(z.object({displayName:z.string().trim().min(1).max(500),facebookUid:z.string().regex(/^\d+$/).nullable()}).strict(),req.body);const account=await core.transaction(d.userId,async tx=>{const sub=await activePlan(tx,d.userId);const existing=input.facebookUid?await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:input.facebookUid,status:{not:'DISCONNECTED'}}}):await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:null,displayName:input.displayName,connectionType:'MANUAL_PROFILE',status:{not:'DISCONNECTED'}},orderBy:{createdAt:'asc'}});if(existing){const updated=await tx.facebookAccount.update({where:{id:existing.id},data:{displayName:/^Facebook #\d+$/.test(input.displayName)?existing.displayName:input.displayName,lastConnectedAt:new Date()}});await record(tx,d.userId,'BROWSER_PROFILE_SYNCED','facebook_accounts',updated.id);return updated;}if(await tx.facebookAccount.count({where:{userId:d.userId,status:{not:'DISCONNECTED'}}})>=sub.plan.maxFacebookAccounts)throw fail('QUOTA_EXCEEDED','Account quota reached.');const created=await tx.facebookAccount.create({data:{userId:d.userId,displayName:input.displayName,facebookUid:input.facebookUid,connectionType:'MANUAL_PROFILE',status:'UNVERIFIED',lastConnectedAt:new Date()}});await record(tx,d.userId,'BROWSER_PROFILE_SYNCED','facebook_accounts',created.id);return created;});send(res,{id:account.id,displayName:account.displayName,facebookUid:account.facebookUid,status:account.status,lastConnectedAt:account.lastConnectedAt});});
+  const imageUrl=z.string().url().max(2048).refine(v=>/^https?:/.test(v));
+  router.post('/profile-sync',async(req,res)=>{const d=(req as any).device;const input=validate(z.object({displayName:z.string().trim().min(1).max(500),facebookUid:z.string().regex(/^\d+$/).nullable(),avatarUrl:imageUrl.nullable().optional()}).strict(),req.body);const account=await core.transaction(d.userId,async tx=>{const sub=await activePlan(tx,d.userId);const existing=input.facebookUid?await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:input.facebookUid,status:{not:'DISCONNECTED'}}}):await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:null,displayName:input.displayName,connectionType:'MANUAL_PROFILE',status:{not:'DISCONNECTED'}},orderBy:{createdAt:'asc'}});if(existing){const updated=await tx.facebookAccount.update({where:{id:existing.id},data:{displayName:/^Facebook #\d+$/.test(input.displayName)?existing.displayName:input.displayName,...(input.avatarUrl?{avatarUrl:input.avatarUrl}:{}),lastConnectedAt:new Date()}});await record(tx,d.userId,'BROWSER_PROFILE_SYNCED','facebook_accounts',updated.id);return updated;}if(await tx.facebookAccount.count({where:{userId:d.userId,status:{not:'DISCONNECTED'}}})>=sub.plan.maxFacebookAccounts)throw fail('QUOTA_EXCEEDED','Account quota reached.');const created=await tx.facebookAccount.create({data:{userId:d.userId,displayName:input.displayName,facebookUid:input.facebookUid,avatarUrl:input.avatarUrl??null,connectionType:'MANUAL_PROFILE',status:'UNVERIFIED',lastConnectedAt:new Date()}});await record(tx,d.userId,'BROWSER_PROFILE_SYNCED','facebook_accounts',created.id);return created;});send(res,{id:account.id,displayName:account.displayName,facebookUid:account.facebookUid,avatarUrl:account.avatarUrl,status:account.status,lastConnectedAt:account.lastConnectedAt});});
   router.post('/groups-sync',async(req,res)=>{
     const d=(req as any).device;
     const input=validate(z.object({
       facebookAccountId:z.uuid().nullable().optional(),
-      profile:z.object({displayName:z.string().trim().min(1).max(500),facebookUid:z.string().regex(/^\d+$/).nullable()}).strict().optional(),
-      rows:z.array(z.object({groupName:z.string().trim().min(1).max(500),groupUrl:z.string().url().max(2048),groupUid:z.string().regex(/^\d+$/).nullable()}).strict()).min(1).max(2000),
+      profile:z.object({displayName:z.string().trim().min(1).max(500),facebookUid:z.string().regex(/^\d+$/).nullable(),avatarUrl:imageUrl.nullable().optional()}).strict().nullable().optional(),
+      rows:z.array(z.object({groupName:z.string().trim().min(1).max(500),groupUrl:z.string().url().max(2048),groupUid:z.string().regex(/^\d+$/).nullable(),avatarUrl:imageUrl.nullable().optional()}).strict()).min(1).max(2000),
     }).strict(),req.body);
-    const deduped=new Map<string,{groupName:string;groupUrl:string;groupUid:string|null}>();
+    const deduped=new Map<string,{groupName:string;groupUrl:string;groupUid:string|null;avatarUrl:string|null}>();
     let invalidOrDupCount=0;
     for(const row of input.rows){
       const groupUrl=normalizeFacebookGroupUrl(row.groupUrl);
       if(!groupUrl){invalidOrDupCount++;continue;}
       const groupUid=row.groupUid?.trim()||(groupUrl.match(/\/groups\/(\d+)$/)?.[1]??null);
       const key=groupUrl.toLowerCase();
-      if(!deduped.has(key))deduped.set(key,{groupName:row.groupName.trim(),groupUrl,groupUid});
-      else invalidOrDupCount++;
+      if(!deduped.has(key))deduped.set(key,{groupName:row.groupName.trim(),groupUrl,groupUid,avatarUrl:row.avatarUrl??null});
+      else{
+        const prev=deduped.get(key)!;
+        if(!prev.avatarUrl&&row.avatarUrl)prev.avatarUrl=row.avatarUrl;
+        invalidOrDupCount++;
+      }
     }
     const summary=await core.transaction(d.userId,async tx=>{
       const sub=await activePlan(tx,d.userId);
@@ -47,9 +52,16 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
         const existingAcc=input.profile.facebookUid
           ?await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:input.profile.facebookUid,status:{not:'DISCONNECTED'}}})
           :await tx.facebookAccount.findFirst({where:{userId:d.userId,facebookUid:null,displayName:input.profile.displayName,connectionType:'MANUAL_PROFILE',status:{not:'DISCONNECTED'}},orderBy:{createdAt:'asc'}});
-        if(existingAcc)targetAccountId=existingAcc.id;
+        if(existingAcc){
+          targetAccountId=existingAcc.id;
+          const nextName=/^Facebook #\d+$/.test(input.profile.displayName)?existingAcc.displayName:input.profile.displayName;
+          const nextAvatar=input.profile.avatarUrl??existingAcc.avatarUrl;
+          if(nextName!==existingAcc.displayName||nextAvatar!==existingAcc.avatarUrl){
+            await tx.facebookAccount.update({where:{id:existingAcc.id},data:{displayName:nextName,avatarUrl:nextAvatar}});
+          }
+        }
         else if(await tx.facebookAccount.count({where:{userId:d.userId,status:{not:'DISCONNECTED'}}})<sub.plan.maxFacebookAccounts){
-          const createdAcc=await tx.facebookAccount.create({data:{userId:d.userId,displayName:input.profile.displayName,facebookUid:input.profile.facebookUid,connectionType:'MANUAL_PROFILE',status:'UNVERIFIED',lastConnectedAt:new Date()}});
+          const createdAcc=await tx.facebookAccount.create({data:{userId:d.userId,displayName:input.profile.displayName,facebookUid:input.profile.facebookUid,avatarUrl:input.profile.avatarUrl??null,connectionType:'MANUAL_PROFILE',status:'UNVERIFIED',lastConnectedAt:new Date()}});
           targetAccountId=createdAcc.id;
         }
       }
@@ -58,24 +70,24 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
       const byUrl=new Map(existing.map(g=>[g.groupUrl.toLowerCase(),g]));
       const byUid=new Map(existing.filter(g=>g.groupUid).map(g=>[g.groupUid!,g]));
       let insertedCount=0,updatedCount=0,skippedCount=invalidOrDupCount;
-      const toCreate:{userId:string;facebookAccountId:string|null;groupName:string;groupUrl:string;groupUid:string|null}[]=[];
+      const toCreate:{userId:string;facebookAccountId:string|null;groupName:string;groupUrl:string;groupUid:string|null;avatarUrl:string|null}[]=[];
       for(const row of deduped.values()){
         const hit=byUrl.get(row.groupUrl.toLowerCase())??(row.groupUid?byUid.get(row.groupUid):undefined);
         if(hit){
           if(hit.archivedAt){
             if(remaining>0){
-              await tx.facebookGroup.update({where:{id:hit.id},data:{archivedAt:null,groupName:row.groupName,groupUrl:row.groupUrl,groupUid:row.groupUid??hit.groupUid}});
+              await tx.facebookGroup.update({where:{id:hit.id},data:{archivedAt:null,groupName:row.groupName,groupUrl:row.groupUrl,groupUid:row.groupUid??hit.groupUid,avatarUrl:row.avatarUrl??hit.avatarUrl}});
               remaining--;insertedCount++;
             }else skippedCount++;
-          }else if(hit.groupName!==row.groupName||(row.groupUid&&!hit.groupUid)){
-            await tx.facebookGroup.update({where:{id:hit.id},data:{groupName:row.groupName,groupUid:row.groupUid??hit.groupUid}});
+          }else if(hit.groupName!==row.groupName||(row.groupUid&&!hit.groupUid)||(row.avatarUrl&&row.avatarUrl!==hit.avatarUrl)){
+            await tx.facebookGroup.update({where:{id:hit.id},data:{groupName:row.groupName,groupUid:row.groupUid??hit.groupUid,...(row.avatarUrl?{avatarUrl:row.avatarUrl}:{})}});
             updatedCount++;
           }else skippedCount++;
           continue;
         }
         if(remaining>0){
           remaining--;
-          toCreate.push({userId:d.userId,facebookAccountId:targetAccountId,groupName:row.groupName,groupUrl:row.groupUrl,groupUid:row.groupUid});
+          toCreate.push({userId:d.userId,facebookAccountId:targetAccountId,groupName:row.groupName,groupUrl:row.groupUrl,groupUid:row.groupUid,avatarUrl:row.avatarUrl});
         }else skippedCount++;
       }
       if(toCreate.length){

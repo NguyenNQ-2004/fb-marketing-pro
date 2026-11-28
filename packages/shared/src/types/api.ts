@@ -58,6 +58,7 @@ export interface UpsertGroupRequest {
   groupName: string;
   groupUrl: string;
   groupUid?: string | null;
+  avatarUrl?: string | null;
   memberCount?: number | null;
   requiresApproval?: boolean | null;
   notes?: string | null;

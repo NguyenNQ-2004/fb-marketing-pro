@@ -1,6 +1,11 @@
 import { normalizeFacebookGroupUrl } from '@fb-marketing-pro/shared';
 
-export type ReadGroup = { groupName: string; groupUrl: string; groupUid: string | null };
+export type ReadGroup = {
+  groupName: string;
+  groupUrl: string;
+  groupUid: string | null;
+  avatarUrl: string | null;
+};
 const reserved = new Set(['feed', 'joins', 'discover', 'create', 'notifications', 'search', 'you']);
 
 export async function readFacebookGroups(
@@ -75,10 +80,55 @@ export async function readFacebookGroups(
           }
         };
 
-        const makeGroup = (groupUrl: string, groupName: string) => ({
+        const getImgUrl = (node: Element): string => {
+          if (node instanceof HTMLImageElement) return node.currentSrc || node.src || '';
+          return (
+            node.getAttribute('xlink:href') ||
+            node.getAttribute('href') ||
+            ((node as unknown as { href?: { baseVal?: string } }).href?.baseVal ?? '')
+          );
+        };
+
+        const cleanThumbUrl = (raw: string): string | null => {
+          const s = raw.trim();
+          if (!s.startsWith('https://') || s.length > 2048) return null;
+          if (!/(scontent|fbcdn\.net)/i.test(s) || /(rsrc\.php|emoji\.php|\/images\/emoji)/i.test(s)) {
+            return null;
+          }
+          return s;
+        };
+
+        const pickThumb = (container: Element, maxTop?: number): string | null => {
+          const candidates = [...container.querySelectorAll('img, svg image')]
+            .filter(visible)
+            .map((node) => {
+              const src = cleanThumbUrl(getImgUrl(node));
+              const rect = node.getBoundingClientRect();
+              return { src, rect };
+            })
+            .filter(
+              ({ src, rect }) =>
+                Boolean(src) &&
+                rect.width >= 24 &&
+                rect.height >= 24 &&
+                (maxTop === undefined || (rect.top >= -120 && rect.top <= maxTop))
+            )
+            .sort((a, b) => {
+              const ratioA = Math.max(a.rect.width, a.rect.height) / Math.max(1, Math.min(a.rect.width, a.rect.height));
+              const ratioB = Math.max(b.rect.width, b.rect.height) / Math.max(1, Math.min(b.rect.width, b.rect.height));
+              const squareA = Number(ratioA <= 1.5 && a.rect.width <= 260);
+              const squareB = Number(ratioB <= 1.5 && b.rect.width <= 260);
+              if (squareA !== squareB) return squareB - squareA;
+              return b.rect.width * b.rect.height - a.rect.width * a.rect.height;
+            });
+          return candidates[0]?.src ?? null;
+        };
+
+        const makeGroup = (groupUrl: string, groupName: string, avatarUrl: string | null = null) => ({
           groupName,
           groupUrl,
           groupUid: groupUrl.match(/\/groups\/(\d+)$/)?.[1] ?? null,
+          avatarUrl,
         });
 
         guard();
@@ -86,15 +136,34 @@ export async function readFacebookGroups(
           for (let attempt = 0; attempt < 20; attempt++) {
             guard();
             const groupUrl = normalize(location.href.split('?')[0].split('#')[0]);
+            const main = document.querySelector('[role=main]');
             const h1Names = [...new Set([...document.querySelectorAll('[role=main] h1')].filter(visible).map((n) => clean(n.textContent ?? '')).filter((n) => !isJunkName(n)))];
             const headingNames = h1Names.length > 0 ? h1Names : [...new Set([...document.querySelectorAll('[role=main] [role=heading][aria-level="1"]')].filter(visible).map((n) => clean(n.textContent ?? '')).filter((n) => !isJunkName(n)))];
             if (groupUrl && headingNames.length === 1) {
-              return { groups: [makeGroup(groupUrl, headingNames[0])], complete: false };
+              const avatarUrl = main ? pickThumb(main, 650) : null;
+              return { groups: [makeGroup(groupUrl, headingNames[0], avatarUrl)], complete: false };
             }
             await new Promise((resolve) => setTimeout(resolve, 500));
           }
           throw Error('Không đọc được tên nhóm rõ ràng. Kiểm tra quyền xem nhóm trong tab Facebook rồi thử lại.');
         }
+
+        const findCardThumb = (anchor: HTMLAnchorElement, groupUrl: string, main: Element): string | null => {
+          const targetKey = groupUrl.toLowerCase();
+          let node: HTMLElement | null = anchor;
+          let fallbackThumb: string | null = null;
+          for (let depth = 0; node && node !== main && depth < 6; depth++, node = node.parentElement) {
+            const urls = new Set(
+              [...node.querySelectorAll<HTMLAnchorElement>('a[href]')]
+                .map((a) => normalize(a.href)?.toLowerCase())
+                .filter((u): u is string => Boolean(u))
+            );
+            if (urls.size > 1 || (urls.size === 1 && !urls.has(targetKey))) break;
+            const thumb = pickThumb(node);
+            if (thumb) fallbackThumb = thumb;
+          }
+          return fallbackThumb;
+        };
 
         const found = new Map<string, { group: ReturnType<typeof makeGroup>; quality: number }>();
         let idle = 0;
@@ -110,6 +179,10 @@ export async function readFacebookGroups(
             if (!visible(anchor)) continue;
             const groupUrl = normalize(anchor.href);
             if (!groupUrl) continue;
+
+            const key = groupUrl.toLowerCase();
+            const existingEntry = found.get(key);
+            const cardThumb = findCardThumb(anchor, groupUrl, main);
 
             const headingText = clean(anchor.querySelector('h2,h3,[role=heading],strong')?.textContent ?? '');
             const lineText = anchor.innerText
@@ -131,11 +204,17 @@ export async function readFacebookGroups(
               quality = 1;
             }
 
-            if (!groupName) continue;
-            const key = groupUrl.toLowerCase();
-            const existingEntry = found.get(key);
+            if (!groupName) {
+              if (existingEntry && cardThumb && !existingEntry.group.avatarUrl) {
+                existingEntry.group.avatarUrl = cardThumb;
+              }
+              continue;
+            }
+            const mergedAvatar = cardThumb ?? existingEntry?.group.avatarUrl ?? null;
             if (!existingEntry || quality > existingEntry.quality) {
-              found.set(key, { group: makeGroup(groupUrl, groupName), quality });
+              found.set(key, { group: makeGroup(groupUrl, groupName, mergedAvatar), quality });
+            } else if (mergedAvatar && !existingEntry.group.avatarUrl) {
+              existingEntry.group.avatarUrl = mergedAvatar;
             }
             if (found.size >= 2000) break;
           }
@@ -165,12 +244,22 @@ export async function readFacebookGroups(
       const cleanUrl = normalizeFacebookGroupUrl(row.groupUrl);
       if (!cleanUrl || !row.groupName?.trim()) continue;
       const key = cleanUrl.toLowerCase();
-      if (!dedup.has(key)) {
+      const rawAvatar =
+        typeof row.avatarUrl === 'string' &&
+        row.avatarUrl.startsWith('https://') &&
+        row.avatarUrl.length <= 2048
+          ? row.avatarUrl
+          : null;
+      const existingGroup = dedup.get(key);
+      if (!existingGroup) {
         dedup.set(key, {
           groupName: row.groupName.trim(),
           groupUrl: cleanUrl,
           groupUid: cleanUrl.match(/\/groups\/(\d+)$/)?.[1] ?? null,
+          avatarUrl: rawAvatar,
         });
+      } else if (rawAvatar && !existingGroup.avatarUrl) {
+        existingGroup.avatarUrl = rawAvatar;
       }
     }
     return { groups: [...dedup.values()], complete: Boolean(rawResult.complete) };

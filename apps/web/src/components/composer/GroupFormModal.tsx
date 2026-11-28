@@ -24,6 +24,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
   const [groupName, setGroupName] = useState('');
   const [groupUrl, setGroupUrl] = useState('');
   const [groupUid, setGroupUid] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [memberCount, setMemberCount] = useState('');
   const [requiresApproval, setRequiresApproval] = useState<'unknown' | 'yes' | 'no'>('unknown');
   const [notes, setNotes] = useState('');
@@ -38,6 +39,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       setGroupName(editingGroup.groupName);
       setGroupUrl(editingGroup.groupUrl);
       setGroupUid(editingGroup.groupUid ?? '');
+      setAvatarUrl(editingGroup.avatarUrl ?? null);
       setMemberCount(editingGroup.memberCount !== null ? String(editingGroup.memberCount) : '');
       setRequiresApproval(
         editingGroup.requiresApproval === null
@@ -52,6 +54,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       setGroupName('');
       setGroupUrl('');
       setGroupUid('');
+      setAvatarUrl(null);
       setMemberCount('');
       setRequiresApproval('unknown');
       setNotes('');
@@ -74,7 +77,10 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
     if (!currentUser) throw Error('Hãy đăng nhập tài khoản web trước.');
     const [group] = await readGroupsFromBrowser(currentUser.id, 'resolve-group', groupUrl);
     if (!group) throw Error('Không đọc được tên nhóm.');
-    setGroupName(group.groupName); setGroupUrl(group.groupUrl); setGroupUid(group.groupUid ?? '');
+    setGroupName(group.groupName);
+    setGroupUrl(group.groupUrl);
+    setGroupUid(group.groupUid ?? '');
+    if (group.avatarUrl) setAvatarUrl(group.avatarUrl);
     return group;
   };
 
@@ -110,6 +116,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
         groupName: detected?.groupName ?? groupName.trim(),
         groupUrl: detected?.groupUrl ?? normalized,
         groupUid: detected?.groupUid ?? (groupUid.trim() || detectedUid || null),
+        avatarUrl: detected?.avatarUrl ?? avatarUrl ?? null,
         memberCount: parsedMembers,
         requiresApproval:
           requiresApproval === 'unknown' ? null : requiresApproval === 'yes',

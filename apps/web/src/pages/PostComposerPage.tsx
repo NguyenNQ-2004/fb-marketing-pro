@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { AvatarImage } from '../components/AvatarImage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { MediaPreview } from '../components/MediaPreview';
 import { TaskDrawer } from '../components/TaskDrawer';
@@ -68,6 +69,7 @@ export const PostComposerPage: React.FC = () => {
   const {
     currentUser,
     workspaceLoaded,
+    retryConnection,
     accounts,
     pages,
     groups,
@@ -509,22 +511,62 @@ export const PostComposerPage: React.FC = () => {
           groupName: g.groupName,
           groupUrl: g.groupUrl,
           groupUid: g.groupUid,
+          avatarUrl: g.avatarUrl ?? null,
           memberCount: null,
           requiresApproval: null,
           notes: null,
           facebookAccountId: targetAccountId,
         }));
+
+      let updatedAvatarCount = 0;
+      const toRefresh = unique
+        .map((g) => ({
+          scanned: g,
+          existing: findDuplicateGroup(groups, g.groupUrl, g.groupUid, undefined, targetAccountId),
+        }))
+        .filter(
+          (pair): pair is { scanned: typeof unique[number]; existing: FacebookGroup } =>
+            Boolean(
+              pair.existing &&
+                pair.scanned.avatarUrl &&
+                pair.existing.avatarUrl !== pair.scanned.avatarUrl
+            )
+        );
+      for (const { scanned, existing } of toRefresh.slice(0, 40)) {
+        const up = await updateGroup(existing.id, {
+          facebookAccountId: existing.facebookAccountId ?? targetAccountId,
+          groupName: scanned.groupName || existing.groupName,
+          groupUrl: existing.groupUrl,
+          groupUid: scanned.groupUid ?? existing.groupUid,
+          avatarUrl: scanned.avatarUrl ?? existing.avatarUrl,
+          memberCount: existing.memberCount,
+          requiresApproval: existing.requiresApproval,
+          notes: existing.notes,
+        });
+        if (up.ok) updatedAvatarCount++;
+      }
+
       if (newRows.length > 0) {
         const res = await importGroups(newRows);
         if (res.ok && res.data) {
           addToast(
             'success',
             `Đã đồng bộ thêm ${res.data.inserted.length} nhóm từ Facebook`,
-            data.complete ? undefined : 'Facebook mới tải một phần nhóm; có thể cuộn trang Nhóm FB và bấm Quét tiếp.'
+            updatedAvatarCount > 0
+              ? `Đã cập nhật thêm ảnh đại diện cho ${updatedAvatarCount} nhóm cũ.`
+              : data.complete
+              ? undefined
+              : 'Facebook mới tải một phần nhóm; có thể cuộn trang Nhóm FB và bấm Quét tiếp.'
           );
         } else if (!res.ok) {
           addToast('error', 'Không lưu được nhóm vừa quét', res.error);
         }
+      } else if (updatedAvatarCount > 0) {
+        addToast(
+          'success',
+          `Đã cập nhật ảnh đại diện cho ${updatedAvatarCount} nhóm`,
+          `Quét ${unique.length} nhóm đang hiển thị trên Facebook.`
+        );
       } else {
         addToast(
           'info',
@@ -532,6 +574,7 @@ export const PostComposerPage: React.FC = () => {
           'Nếu danh sách còn thiếu, hãy mở trang Nhóm FB và cuộn xuống cuối rồi bấm Quét tiếp.'
         );
       }
+      await retryConnection().catch(() => {});
       const nextStatus = await getExtensionSyncStatus(currentUser.id);
       if (nextStatus) setSyncStatus(nextStatus);
     } catch (e) {
@@ -952,19 +995,33 @@ export const PostComposerPage: React.FC = () => {
             <label htmlFor="account-select" className="block text-[11px] font-semibold text-slate-500 mb-1">
               Hồ sơ Facebook thực hiện
             </label>
-            <select
-              id="account-select"
-              value={selectedAccountId}
-              onChange={(e) => handleAccountChange(e.target.value)}
-              className="h-9 min-w-[230px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-            >
-              {accounts.length === 0 && <option value="">Chưa có hồ sơ Facebook nào</option>}
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.displayName} ({acc.connectionType === 'META_OAUTH' ? 'Meta OAuth' : 'Thủ công'} — {acc.status})
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              {selectedAccount && (
+                <AvatarImage
+                  src={selectedAccount.avatarUrl}
+                  alt={selectedAccount.displayName}
+                  className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                  fallback={
+                    <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-700 font-bold text-xs flex items-center justify-center border border-slate-200 shrink-0">
+                      {selectedAccount.displayName.slice(0, 2).toUpperCase()}
+                    </div>
+                  }
+                />
+              )}
+              <select
+                id="account-select"
+                value={selectedAccountId}
+                onChange={(e) => handleAccountChange(e.target.value)}
+                className="h-9 min-w-[230px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+              >
+                {accounts.length === 0 && <option value="">Chưa có hồ sơ Facebook nào</option>}
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.displayName} ({acc.connectionType === 'META_OAUTH' ? 'Meta OAuth' : 'Thủ công'} — {acc.status})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
@@ -1897,6 +1954,16 @@ export const PostComposerPage: React.FC = () => {
                           onChange={() => handleToggleGroup(group.id)}
                           aria-label={`Chọn nhóm ${group.groupName}`}
                           className="mt-1 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                        <AvatarImage
+                          src={group.avatarUrl}
+                          alt={group.groupName}
+                          className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0 mt-0.5"
+                          fallback={
+                            <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-400 flex items-center justify-center border border-slate-200 shrink-0 mt-0.5">
+                              <span className="material-symbols-outlined text-[18px]">groups</span>
+                            </div>
+                          }
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">

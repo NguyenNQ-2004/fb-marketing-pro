@@ -193,17 +193,24 @@ export function createBrowserPublisher(
         outcome: 'SUBMITTED',
         reason: 'SUBMISSION_SENT',
       });
-      // Only close the tab created for this attempt, after Facebook closes its
-      // composer and the server records the result. Leave uncertain attempts open.
-      try {
-        const currentTab = await chrome.tabs.get(tab.id);
-        const current = new URL(currentTab.url ?? '');
-        const target = new URL(payload.url);
-        if (current.origin === target.origin && current.pathname.replace(/\/$/, '') === target.pathname.replace(/\/$/, '')) {
-          await chrome.tabs.remove(tab.id);
+      // Only close the tab created for this attempt after post-submit network & UI settle
+      // cleanly without a follow-up prompt. Leave uncertain or interactive tabs open.
+      if (submitted.settled !== false && !submitted.keepTabOpen) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          const currentTab = await chrome.tabs.get(tab.id);
+          const current = new URL(currentTab.url ?? '');
+          const target = new URL(payload.url);
+          const targetBasePath = target.pathname.replace(/\/$/, '');
+          if (
+            current.origin === target.origin &&
+            current.pathname.replace(/\/$/, '').startsWith(targetBasePath)
+          ) {
+            await chrome.tabs.remove(tab.id);
+          }
+        } catch {
+          // The user may have closed or navigated the tab first.
         }
-      } catch {
-        // The user may have closed or navigated the tab first.
       }
     } catch (error) {
       if (active) {

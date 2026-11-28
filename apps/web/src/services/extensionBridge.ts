@@ -1,6 +1,6 @@
 import { normalizeFacebookGroupUrl } from '../utils/validation';
-export type FacebookGroupRead = { groupName: string; groupUrl: string; groupUid: string | null };
-export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string };
+export type FacebookGroupRead = { groupName: string; groupUrl: string; groupUid: string | null; avatarUrl?: string | null };
+export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string; avatarUrl?: string | null };
 export type ExtensionSyncStatus = {
   syncedAt: string | null;
   readCount: number;
@@ -19,6 +19,7 @@ type BridgeAction =
   | 'resolve-group'
   | 'scan-groups'
   | 'read-profile'
+  | 'sync-profile-now'
   | 'get-sync-status'
   | 'set-post-delay'
   | 'start-queue'
@@ -28,7 +29,8 @@ type BridgeAction =
 const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'scan-groups': 90000,
   'resolve-group': 35000,
-  'read-profile': 10000,
+  'read-profile': 35000,
+  'sync-profile-now': 35000,
   'get-sync-status': 10000,
   'set-post-delay': 10000,
   'start-queue': 15000,
@@ -41,17 +43,24 @@ async function extensionRequest(userId: string, action: BridgeAction, payload: R
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.1, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.7.4, mở extension để tự kết nối và cho phép đọc Facebook trước.');
   const data = await new Promise<any>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra phiên Facebook trong Chrome rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
     try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.1, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.7.4, bấm Reload rồi mở extension để tự kết nối.')); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }
   });
   return data;
+}
+
+function cleanAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('https://') || trimmed.length > 2048) return null;
+  return trimmed;
 }
 
 export async function readProfileFromBrowser(userId: string): Promise<BrowserFacebookProfile> {
@@ -60,7 +69,23 @@ export async function readProfileFromBrowser(userId: string): Promise<BrowserFac
   const url = new URL(data.profileUrl);
   if (url.origin !== 'https://www.facebook.com' || url.username || url.password || url.hash || !(url.pathname === '/profile.php' && /^\d+$/.test(url.searchParams.get('id') ?? '') || /^\/[^/]+$/.test(url.pathname) && !url.search)) throw Error('Link hồ sơ không hợp lệ.');
   if (data.facebookUid !== null && (typeof data.facebookUid !== 'string' || !/^\d+$/.test(data.facebookUid))) throw Error('Facebook UID không hợp lệ.');
-  return { displayName: data.displayName.trim(), profileUrl: url.href, facebookUid: data.facebookUid };
+  return {
+    displayName: data.displayName.trim(),
+    profileUrl: url.href,
+    facebookUid: data.facebookUid,
+    avatarUrl: cleanAvatarUrl(data.avatarUrl),
+  };
+}
+
+export async function syncProfileWithExtension(userId: string): Promise<BrowserFacebookProfile | null> {
+  const data = await extensionRequest(userId, 'sync-profile-now');
+  if (!data || typeof data.displayName !== 'string') return null;
+  return {
+    displayName: data.displayName.trim(),
+    profileUrl: typeof data.profileUrl === 'string' ? data.profileUrl : '',
+    facebookUid: typeof data.facebookUid === 'string' ? data.facebookUid : null,
+    avatarUrl: cleanAvatarUrl(data.avatarUrl),
+  };
 }
 
 function parseGroupRows(data: any): FacebookGroupRead[] {
@@ -68,7 +93,12 @@ function parseGroupRows(data: any): FacebookGroupRead[] {
   return data.groups.map((row: any) => {
     const groupUrl = typeof row.groupUrl === 'string' ? normalizeFacebookGroupUrl(row.groupUrl) : null;
     if (!groupUrl || typeof row.groupName !== 'string' || !row.groupName.trim() || row.groupName.length > 500) throw Error('Extension trả về thông tin nhóm không hợp lệ.');
-    return { groupName: row.groupName.trim(), groupUrl, groupUid: groupUrl.match(/\/groups\/(\d+)$/)?.[1] ?? null };
+    return {
+      groupName: row.groupName.trim(),
+      groupUrl,
+      groupUid: groupUrl.match(/\/groups\/(\d+)$/)?.[1] ?? null,
+      avatarUrl: cleanAvatarUrl(row.avatarUrl),
+    };
   });
 }
 
@@ -82,7 +112,10 @@ export async function scanGroupsWithMeta(userId: string): Promise<{ groups: Face
   return {
     groups: parseGroupRows(data),
     complete: Boolean(data?.complete),
-    profile: data?.profile && typeof data.profile.displayName === 'string' ? data.profile : null,
+    profile:
+      data?.profile && typeof data.profile.displayName === 'string'
+        ? { ...data.profile, avatarUrl: cleanAvatarUrl(data.profile.avatarUrl) }
+        : null,
   };
 }
 

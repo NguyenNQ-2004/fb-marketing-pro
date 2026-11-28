@@ -209,7 +209,19 @@ function Popup() {
             </div>
 
             {state.device?.webDisplayName && <p style={{ margin: 0 }}>Tài khoản web: <strong>{state.device.webDisplayName}</strong></p>}
-            {state.browserProfile && <p style={{ margin: 0 }}>Facebook tự nhận diện: <strong>{state.browserProfile.displayName}</strong></p>}
+            {state.browserProfile && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {state.browserProfile.avatarUrl && (
+                  <img
+                    src={state.browserProfile.avatarUrl}
+                    alt={state.browserProfile.displayName}
+                    referrerPolicy="no-referrer"
+                    style={{ width: 24, height: 24, borderRadius: '9999px', objectFit: 'cover' }}
+                  />
+                )}
+                <p style={{ margin: 0 }}>Facebook tự nhận diện: <strong>{state.browserProfile.displayName}</strong></p>
+              </div>
+            )}
 
             {!fbPermissionGranted && (
               <section className="notice">

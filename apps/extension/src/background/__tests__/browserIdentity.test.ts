@@ -45,3 +45,27 @@ test('reads the name only from a tab with the same UID', async () => {
   mockBrowser('123456789', 'private-session', [{ id: 8, url: 'https://www.facebook.com/profile.php?id=123456789' }], 'Current person');
   assert.equal((await readBrowserIdentity()).displayName, 'Current person');
 });
+
+test('reads displayName and valid fbcdn avatarUrl when present on own tab', async () => {
+  const avatar = 'https://scontent.fhan2-1.fna.fbcdn.net/v/t39.30808-1/avatar.jpg';
+  (globalThis as any).chrome = {
+    cookies: {
+      get: async ({ name: cookieName }: { name: string }) =>
+        cookieName === 'c_user' ? { value: '123456789' } : { value: 'private-session' },
+    },
+    tabs: {
+      query: async () => [{ id: 8, url: 'https://www.facebook.com/profile.php?id=123456789' }],
+      create: async () => { throw Error('Should use open tab'); },
+    },
+    scripting: {
+      executeScript: async () => [{ result: { displayName: 'Lý Hường', avatarUrl: avatar } }],
+    },
+  };
+  const result = await readBrowserIdentity();
+  assert.deepEqual(result, {
+    displayName: 'Lý Hường',
+    facebookUid: '123456789',
+    profileUrl: 'https://www.facebook.com/profile.php?id=123456789',
+    avatarUrl: avatar,
+  });
+});

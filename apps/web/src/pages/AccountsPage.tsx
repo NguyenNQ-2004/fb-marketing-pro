@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AvatarImage } from '../components/AvatarImage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConnectAccountModal } from '../components/ConnectAccountModal';
 import { ExtensionGuideModal } from '../components/ExtensionGuideModal';
 import { IS_DEMO_MODE, IS_DEV_OR_DEMO } from '../config/demoConfig';
+import { syncProfileWithExtension } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
 import type {
   DeviceConnectionStatus,
@@ -47,10 +49,12 @@ const DEVICE_STATUS_STYLE: Record<
 
 export const AccountsPage: React.FC = () => {
   const {
+    currentUser,
     accounts,
     pages,
     devices,
     usageSummary,
+    retryConnection,
     refreshAccountStatus,
     disconnectAccount,
     syncPages,
@@ -63,6 +67,7 @@ export const AccountsPage: React.FC = () => {
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<FacebookAccount | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ExtensionDevice | null>(null);
+  const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
 
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   // Retain revoked records on the server for audit purposes, but keep the
@@ -72,6 +77,30 @@ export const AccountsPage: React.FC = () => {
   );
 
   const handleRefreshAccount = async (acc: FacebookAccount) => {
+    if (!IS_DEMO_MODE && acc.connectionType === 'MANUAL_PROFILE' && currentUser) {
+      setSyncingAccountId(acc.id);
+      try {
+        const synced = await syncProfileWithExtension(currentUser.id);
+        await retryConnection();
+        addToast(
+          synced ? 'success' : 'info',
+          synced ? `Đã cập nhật hồ sơ: ${synced.displayName}` : 'Chưa thấy thay đổi từ Facebook',
+          synced?.avatarUrl
+            ? 'Đã đồng bộ tên và ảnh đại diện từ trình duyệt Chrome.'
+            : 'Hãy đảm bảo đã đăng nhập Facebook và cấp quyền đọc Facebook trong extension.'
+        );
+      } catch (error) {
+        addToast(
+          'warning',
+          'Chưa đồng bộ được tên & ảnh từ Extension',
+          error instanceof Error ? error.message : 'Kiểm tra kết nối extension rồi thử lại.'
+        );
+      } finally {
+        setSyncingAccountId(null);
+      }
+      return;
+    }
+
     const res = await refreshAccountStatus(acc.id);
     if (!res.ok || !res.data) {
       addToast('error', 'Không thể kiểm tra trạng thái', res.error);
@@ -171,9 +200,16 @@ export const AccountsPage: React.FC = () => {
                   className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
                 >
                   <div className="flex items-start gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center shrink-0">
-                      {acc.displayName.slice(0, 2).toUpperCase()}
-                    </div>
+                    <AvatarImage
+                      src={acc.avatarUrl}
+                      alt={acc.displayName}
+                      className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
+                      fallback={
+                        <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center shrink-0">
+                          {acc.displayName.slice(0, 2).toUpperCase()}
+                        </div>
+                      }
+                    />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm font-bold text-slate-900">{acc.displayName}</p>
@@ -205,10 +241,15 @@ export const AccountsPage: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      disabled={syncingAccountId === acc.id}
                       onClick={() => handleRefreshAccount(acc)}
-                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold"
                     >
-                      Kiểm tra trạng thái
+                      {syncingAccountId === acc.id
+                        ? 'Đang cập nhật...'
+                        : !IS_DEMO_MODE && acc.connectionType === 'MANUAL_PROFILE'
+                        ? 'Cập nhật tên & ảnh FB'
+                        : 'Kiểm tra trạng thái'}
                     </button>
                     {acc.connectionType === 'META_OAUTH' && acc.status === 'CONNECTED' && (
                       <button

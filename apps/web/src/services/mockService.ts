@@ -756,7 +756,7 @@ export class MockAppService
       groupUid: resolvedUid,
       groupName,
       groupUrl: normalizedUrl,
-      avatarUrl: null,
+      avatarUrl: req.avatarUrl?.trim() || null,
       memberCount:
         req.memberCount !== undefined && req.memberCount !== null && req.memberCount >= 0
           ? Math.floor(req.memberCount)
@@ -808,6 +808,7 @@ export class MockAppService
       groupName,
       groupUrl: normalizedUrl,
       groupUid: resolvedUid,
+      avatarUrl: req.avatarUrl !== undefined ? (req.avatarUrl?.trim() || null) : existing.avatarUrl,
       memberCount:
         req.memberCount !== undefined && req.memberCount !== null && req.memberCount >= 0
           ? Math.floor(req.memberCount)
