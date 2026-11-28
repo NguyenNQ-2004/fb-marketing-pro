@@ -22,7 +22,7 @@ import {
 } from '../utils/taskStatus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaPreview } from './MediaPreview';
-import { stopExtensionTaskQueue } from '../services/extensionBridge';
+import { startExtensionTaskQueue, stopExtensionTaskQueue } from '../services/extensionBridge';
 
 interface TaskDrawerProps {
   taskId: string | null;
@@ -286,6 +286,9 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
               <button
                 type="button"
                 onClick={async () => {
+                  if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+                    await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+                  }
                   const res = await pauseTask(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể tạm dừng', res.error);
@@ -325,6 +328,19 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                   const res = await resumeTask(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể tiếp tục tác vụ', res.error);
+                    return;
+                  }
+                  if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP' && !task.scheduledAt) {
+                    try {
+                      await startExtensionTaskQueue(currentUser.id, task.id);
+                      addToast('success', 'Đã tiếp tục tác vụ', 'Extension đang chạy tiếp các mục còn lại.');
+                    } catch (error) {
+                      addToast(
+                        'warning',
+                        'Đã mở lại tác vụ nhưng extension chưa chạy',
+                        `${(error as Error).message} Mở popup extension khi sẵn sàng.`
+                      );
+                    }
                     return;
                   }
                   addToast('success', 'Đã tiếp tục tác vụ');
@@ -667,6 +683,9 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
         confirmLabel="Xác nhận hủy tác vụ"
         onCancel={() => setConfirmCancelOpen(false)}
         onConfirm={async () => {
+          if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+            await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+          }
           const res = await cancelTask(task.id);
           setConfirmCancelOpen(false);
           if (!res.ok) {

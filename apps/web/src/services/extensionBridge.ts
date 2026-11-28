@@ -99,8 +99,8 @@ export async function setExtensionPostDelay(userId: string, minutes: number): Pr
   await extensionRequest(userId, 'set-post-delay', { minutes });
 }
 
-export async function startExtensionTaskQueue(userId: string, taskId: string, minutes: number): Promise<void> {
-  await extensionRequest(userId, 'start-queue', { taskId, minutes });
+export async function startExtensionTaskQueue(userId: string, taskId: string, minutes?: number): Promise<void> {
+  await extensionRequest(userId, 'start-queue', minutes !== undefined ? { taskId, minutes } : { taskId });
 }
 
 export async function stopExtensionTaskQueue(userId: string): Promise<void> {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { MediaPreview } from '../components/MediaPreview';
+import { TaskDrawer } from '../components/TaskDrawer';
 import { CollectionModal } from '../components/composer/CollectionModal';
 import {
   ConfirmPublishModal,
@@ -16,6 +17,7 @@ import {
   scanGroupsWithMeta,
   setExtensionPostDelay,
   startExtensionTaskQueue,
+  stopExtensionTaskQueue,
   type ExtensionSyncStatus,
 } from '../services/extensionBridge';
 import { demoMediaStorage } from '../services/mediaStorage';
@@ -27,8 +29,17 @@ import type {
   GroupCollection,
   MediaAttachment,
   Post,
+  PublishingTask,
   TaskTargetType,
 } from '../types/domain';
+import {
+  TASK_ITEM_STATUS_META,
+  TASK_STATUS_META,
+  canCancelTask,
+  canPauseTask,
+  canResumeTask,
+  getTaskProgress,
+} from '../utils/taskStatus';
 import { exportGroupsToCsv } from '../utils/csv';
 import {
   formatVietnamDateTime,
@@ -64,6 +75,7 @@ export const PostComposerPage: React.FC = () => {
     collectionItems,
     draftPosts,
     savedPosts,
+    tasks,
     usageSummary,
     addToast,
     updateDraftSlot,
@@ -78,6 +90,10 @@ export const PostComposerPage: React.FC = () => {
     renameCollection,
     deleteCollection,
     createTask,
+    pauseTask,
+    resumeTask,
+    cancelTask,
+    retryFailedItems,
   } = useApp();
 
   // Separate editing slot vs explicitly selected drafts for publishing
@@ -124,6 +140,13 @@ export const PostComposerPage: React.FC = () => {
   const [pendingPairs, setPendingPairs] = useState<PreviewPublishPair[]>([]);
   const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState<string>('');
   const [pendingScheduledIso, setPendingScheduledIso] = useState<string | null>(null);
+
+  // Inline immediate-publish controller state (kept on /post instead of leaving to /dashboard)
+  const [liveTaskId, setLiveTaskId] = useState<string | null>(null);
+  const [dismissedTaskId, setDismissedTaskId] = useState<string | null>(null);
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [taskActionBusy, setTaskActionBusy] = useState(false);
+  const [cancellingLiveTaskOpen, setCancellingLiveTaskOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -692,21 +715,176 @@ export const PostComposerPage: React.FC = () => {
     }
 
     setConfirmModalOpen(false);
+    if (pendingScheduledIso) {
+      addToast(
+        'success',
+        IS_DEMO_MODE ? 'Đã lên lịch tác vụ mô phỏng' : 'Đã lên lịch tác vụ đăng bài',
+        `Đã lưu ${finalPairs.length} mục vào lịch chờ. Xem trong Tổng quan & Lịch.`
+      );
+      navigate('/dashboard');
+      return true;
+    }
+
+    if (res.data) {
+      setLiveTaskId(res.data.id);
+      setDismissedTaskId(null);
+    }
     addToast(
       'success',
-      IS_DEMO_MODE ? 'Đã tạo tác vụ mô phỏng' : 'Đã lưu tác vụ đăng bài',
-      `Đã lưu ${finalPairs.length} mục. Xem tiến độ trong Tổng quan & Lịch đăng.`
+      IS_DEMO_MODE ? 'Đã tạo lượt đăng mô phỏng' : 'Đã tạo lượt đăng ngay',
+      `Đã lưu ${finalPairs.length} mục. Theo dõi, tạm dừng hoặc tiếp tục ngay tại đây.`
     );
-    navigate('/dashboard');
 
-    if (!IS_DEMO_MODE && targetType === 'GROUP' && !pendingScheduledIso && autoStartExtension && res.data && currentUser) {
+    if (!IS_DEMO_MODE && targetType === 'GROUP' && autoStartExtension && res.data && currentUser) {
       const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
       void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay)
         .then(() => addToast('success', 'Extension đã bắt đầu đăng tuần tự', `Khoảng cách giữa các nhóm: ${safeDelay} phút.`))
         .catch((error) => addToast('warning', 'Tác vụ đã lưu nhưng extension chưa chạy',
-          `${(error as Error).message} Mở popup extension để bắt đầu khi kết nối ổn định.`));
+          `${(error as Error).message} Bấm "Tiếp tục đăng" bên dưới hoặc mở popup extension khi kết nối ổn định.`));
     }
     return true;
+  };
+
+  const liveImmediateTask: PublishingTask | null = useMemo(() => {
+    if (liveTaskId && liveTaskId !== dismissedTaskId) {
+      const explicit = tasks.find((t) => t.id === liveTaskId);
+      if (explicit) return explicit;
+    }
+    return (
+      tasks.find(
+        (t) =>
+          !t.scheduledAt &&
+          t.id !== dismissedTaskId &&
+          ['RUNNING', 'QUEUED', 'WAITING_CONFIRMATION', 'PAUSED'].includes(t.status)
+      ) ?? null
+    );
+  }, [tasks, liveTaskId, dismissedTaskId]);
+
+  const liveTaskProgress = useMemo(
+    () => (liveImmediateTask ? getTaskProgress(liveImmediateTask.items) : null),
+    [liveImmediateTask]
+  );
+
+  const liveTaskHasQueueWork = useMemo(
+    () =>
+      Boolean(
+        liveImmediateTask?.items.some((item) =>
+          ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)
+        )
+      ),
+    [liveImmediateTask]
+  );
+
+  const liveTaskIsProcessing = useMemo(
+    () => Boolean(liveImmediateTask?.items.some((item) => item.status === 'PROCESSING')),
+    [liveImmediateTask]
+  );
+
+  const handlePauseLiveTask = async (task: PublishingTask) => {
+    if (taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+        await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+      }
+      const res = await pauseTask(task.id);
+      if (!res.ok) {
+        addToast('error', 'Không thể tạm dừng lượt đăng', res.error);
+        return;
+      }
+      addToast(
+        'info',
+        'Đã tạm dừng lượt đăng ngay',
+        'Các nhóm còn lại sẽ chờ. Bấm "Tiếp tục đăng" để chạy tiếp bất kỳ lúc nào.'
+      );
+    } finally {
+      setTaskActionBusy(false);
+    }
+  };
+
+  const handleResumeLiveTask = async (task: PublishingTask) => {
+    if (taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      if (canResumeTask(task)) {
+        const res = await resumeTask(task.id);
+        if (!res.ok) {
+          addToast('error', 'Không thể tiếp tục lượt đăng', res.error);
+          return;
+        }
+      }
+      if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+        const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+        await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
+        try {
+          await startExtensionTaskQueue(currentUser.id, task.id, safeDelay);
+          addToast(
+            'success',
+            'Đã tiếp tục đăng tuần tự',
+            `Extension đang xử lý các nhóm còn lại (giãn cách ${safeDelay} phút).`
+          );
+        } catch (error) {
+          addToast(
+            'warning',
+            'Hàng chờ đã mở lại nhưng extension chưa chạy',
+            `${(error as Error).message} Bấm "Tiếp tục đăng" hoặc mở popup extension khi sẵn sàng.`
+          );
+        }
+      } else {
+        addToast('success', 'Đã tiếp tục lượt đăng');
+      }
+    } finally {
+      setTaskActionBusy(false);
+    }
+  };
+
+  const handleRetryFailedLiveTask = async (task: PublishingTask) => {
+    if (taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      const res = await retryFailedItems(task.id);
+      if (!res.ok) {
+        addToast('error', 'Không thể thử lại các mục lỗi', res.error);
+        return;
+      }
+      if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+        const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+        await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
+        try {
+          await startExtensionTaskQueue(currentUser.id, task.id, safeDelay);
+          addToast('success', 'Đã đưa các mục lỗi vào hàng chờ và chạy lại');
+        } catch (error) {
+          addToast(
+            'warning',
+            'Đã đưa các mục lỗi vào hàng chờ thử lại',
+            `${(error as Error).message} Bấm "Tiếp tục đăng" khi extension sẵn sàng.`
+          );
+        }
+      } else {
+        addToast('success', 'Đã đưa các mục thất bại vào hàng chờ thử lại');
+      }
+    } finally {
+      setTaskActionBusy(false);
+    }
+  };
+
+  const handleConfirmCancelLiveTask = async () => {
+    if (!liveImmediateTask || taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      if (!IS_DEMO_MODE && currentUser && liveImmediateTask.executionMode === 'MANUAL_GROUP') {
+        await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+      }
+      const res = await cancelTask(liveImmediateTask.id);
+      if (!res.ok) {
+        addToast('error', 'Không thể hủy lượt đăng', res.error);
+        return;
+      }
+      addToast('info', 'Đã hủy lượt đăng');
+      setCancellingLiveTaskOpen(false);
+    } finally {
+      setTaskActionBusy(false);
+    }
   };
 
   // Accurate exact pair count across checked drafts (never Cartesian product)
@@ -909,6 +1087,178 @@ export const PostComposerPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Live Immediate Publish Control Card */}
+      {liveImmediateTask && liveTaskProgress && (
+        <section
+          aria-label="Điều khiển lượt đăng ngay"
+          className="bg-white rounded-xl border border-blue-200/90 shadow-xs p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${TASK_STATUS_META[liveImmediateTask.status].dotClass}`}
+                />
+                <h2 className="text-xs font-bold text-slate-900">Lượt đăng ngay hiện tại</h2>
+                <span
+                  className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${TASK_STATUS_META[liveImmediateTask.status].badgeClass}`}
+                >
+                  {TASK_STATUS_META[liveImmediateTask.status].label}
+                </span>
+                <span className="text-xs font-semibold text-slate-700">
+                  {liveTaskProgress.completed}/{liveTaskProgress.total} đã xong ({liveTaskProgress.progressPercent}%)
+                </span>
+                {liveTaskProgress.processing > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] font-semibold">
+                    Đang đăng: {liveTaskProgress.processing}
+                  </span>
+                )}
+                {liveTaskProgress.pending > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
+                    Chờ chạy: {liveTaskProgress.pending}
+                  </span>
+                )}
+                {liveTaskProgress.needsReview + liveTaskProgress.waitingConfirmation > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 text-[11px] font-semibold">
+                    Cần xác nhận / kiểm tra:{' '}
+                    {liveTaskProgress.needsReview + liveTaskProgress.waitingConfirmation}
+                  </span>
+                )}
+                {liveTaskProgress.failed > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[11px] font-semibold">
+                    Lỗi: {liveTaskProgress.failed}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Điều khiển tạm dừng, tiếp tục hoặc xác nhận kết quả từng nhóm ngay tại đây.{' '}
+                <Link to="/dashboard" className="font-semibold text-blue-600 hover:underline">
+                  Tổng quan &amp; Lịch (bài hẹn giờ) →
+                </Link>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {canPauseTask(liveImmediateTask) && (
+                <button
+                  type="button"
+                  disabled={taskActionBusy}
+                  onClick={() => void handlePauseLiveTask(liveImmediateTask)}
+                  className="h-8 px-3 rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 disabled:opacity-50 text-orange-800 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-[15px]">pause</span>
+                  Tạm dừng
+                </button>
+              )}
+
+              {(canResumeTask(liveImmediateTask) ||
+                (!IS_DEMO_MODE &&
+                  liveImmediateTask.executionMode === 'MANUAL_GROUP' &&
+                  ['QUEUED', 'WAITING_CONFIRMATION', 'NEEDS_REVIEW', 'PARTIAL_FAILED'].includes(
+                    liveImmediateTask.status
+                  ) &&
+                  liveTaskHasQueueWork &&
+                  !liveTaskIsProcessing)) && (
+                <button
+                  type="button"
+                  disabled={taskActionBusy}
+                  onClick={() => void handleResumeLiveTask(liveImmediateTask)}
+                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-[15px]">play_arrow</span>
+                  Tiếp tục đăng
+                </button>
+              )}
+
+              {liveTaskProgress.failed > 0 &&
+                liveImmediateTask.status !== 'PAUSED' &&
+                liveImmediateTask.status !== 'CANCELLED' && (
+                  <button
+                    type="button"
+                    disabled={taskActionBusy}
+                    onClick={() => void handleRetryFailedLiveTask(liveImmediateTask)}
+                    className="h-8 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">refresh</span>
+                    Thử lại lỗi ({liveTaskProgress.failed})
+                  </button>
+                )}
+
+              <button
+                type="button"
+                onClick={() => setDrawerTaskId(liveImmediateTask.id)}
+                className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined text-[15px]">fact_check</span>
+                Chi tiết &amp; Xác nhận ({liveImmediateTask.items.length})
+              </button>
+
+              {canCancelTask(liveImmediateTask) && (
+                <button
+                  type="button"
+                  disabled={taskActionBusy}
+                  onClick={() => setCancellingLiveTaskOpen(true)}
+                  className="h-8 px-3 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-[15px]">cancel</span>
+                  Hủy
+                </button>
+              )}
+
+              <button
+                type="button"
+                title="Ẩn khung theo dõi này"
+                onClick={() => {
+                  setDismissedTaskId(liveImmediateTask.id);
+                  if (liveTaskId === liveImmediateTask.id) setLiveTaskId(null);
+                }}
+                className="h-8 w-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 inline-flex items-center justify-center"
+              >
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-300 ${
+                liveImmediateTask.status === 'COMPLETED'
+                  ? 'bg-emerald-500'
+                  : liveImmediateTask.status === 'PAUSED'
+                  ? 'bg-orange-500'
+                  : liveImmediateTask.status === 'FAILED'
+                  ? 'bg-rose-500'
+                  : 'bg-blue-600'
+              }`}
+              style={{ width: `${liveTaskProgress.progressPercent}%` }}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-0.5">
+            {liveImmediateTask.items.map((item) => {
+              const itemMeta = TASK_ITEM_STATUS_META[item.status];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setDrawerTaskId(liveImmediateTask.id)}
+                  className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50/70 transition-colors flex items-center justify-between gap-2"
+                >
+                  <span className="text-[11px] font-medium text-slate-800 truncate">
+                    {item.destinationNameSnapshot}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${itemMeta.badgeClass}`}
+                  >
+                    {itemMeta.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -1857,6 +2207,17 @@ export const PostComposerPage: React.FC = () => {
           addToast('info', `Đã xóa trắng Bài nháp #${activeSlotNumber}`);
         }}
       />
+
+      <ConfirmDialog
+        open={cancellingLiveTaskOpen}
+        title="Hủy lượt đăng ngay này?"
+        description="Extension sẽ dừng chạy các nhóm kế tiếp và các mục đang chờ sẽ chuyển sang Đã hủy. Bài nào đã đăng lên Facebook trước đó vẫn giữ nguyên."
+        confirmLabel="Xác nhận hủy"
+        onCancel={() => setCancellingLiveTaskOpen(false)}
+        onConfirm={handleConfirmCancelLiveTask}
+      />
+
+      <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
     </div>
     </>
   );
