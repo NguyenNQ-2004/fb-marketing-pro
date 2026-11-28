@@ -397,12 +397,6 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'complete' && tab.url?.startsWith('https://www.facebook.com/')) {
-    void serial(() => syncFacebookContext()).catch(() => {});
-  }
-});
-
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
 
@@ -422,9 +416,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             silent: true,
             preferredTabId: sender.tab?.id,
           });
-        }
-        if (await getSession()) {
-          await syncFacebookContext().catch(() => {});
         }
       }).catch(() => {});
       respond({ ok: true });
@@ -474,11 +465,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
   void serial(async () => {
     if (message.action === 'auto-connect') {
-      const result = await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
-      if (result.paired) {
-        void serial(() => syncFacebookContext()).catch(() => {});
-      }
-      return result;
+      return await autoConnect(heartbeat, () => publisher.cancel(), message.force === true);
     }
 
     if (message.action === 'scan-groups-now') {
