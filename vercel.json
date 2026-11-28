@@ -10,6 +10,10 @@
       "destination": "https://ipafnkgivbqsomylwqzy.supabase.co/functions/v1/fb-api/api/:path*"
     },
     {
+      "source": "/downloads/companion-latest.zip",
+      "destination": "/downloads/FB-POST-PRO-Extension-1.7.8.zip"
+    },
+    {
       "source": "/((?!api(?:/|$)|downloads(?:/|$)).*)",
       "destination": "/index.html"
     }

@@ -5,8 +5,8 @@ export const LATEST_EXTENSION_VERSION =
     ? __LATEST_EXTENSION_VERSION__.trim()
     : '1.7.8';
 
-export const EXTENSION_DOWNLOAD_HREF = '/downloads/companion-latest.zip';
 export const EXTENSION_DOWNLOAD_FILENAME = `FB-POST-PRO-Extension-${LATEST_EXTENSION_VERSION}.zip`;
+export const EXTENSION_DOWNLOAD_HREF = `/downloads/${EXTENSION_DOWNLOAD_FILENAME}`;
 
 export const EXTENSION_RELEASE_HIGHLIGHTS = [
   'Tiết kiệm mạnh băng thông Supabase: throttle heartbeat thiết bị 3 phút/lần, tránh poll nền lặp và nén/cache ảnh đồng bộ.',
