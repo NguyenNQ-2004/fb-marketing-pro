@@ -20,19 +20,134 @@
   let run: Run | null = null;
 
   const visible = (e: Element) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
   const normalize = (text: string) =>
-    text.replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').replace(/\u200b/g, '')
-      .split(/\n+/).map((line) => line.trim()).filter(Boolean).join('\n');
-  // Facebook's editor treats a single multi-line insertText as one edit and can
-  // collapse paragraph boundaries. Insert each paragraph explicitly.
-  const insertParagraphs = (input: HTMLElement, text: string) => {
-    const lines = text.replace(/\r\n?/g, '\n').split('\n');
-    input.focus();
-    for (let i = 0; i < lines.length; i++) {
-      if (i && !document.execCommand('insertParagraph')) return false;
-      if (lines[i] && !document.execCommand('insertText', false, lines[i])) return false;
+    text
+      .replace(/\u00a0/g, ' ')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\u200b/g, '')
+      .split(/\n+/)
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+
+  const readEditorText = (el: HTMLElement): string => {
+    const walk = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+      if (!(node instanceof HTMLElement)) return '';
+      if (node.tagName === 'BR') return '\n';
+      if (node.tagName === 'IMG') return node.getAttribute('alt') ?? '';
+      let out = '';
+      for (const child of node.childNodes) out += walk(child);
+      if (/^(P|DIV|LI|BLOCKQUOTE|H[1-6])$/.test(node.tagName) && !out.endsWith('\n')) {
+        out += '\n';
+      }
+      return out;
+    };
+    return walk(el);
+  };
+
+  const editorMatches = (el: HTMLElement, expected: string) => {
+    const target = normalize(expected);
+    return normalize(el.innerText) === target || normalize(readEditorText(el)) === target;
+  };
+
+  const focusEnd = (el: HTMLElement) => {
+    el.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
     }
-    return true;
+  };
+
+  const clearEditor = async (el: HTMLElement) => {
+    el.focus();
+    document.execCommand('selectAll');
+    document.execCommand('delete');
+    await sleep(60);
+  };
+
+  // Facebook's Lexical editor treats a plain-text ClipboardEvent('paste') cleanly as
+  // multi-paragraph input preserving all newlines, blank lines and emojis. Fall back to
+  // async line-by-line commands with yields when synthetic paste isn't accepted.
+  const insertFormattedText = async (input: HTMLElement, text: string) => {
+    const canonical = text.replace(/\r\n?/g, '\n');
+
+    // Tier 1: Synthetic paste event (native Lexical PASTE_COMMAND path)
+    focusEnd(input);
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', canonical);
+      const pasteEvent = new ClipboardEvent('paste', {
+        clipboardData: dt,
+        bubbles: true,
+        cancelable: true,
+      });
+      input.dispatchEvent(pasteEvent);
+      await sleep(150);
+      if (editorMatches(input, canonical)) return true;
+    } catch {
+      // Fallback below
+    }
+
+    // Tier 2: beforeinput insertFromPaste with DataTransfer
+    await clearEditor(input);
+    focusEnd(input);
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', canonical);
+      input.dispatchEvent(
+        new InputEvent('beforeinput', {
+          inputType: 'insertFromPaste',
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await sleep(150);
+      if (editorMatches(input, canonical)) return true;
+    } catch {
+      // Fallback below
+    }
+
+    // Tier 3: Async line-by-line insertion yielding between breaks so Lexical commits paragraphs
+    const lines = canonical.split('\n');
+    const nonEmptyLines = lines.filter((l) => l.trim().length > 0).length;
+    for (const breakCmd of ['insertParagraph', 'insertLineBreak'] as const) {
+      await clearEditor(input);
+      focusEnd(input);
+      let ok = true;
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) {
+          if (!document.execCommand(breakCmd)) {
+            ok = false;
+            break;
+          }
+          await sleep(25);
+        }
+        if (lines[i]) {
+          if (!document.execCommand('insertText', false, lines[i])) {
+            ok = false;
+            break;
+          }
+          await sleep(15);
+        }
+        // Fast-fail if Lexical collapsed newlines after the first break on a multi-line post
+        if (i === 1 && nonEmptyLines >= 2 && lines[0].trim() && lines[1].trim() && !input.innerText.includes('\n')) {
+          ok = false;
+          break;
+        }
+      }
+      await sleep(80);
+      if (ok && editorMatches(input, canonical)) return true;
+    }
+
+    return editorMatches(input, canonical);
   };
 
   const guard = () => {
@@ -88,9 +203,11 @@
     });
 
   const buttons = (root: Element, pattern: RegExp) => {
-    const matched = [...root.querySelectorAll<HTMLElement>('[role=button],button')].filter(
-      (e) => visible(e) && pattern.test((e.getAttribute('aria-label') || e.innerText || '').trim())
-    );
+    const matched = [...root.querySelectorAll<HTMLElement>('[role=button],button')].filter((e) => {
+      if (!visible(e)) return false;
+      const label = (e.getAttribute('aria-label') || e.innerText || '').replace(/\s+/g, ' ').trim();
+      return pattern.test(label);
+    });
     return matched.filter((el, _, arr) => !arr.some((other) => other !== el && el.contains(other)));
   };
 
@@ -101,11 +218,16 @@
   };
 
   const postButton = () => {
-    const found = buttons(run!.dialog!, /^(Post|Đăng|Submit|Gửi)$/i).filter(
-      (e) => e.getAttribute('aria-disabled') !== 'true' && !(e instanceof HTMLButtonElement && e.disabled)
+    const editorEl = [...run!.dialog!.querySelectorAll<HTMLElement>('[contenteditable=true][role=textbox]')].find(visible);
+    const found = buttons(run!.dialog!, /^(Post|Đăng|Đăng bài|Submit|Gửi)$/i).filter(
+      (e) =>
+        (!editorEl || !editorEl.contains(e)) &&
+        e.getAttribute('aria-disabled') !== 'true' &&
+        !(e instanceof HTMLButtonElement && e.disabled) &&
+        getComputedStyle(e).pointerEvents !== 'none'
     );
-    if (found.length !== 1) return null;
-    return found[0];
+    if (found.length === 0) return null;
+    return found[found.length - 1];
   };
 
   const execute = async (message: any) => {
@@ -151,10 +273,10 @@
 
       const input = editor();
       if (normalize(input.innerText)) throw Error('CONTENT_MISMATCH:Hộp soạn bài đã có sẵn văn bản.');
-      if (run.text && !insertParagraphs(input, run.text)) {
-        throw Error('CONTENT_MISMATCH:Không chèn được nội dung vào ô soạn bài.');
+      if (run.text && !(await insertFormattedText(input, run.text))) {
+        throw Error('CONTENT_MISMATCH:Nội dung trong khung soạn bài không giữ đúng định dạng hoặc xuống dòng.');
       }
-      if (normalize(input.innerText) !== normalize(run.text)) {
+      if (!editorMatches(input, run.text)) {
         throw Error('CONTENT_MISMATCH:Nội dung trong khung soạn bài không khớp với bài gốc.');
       }
       return { ready: true };
@@ -203,8 +325,8 @@
     if (message.command === 'attach') {
       const initialInputs = new Set(document.querySelectorAll<HTMLInputElement>('input[type=file]'));
       let photoClicked = false;
-      const findInput = () =>
-        [...document.querySelectorAll<HTMLInputElement>('input[type=file]')]
+      const findInput = () => {
+        const matching = [...document.querySelectorAll<HTMLInputElement>('input[type=file]')]
           .filter((e) => run!.dialog!.contains(e) || (photoClicked && !initialInputs.has(e)))
           .filter((e) =>
             run!.files.every(
@@ -220,8 +342,9 @@
                   );
                 })
             )
-          )
-          .find((e) => run!.files.length === 1 || e.multiple) ?? null;
+          );
+        return matching.find((e) => e.multiple) ?? (run!.files.length === 1 ? matching[0] : undefined) ?? null;
+      };
 
       if (!findInput()) {
         const photo = buttons(run.dialog!, /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh)(?:\s*(?:\/|hoặc|và|and)\s*video)?(?:\s+vào\s+bài\s+viết)?$/i);
@@ -243,12 +366,15 @@
         trigger.click();
       }
       const input = await wait(findInput, 20000, 'MEDIA_FAILED:Không tìm thấy ô chọn tệp ảnh/video.');
-      const existingPreviews = new Set(
-        [...run.dialog!.querySelectorAll<HTMLImageElement>('img')].map((image) => image.currentSrc || image.src)
+      const existingMedia = new Set(
+        [...run.dialog!.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
+          .map((node) => node.currentSrc || node.src)
+          .filter(Boolean)
       );
       const files = new DataTransfer();
       for (const file of run.files) files.items.add(file);
       input.files = files.files;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
 
       const expectedCount = run.files.length;
@@ -256,11 +382,17 @@
         const busy = [...run!.dialog!.querySelectorAll('[role=progressbar],[aria-busy=true]')].some(visible);
         const removeBtns = buttons(
           run!.dialog!,
-          /^(Remove photo|Remove video|Remove attachment|Edit all|Xóa ảnh|Xóa video|Gỡ ảnh|Gỡ video|Chỉnh sửa tất cả)/i
+          /^(Remove(\s+(photo|video|attachment|media|file))?|Edit(\s+all)?|Xóa(\s+(ảnh|video|tệp))?|Gỡ(\s+(bỏ|ảnh|video|tệp))?|Chỉnh sửa(\s+tất cả)?)(\s|$)/i
         ).length;
-        const previews = [...run!.dialog!.querySelectorAll<HTMLImageElement>('img')]
-          .filter((image) => visible(image) && !existingPreviews.has(image.currentSrc || image.src)
-            && image.naturalWidth >= 100 && image.naturalHeight >= 100).length;
+        const previews = [...run!.dialog!.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
+          .filter((node) => {
+            if (!visible(node)) return false;
+            const src = node.currentSrc || node.src || '';
+            if (!src || existingMedia.has(src)) return false;
+            if (node instanceof HTMLVideoElement) return true;
+            if ((src.startsWith('blob:') || src.startsWith('data:')) && node.naturalWidth > 0) return true;
+            return node.naturalWidth >= 80 && node.naturalHeight >= 80;
+          }).length;
         return !busy && (removeBtns >= 1 || previews >= expectedCount) && postButton() ? true : null;
       }, 60000, 'MEDIA_FAILED:Tải ảnh/video lên hộp soạn bài Facebook thất bại hoặc quá thời gian.');
 
@@ -269,7 +401,7 @@
     }
 
     if (message.command === 'submit') {
-      if (normalize(editor().innerText) !== normalize(run.text)) {
+      if (!editorMatches(editor(), run.text)) {
         throw Error('CONTENT_MISMATCH:Nội dung trước khi bấm Đăng không khớp.');
       }
       const button = postButton();
@@ -277,6 +409,8 @@
       // Mark before the click: navigation/timeout after this point is uncertain,
       // and this run can never click Post a second time.
       run.submitted = true;
+      button.scrollIntoView({ block: 'center' });
+      button.focus();
       button.click();
       await wait(
         () => !run!.dialog!.isConnected || !visible(run!.dialog!) ? true : null,

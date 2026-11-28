@@ -1,6 +1,6 @@
-# Cài FB POST PRO Companion 1.7.2
+# Cài FB POST PRO Companion 1.7.3
 
-1. Giải nén `FB-POST-PRO-Extension-1.7.2.zip`. Mở `chrome://extensions`, bật Chế độ dành cho nhà phát triển, chọn **Tải tiện ích đã giải nén** và trỏ tới thư mục có `manifest.json`. Nếu đang dùng bản cũ, thay các tệp trong thư mục đã cài rồi bấm **Tải lại**.
+1. Giải nén `FB-POST-PRO-Extension-1.7.3.zip`. Mở `chrome://extensions`, bật Chế độ dành cho nhà phát triển, chọn **Tải tiện ích đã giải nén** và trỏ tới thư mục có `manifest.json`. Nếu đang dùng bản cũ, thay các tệp trong thư mục đã cài rồi bấm **Tải lại**.
 2. Đăng nhập `https://fb-marketing-pro.vercel.app` và Facebook trong cùng Chrome profile. Chrome có thể hỏi quyền đọc cookie trên `facebook.com`; cấp quyền một lần để nhận diện tài khoản tự động.
 3. Mở lại web. Extension dùng tab web đang mở để kết nối thiết bị và đọc UID Facebook tại chỗ, không mở tab `/me` hay `/extension-connect`. Hồ sơ hiện trong trang **Tài khoản**. Tên có thể tạm là `Facebook #UID` nếu chưa đọc được tên từ trang cá nhân.
 4. Nhóm đã lưu tải từ server khi mở web. Khi bạn mở **Nhóm của bạn** (`https://www.facebook.com/groups/joins/`), extension đọc các nhóm đang hiển thị và đồng bộ vào đúng hồ sơ Facebook. Facebook có thể chỉ tải một phần danh sách; cuộn trang để nạp thêm và dùng **Quét tiếp nhóm** khi cần. Thao tác quét chủ động có thể mở tab danh sách nhóm.

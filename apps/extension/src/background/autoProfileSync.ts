@@ -36,8 +36,10 @@ export async function syncOpenedFacebookProfile(
   }
   const profile = {
     ...identity,
-    displayName: identity.displayName.startsWith('Facebook #') &&
-      previous?.userId === session.device.userId &&
+    displayName:
+      previous &&
+      identity.displayName.startsWith('Facebook #') &&
+      previous.userId === session.device.userId &&
       previous.facebookUid === identity.facebookUid &&
       !previous.displayName.startsWith('Facebook #')
         ? previous.displayName
