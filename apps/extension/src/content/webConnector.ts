@@ -4,7 +4,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (location.origin !== 'https://fb-marketing-pro.vercel.app') return false;
 
   if (message?.action === 'sync-updated') {
-    window.postMessage({ type: 'FB_POST_PRO_SYNC_UPDATED' }, location.origin);
+    window.postMessage(
+      { type: 'FB_POST_PRO_SYNC_UPDATED', scope: typeof message.scope === 'string' ? message.scope : 'all' },
+      location.origin
+    );
     respond({ ok: true });
     return false;
   }

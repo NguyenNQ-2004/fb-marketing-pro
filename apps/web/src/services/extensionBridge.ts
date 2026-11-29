@@ -1,3 +1,4 @@
+import { LATEST_EXTENSION_VERSION } from '../config/extensionRelease';
 import { normalizeFacebookGroupUrl } from '../utils/validation';
 export type FacebookGroupRead = { groupName: string; groupUrl: string; groupUid: string | null; avatarUrl?: string | null };
 export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string; avatarUrl?: string | null };
@@ -50,7 +51,9 @@ type BridgeAction =
   | 'start-queue'
   | 'stop-queue'
   | 'clear-safety-lock'
-  | 'open-fb-groups';
+  | 'open-fb-groups'
+  | 'cache-media-chunk'
+  | 'cache-media-end';
 
 const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'scan-groups': 90000,
@@ -64,6 +67,8 @@ const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'stop-queue': 15000,
   'clear-safety-lock': 10000,
   'open-fb-groups': 10000,
+  'cache-media-chunk': 10000,
+  'cache-media-end': 10000,
 };
 
 async function extensionRequest(userId: string, action: BridgeAction, payload: Record<string, unknown> = {}): Promise<any> {
@@ -71,12 +76,12 @@ async function extensionRequest(userId: string, action: BridgeAction, payload: R
     lastError?: { message?: string };
     sendMessage: (id: string, message: unknown, callback: (response: any) => void) => void;
   } } }).chrome?.runtime;
-  if (!runtime?.sendMessage) throw Error('Cài/cập nhật extension 1.8.0, mở extension để tự kết nối và cho phép đọc Facebook trước.');
+  if (!runtime?.sendMessage) throw Error(`Cài/cập nhật extension ${LATEST_EXTENSION_VERSION}, mở extension để tự kết nối và cho phép đọc Facebook trước.`);
   const data = await new Promise<any>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(Error('Đọc Facebook quá thời gian. Kiểm tra phiên Facebook trong Chrome rồi thử lại.')), TIMEOUT_BY_ACTION[action]);
     try { runtime.sendMessage(extensionId, { action, userId, ...payload }, response => {
       window.clearTimeout(timer);
-      if (runtime.lastError || !response) { reject(Error('Không kết nối được extension. Hãy cài/cập nhật bản 1.8.0, bấm Reload rồi mở extension để tự kết nối.')); return; }
+      if (runtime.lastError || !response) { reject(Error(`Không kết nối được extension. Hãy cài/cập nhật bản ${LATEST_EXTENSION_VERSION}, bấm Reload rồi mở extension để tự kết nối.`)); return; }
       if (!response.ok) { reject(Error(response.error ?? 'Không đọc được Facebook.')); return; }
       resolve(response.data);
     }); } catch { window.clearTimeout(timer); reject(Error('Không kết nối được extension.')); }
@@ -200,4 +205,43 @@ export async function clearExtensionSafetyLock(userId: string): Promise<void> {
 
 export async function openFacebookGroupsJoins(userId: string): Promise<void> {
   await extensionRequest(userId, 'open-fb-groups');
+}
+
+/**
+ * Mirrors an uploaded Blob straight into the local Extension IndexedDB cache so the extension
+ * does not need to re-download the file from Supabase Storage during group publishing.
+ */
+export async function cacheMediaInExtension(
+  userId: string,
+  mediaId: string,
+  blob: Blob,
+  mimeType: string
+): Promise<boolean> {
+  if (!userId || !mediaId || blob.size <= 0 || blob.size > 24 * 1024 * 1024) return false;
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const chunkSize = 512 * 1024;
+    const chunks = Math.ceil(bytes.length / chunkSize);
+    for (let i = 0; i < chunks; i++) {
+      const slice = bytes.subarray(i * chunkSize, (i + 1) * chunkSize);
+      let binary = '';
+      for (let j = 0; j < slice.length; j += 8192) {
+        binary += String.fromCharCode(...slice.subarray(j, j + 8192));
+      }
+      await extensionRequest(userId, 'cache-media-chunk', {
+        mediaId,
+        index: i,
+        total: chunks,
+        data: btoa(binary),
+      });
+    }
+    await extensionRequest(userId, 'cache-media-end', {
+      mediaId,
+      mime: mimeType || blob.type || 'application/octet-stream',
+      size: bytes.length,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

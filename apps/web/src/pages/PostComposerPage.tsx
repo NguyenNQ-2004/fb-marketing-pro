@@ -13,6 +13,7 @@ import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
 import {
+  cacheMediaInExtension,
   clearExtensionSafetyLock,
   getExtensionSyncStatus,
   openFacebookGroupsJoins,
@@ -23,7 +24,7 @@ import {
   stopExtensionTaskQueue,
   type ExtensionSyncStatus,
 } from '../services/extensionBridge';
-import { demoMediaStorage } from '../services/mediaStorage';
+import { demoMediaStorage, localMediaStorage } from '../services/mediaStorage';
 import { apiClient } from '../services/apiClient';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
@@ -433,6 +434,20 @@ export const PostComposerPage: React.FC = () => {
           setUploadProgress(0);
           const optimized = check.mediaType === 'IMAGE' ? await optimizeImageForUpload(file) : file;
           const uploaded = await apiClient.upload(optimized, setUploadProgress);
+          void localMediaStorage
+            .saveMediaBlob(uploaded.id, optimized, {
+              mimeType: optimized.type || uploaded.mimeType,
+              originalName: optimized.name || uploaded.originalName,
+            })
+            .catch(() => {});
+          if (currentUser?.id) {
+            void cacheMediaInExtension(
+              currentUser.id,
+              uploaded.id,
+              optimized,
+              optimized.type || uploaded.mimeType
+            );
+          }
           nextItems.push({ ...uploaded, sortOrder: currentMedia.length + nextItems.length });
         }
         catch (error) { addToast('error', 'Tải tệp thất bại', (error as Error).message); }

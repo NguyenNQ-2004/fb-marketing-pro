@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { demoMediaStorage } from '../services/mediaStorage';
+import { demoMediaStorage, localMediaStorage } from '../services/mediaStorage';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { MediaService } from '../services/domainServices';
 import type { MediaAttachment } from '../types/domain';
@@ -73,12 +73,20 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
     };
 
     const resolveRemoteWithCache = async () => {
+      // 1. Zero-egress local IndexedDB hit (saved at upload time on this browser)
+      const localUrl = await localMediaStorage.getMediaPreviewUrl(media.id).catch(() => null);
+      if (localUrl) {
+        finishWithUrl(localUrl, false);
+        return;
+      }
+
       const cacheKey = `https://fb-marketing-pro.local/media-cache/${encodeURIComponent(media.id)}`;
       const canUseCache =
         media.mediaType === 'IMAGE' &&
         typeof caches !== 'undefined' &&
         typeof URL !== 'undefined';
 
+      // 2. HTTP CacheStorage hit (previously fetched on this browser)
       if (canUseCache) {
         try {
           const cache = await caches.open(IMAGE_CACHE_NAME);
@@ -95,6 +103,7 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
         }
       }
 
+      // 3. Fallback: request short-lived signed URL on demand (multi-device or cleared browser cache)
       const signedUrl = media.previewUrl
         ? media.previewUrl
         : ((await MediaService.signed(media.id)).url as string);

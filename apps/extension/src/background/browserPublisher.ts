@@ -1,4 +1,5 @@
 import { getCachedMediaBytes, putCachedMediaBytes } from './mediaCache';
+import { getRemoteExtensionConfig } from './remoteConfig';
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
 type Attempt = {
@@ -131,16 +132,18 @@ export function createBrowserPublisher(
     chrome.tabs.onRemoved.addListener(onTabRemoved);
 
     try {
+      const remoteConfig = await getRemoteExtensionConfig().catch(() => null);
       const tab = await chrome.tabs.create({ url: payload.url, active: true });
       if (!tab.id) throw Error('DOM_CHANGED:Không mở được tab nhóm Facebook.');
       active!.tabId = tab.id;
       await save();
 
       await new Promise<void>((resolve, reject) => {
+        const tabLoadMs = remoteConfig?.commandTimeouts?.tabLoadMs ?? 30000;
         const timeout = setTimeout(() => {
           chrome.tabs.onUpdated.removeListener(listener);
           reject(Error('DOM_CHANGED:Tab nhóm Facebook tải quá lâu.'));
-        }, 30000);
+        }, tabLoadMs);
         const listener = (id: number, change: { status?: string }) => {
           if (id === tab.id && change.status === 'complete') {
             clearTimeout(timeout);
@@ -173,6 +176,7 @@ export function createBrowserPublisher(
       await command('begin', {
         url: payload.url,
         text: [payload.content, payload.link].filter(Boolean).join('\n\n'),
+        ...(remoteConfig ? { remoteConfig } : {}),
       });
 
       for (const media of payload.media) {
@@ -190,12 +194,27 @@ export function createBrowserPublisher(
           if (!await chrome.permissions.contains({ origins: [url.origin + '/*'] })) {
             throw Error(`MEDIA_FAILED:Chưa có quyền tải tệp từ ${url.origin}.`);
           }
-          const response = await fetch(url, {
-            credentials: 'omit',
-            signal: AbortSignal.timeout(30000),
-          });
-          if (!response.ok) {
-            throw Error(`MEDIA_FAILED:Không tải được ảnh/video đính kèm (HTTP ${response.status}).`);
+          let response: Response | null = null;
+          let lastFetchError: unknown = null;
+          for (let attemptIdx = 0; attemptIdx < 2; attemptIdx++) {
+            try {
+              response = await fetch(url, {
+                credentials: 'omit',
+                signal: AbortSignal.timeout(30000),
+              });
+              if (response.ok) break;
+              lastFetchError = Error(`MEDIA_FAILED:Không tải được ảnh/video đính kèm (HTTP ${response.status}).`);
+            } catch (fetchErr) {
+              lastFetchError = fetchErr;
+            }
+            if (attemptIdx === 0) {
+              await new Promise((r) => setTimeout(r, 800));
+            }
+          }
+          if (!response || !response.ok) {
+            throw lastFetchError instanceof Error
+              ? lastFetchError
+              : Error('MEDIA_FAILED:Không tải được ảnh/video đính kèm.');
           }
           const blob = await response.blob();
           if (blob.size !== media.size || blob.size > 104857600) {
@@ -221,14 +240,16 @@ export function createBrowserPublisher(
         await command('file-end', { name: media.name, mime: media.mime, size: media.size });
       }
 
-      if (payload.media.length) await command('attach', {}, 100000);
+      if (payload.media.length) {
+        await command('attach', {}, remoteConfig?.commandTimeouts?.attachMs ?? 100000);
+      }
       // Recheck server authorization immediately before authorizing the DOM click.
       await heartbeat();
       active!.phase = 'SUBMITTING';
       active!.submitted = true;
       await save();
 
-      const submitted = await command('submit', {}, 105000);
+      const submitted = await command('submit', {}, remoteConfig?.commandTimeouts?.submitMs ?? 105000);
       if (!submitted?.composerClosed) throw Error('SUBMISSION_SENT:Chưa xác nhận Facebook đã đóng khung soạn bài.');
       outcome = 'SUBMITTED';
       finalReason = 'SUBMISSION_SENT';

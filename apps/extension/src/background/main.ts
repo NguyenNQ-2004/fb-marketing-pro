@@ -5,6 +5,8 @@ import { autoConnect } from './autoConnect';
 import { syncOpenedFacebookProfile } from './autoProfileSync';
 import { getSyncStatusForUser, syncOpenedFacebookGroups } from './autoGroupSync';
 import { readBrowserIdentity } from './browserIdentity';
+import { putCachedMediaBytes } from './mediaCache';
+import { getRemoteExtensionConfig } from './remoteConfig';
 
 const WEB_ORIGIN = 'https://fb-marketing-pro.vercel.app';
 const QUEUE_KEY = 'autoQueueState';
@@ -53,7 +55,8 @@ const serial = <T>(fn: () => Promise<T>) => {
   return next;
 };
 
-async function api(path: string, method = 'GET', body?: unknown) {
+let recoveringSession = false;
+async function api(path: string, method = 'GET', body?: unknown, allowReconnect = true): Promise<any> {
   const session = await getSession();
   if (!session) throw Error('Chưa ghép nối thiết bị.');
   if (new Date(session.expiresAt) <= new Date()) {
@@ -73,7 +76,22 @@ async function api(path: string, method = 'GET', body?: unknown) {
   });
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401) await saveSession(null);
+    if (response.status === 401) {
+      await saveSession(null);
+      if (allowReconnect && !recoveringSession) {
+        recoveringSession = true;
+        try {
+          const recovered = await autoConnect(heartbeat, () => publisher.cancel(), false, {
+            silent: true,
+          }).catch(() => ({ paired: false }));
+          if (recovered?.paired) {
+            return await api(path, method, body, false);
+          }
+        } finally {
+          recoveringSession = false;
+        }
+      }
+    }
     throw Error(result.error?.message ?? 'Không thể kết nối API.');
   }
   return result.data;
@@ -189,12 +207,14 @@ async function nextQueuedItemId(
   return null;
 }
 
-const notifyWebSyncUpdated = async () => {
+type SyncScope = 'all' | 'tasks' | 'groups' | 'profile';
+
+const notifyWebSyncUpdated = async (scope: SyncScope = 'all') => {
   const tabs = await chrome.tabs.query({ url: WEB_ORIGIN + '/*' });
   await Promise.all(
     tabs.map((tab) =>
       tab.id
-        ? chrome.tabs.sendMessage(tab.id, { action: 'sync-updated' }).catch(() => {})
+        ? chrome.tabs.sendMessage(tab.id, { action: 'sync-updated', scope }).catch(() => {})
         : Promise.resolve()
     )
   );
@@ -202,14 +222,14 @@ const notifyWebSyncUpdated = async () => {
 
 async function syncCurrentFacebookIdentity() {
   const profile = await syncOpenedFacebookProfile((path, method, body) => api(path, method, body));
-  if (profile) await notifyWebSyncUpdated();
+  if (profile) await notifyWebSyncUpdated('profile');
   return profile;
 }
 
 async function syncAlreadyOpenedGroups() {
   if (publisher.isBusy()) return;
   const count = await syncOpenedFacebookGroups((path, method, body) => api(path, method, body));
-  if (count > 0) await notifyWebSyncUpdated();
+  if (count > 0) await notifyWebSyncUpdated('groups');
 }
 
 async function pauseAllRunnableTasksOnServer(userId: string): Promise<void> {
@@ -258,10 +278,10 @@ async function handlePublisherFinished(info: {
   reason: string;
   detail?: string;
 }) {
-  await notifyWebSyncUpdated();
+  await notifyWebSyncUpdated('tasks');
   if (info.outcome !== 'SUBMITTED' && info.reason === 'CANCELLED') {
     await clearQueueState();
-    await notifyWebSyncUpdated();
+    await notifyWebSyncUpdated('tasks');
     return;
   }
 
@@ -506,12 +526,23 @@ async function heartbeatIfStale(minGapMs = HEARTBEAT_MIN_GAP_MS) {
 
 async function readPopupState() {
   const session = await getSession();
-  const [local, delay, queueState] = await Promise.all([
+  const [local, delay, queueState, remoteCfg] = await Promise.all([
     chrome.storage.local.get(['autoProfileSnapshot', 'autoGroupCount']),
     getPostDelayMinutes(),
     getQueueState(),
+    getRemoteExtensionConfig().catch(() => null),
   ]);
-  if (!session) return { paired: false, tasks: [], postDelayMinutes: delay, queue: queueState, safetyLock: null };
+  const latestExtensionVersion = remoteCfg?.latestExtensionVersion ?? null;
+  if (!session) {
+    return {
+      paired: false,
+      tasks: [],
+      postDelayMinutes: delay,
+      queue: queueState,
+      safetyLock: null,
+      latestExtensionVersion,
+    };
+  }
   const [tasks, syncStatus, safetyLock] = await Promise.all([
     api('/tasks'),
     getSyncStatusForUser(session.device.userId),
@@ -532,6 +563,7 @@ async function readPopupState() {
     postDelayMinutes: delay,
     queue: queueState,
     safetyLock,
+    latestExtensionVersion,
   };
 }
 
@@ -587,6 +619,8 @@ async function ensureConnectedForWebUser(userId: unknown, preferredTabId?: numbe
   return session;
 }
 
+const stagedMediaChunks = new Map<string, { chunks: Map<number, Uint8Array>; createdAt: number }>();
+
 const EXTERNAL_ACTIONS = new Set([
   'resolve-group',
   'scan-groups',
@@ -599,6 +633,8 @@ const EXTERNAL_ACTIONS = new Set([
   'stop-queue',
   'clear-safety-lock',
   'open-fb-groups',
+  'cache-media-chunk',
+  'cache-media-end',
 ]);
 
 chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
@@ -613,6 +649,50 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
   void (async () => {
     if (message.action === 'open-fb-groups') {
       return await openFacebookGroupsTab();
+    }
+
+    if (message.action === 'cache-media-chunk') {
+      const mediaId = typeof message.mediaId === 'string' ? message.mediaId : '';
+      const index = Number(message.index);
+      const data = typeof message.data === 'string' ? message.data : '';
+      if (!mediaId || !Number.isInteger(index) || index < 0 || !data) {
+        throw Error('Dữ liệu chunk cache không hợp lệ.');
+      }
+      const now = Date.now();
+      for (const [k, v] of stagedMediaChunks) {
+        if (now - v.createdAt > 120000) stagedMediaChunks.delete(k);
+      }
+      let entry = stagedMediaChunks.get(mediaId);
+      if (!entry || index === 0) {
+        entry = { chunks: new Map(), createdAt: now };
+        stagedMediaChunks.set(mediaId, entry);
+      }
+      const bin = atob(data);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      entry.chunks.set(index, arr);
+      return { buffered: index };
+    }
+
+    if (message.action === 'cache-media-end') {
+      const mediaId = typeof message.mediaId === 'string' ? message.mediaId : '';
+      const mime = typeof message.mime === 'string' ? message.mime : 'application/octet-stream';
+      const size = Number(message.size);
+      const entry = stagedMediaChunks.get(mediaId);
+      stagedMediaChunks.delete(mediaId);
+      if (!entry || !mediaId || !Number.isFinite(size) || size <= 0 || size > 25 * 1024 * 1024) {
+        return { cached: false };
+      }
+      const ordered = [...entry.chunks.entries()].sort((a, b) => a[0] - b[0]);
+      const combined = new Uint8Array(ordered.reduce((sum, [, c]) => sum + c.length, 0));
+      let offset = 0;
+      for (const [, c] of ordered) {
+        combined.set(c, offset);
+        offset += c.length;
+      }
+      if (combined.byteLength !== size) return { cached: false };
+      await putCachedMediaBytes(mediaId, size, mime, combined);
+      return { cached: true };
     }
 
     const session = await ensureConnectedForWebUser(message.userId, sender.tab?.id);
@@ -664,7 +744,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
         Number.isInteger(rawDelay) && rawDelay >= 1 && rawDelay <= 1440 ? rawDelay : qPrev.loopDelayMinutes;
       if (!loopEnabled && qPrev.waitingNextRound) {
         await clearQueueState();
-        await notifyWebSyncUpdated();
+        await notifyWebSyncUpdated('tasks');
         return { queue: await getQueueState() };
       }
       const nextTaskId = typeof message.taskId === 'string' ? message.taskId : qPrev.taskId;
@@ -677,14 +757,14 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
         ...(nextSourceId ? { sourceTaskId: nextSourceId } : {}),
         ...(loopEnabled ? { lastLoopError: null } : {}),
       });
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return { queue: await getQueueState() };
     }
 
     if (message.action === 'stop-queue') {
       await clearQueueState();
       await publisher.cancel();
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return { stopped: true };
     }
 
@@ -1049,7 +1129,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         resultPostUrl: message.resultPostUrl || null,
         errorMessage: message.errorMessage || null,
       });
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return res;
     }
 
@@ -1057,7 +1137,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const session = await getSession();
       if (session) {
         await clearSafetyLock(session.device.userId);
-        await notifyWebSyncUpdated();
+        await notifyWebSyncUpdated('tasks');
       }
       return { cleared: true };
     }
@@ -1074,7 +1154,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         await publisher.cancel();
       }
       const res = await api(`/tasks/${message.taskId}/${message.action}`, 'POST');
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return res;
     }
 

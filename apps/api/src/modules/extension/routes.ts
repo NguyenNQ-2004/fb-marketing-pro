@@ -8,12 +8,29 @@ import type { Config } from '../../config/env.ts';
 import { requireAuth } from '../../middleware/auth.ts';
 import { validate } from '../auth/validation.ts';
 import { opaqueToken, tokenHash } from '../../lib/tokens.ts';
-import { CoreService, activePlan, attachSignedMediaPreviews, fail, record, taskInclude, taskDTO, json } from '../core/service.ts';
+import { CoreService, activePlan, fail, record, taskInclude, taskDTO, json } from '../core/service.ts';
 import { S3MediaStorage } from '../core/adapters.ts';
 import { browserRoutes } from './browser.ts';
 export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(namespace:string)=>Store){const router=Router(),core=new CoreService(db),web=requireAuth(db,config);const send=(res:any,data:any)=>res.json({data:json(data)});const publicDevice=(d:any)=>({id:d.id,userId:d.userId,deviceName:d.deviceName,extensionVersion:d.extensionVersion,lastSeenAt:d.lastSeenAt,revokedAt:d.revokedAt,tokenExpiresAt:d.tokenExpiresAt,createdAt:d.createdAt});
   router.post('/pairing-code',web,async(req,res)=>{const token=opaqueToken();await db.authChallenge.create({data:{userId:req.auth!.userId,purpose:'DEVICE_PAIRING',tokenHash:tokenHash(token),expiresAt:new Date(Date.now()+300000)}});send(res,{code:token,expiresIn:300});});
   router.post('/pair',rateLimit({windowMs:900000,limit:15,...(storeFactory?{store:storeFactory('extension-pair')} : {}),standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{const input=validate(z.object({code:z.string().regex(/^[A-Za-z0-9_-]{43}$/),deviceName:z.string().min(1).max(100),extensionVersion:z.string().min(1).max(30),previousDeviceId:z.uuid().nullable().optional()}).strict(),req.body);const challenge=await db.authChallenge.findUnique({where:{tokenHash:tokenHash(input.code)}});if(!challenge||challenge.purpose!=='DEVICE_PAIRING')throw fail('INVALID_PAIRING','Pairing code is invalid.',400);const token=opaqueToken();const device=await core.transaction(challenge.userId,async tx=>{await activePlan(tx,challenge.userId);const claimed=await tx.authChallenge.updateMany({where:{id:challenge.id,usedAt:null,expiresAt:{gt:new Date()}},data:{usedAt:new Date()}});if(!claimed.count)throw fail('INVALID_PAIRING','Code expired or already used.',400);if(input.previousDeviceId){const replaced=await tx.extensionDevice.updateMany({where:{id:input.previousDeviceId,userId:challenge.userId,revokedAt:null},data:{revokedAt:new Date()}});if(replaced.count)await record(tx,challenge.userId,'DEVICE_REPLACED','extension_devices',input.previousDeviceId);}const d=await tx.extensionDevice.create({data:{userId:challenge.userId,deviceName:input.deviceName,extensionVersion:input.extensionVersion,deviceTokenHash:tokenHash(token),lastSeenAt:new Date()}});await record(tx,challenge.userId,'DEVICE_PAIRED','extension_devices',d.id);return d;});send(res,{device:publicDevice(device),deviceToken:token,expiresAt:device.tokenExpiresAt});});
+  router.get('/remote-config',(_req,res)=>{
+    res.setHeader('Cache-Control','public, max-age=300');
+    send(res,{
+      version:1,
+      latestExtensionVersion:process.env.LATEST_EXTENSION_VERSION??'1.9.0',
+      minExtensionVersion:'1.8.0',
+      commandTimeouts:{attachMs:100000,submitMs:105000,tabLoadMs:30000},
+      patterns:{
+        photoButtonLabels:['Ảnh/video','Photo/video','Ảnh / video','Thêm ảnh','Add photos','Photos'],
+        submitLabels:['Đăng','Post','Gửi','Submit'],
+        restrictionExtra:[],
+        authExtra:[],
+        uploadErrorExtra:[],
+        nonPostableExtra:[],
+      },
+    });
+  });
   router.get('/devices',web,async(req,res)=>send(res,(await db.extensionDevice.findMany({where:{userId:req.auth!.userId}})).map(publicDevice)));router.delete('/devices/:id',web,async(req,res)=>{const id=validate(z.uuid(),req.params.id);await core.transaction(req.auth!.userId,async tx=>{const d=await tx.extensionDevice.findFirst({where:{id,userId:req.auth!.userId}});if(!d)throw fail('NOT_FOUND','Device not found.',404);if(!d.revokedAt)await tx.extensionDevice.update({where:{id},data:{revokedAt:new Date()}});await record(tx,req.auth!.userId,'DEVICE_REVOKED','extension_devices',id);});send(res,{revoked:true});});
   router.use(async(req,_res,next)=>{const token=req.headers.authorization?.match(/^Device ([A-Za-z0-9_-]{43})$/)?.[1];if(!token)throw fail('DEVICE_UNAUTHENTICATED','Device authentication is required.',401);const d=await db.extensionDevice.findUnique({where:{deviceTokenHash:tokenHash(token)},include:{user:true}});if(!d||d.revokedAt||d.tokenExpiresAt<=new Date()||d.user.status!=='ACTIVE')throw fail('DEVICE_REVOKED','Device is expired or revoked.',401);(req as any).device=d;next();});
   router.use(browserRoutes(db));
@@ -101,8 +118,8 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
     });
     send(res,summary);
   });
-  router.get('/tasks',async(req,res)=>{const d=(req as any).device;await db.$transaction(tx=>activePlan(tx,d.userId));const tasks=await db.publishingTask.findMany({where:{userId:d.userId,executionMode:'MANUAL_GROUP',status:{in:['WAITING_CONFIRMATION','QUEUED','RUNNING','NEEDS_REVIEW','PARTIAL_FAILED','PAUSED']},OR:[{scheduledAt:null},{scheduledAt:{lte:new Date()}}]},include:taskInclude,orderBy:{createdAt:'asc'},take:15});const result=tasks.map(taskDTO).filter(t=>t.items.some(i=>['WAITING_CONFIRMATION','NEEDS_REVIEW','PENDING','PROCESSING'].includes(i.status)));await attachSignedMediaPreviews(db,d.userId,result.flatMap(task=>task.items.flatMap(item=>item.mediaSnapshots)));send(res,result);});
-  router.get('/tasks/:id',async(req,res)=>{const d=(req as any).device;const taskId=validate(z.uuid(),req.params.id);await db.$transaction(tx=>activePlan(tx,d.userId));const task=await db.publishingTask.findFirst({where:{id:taskId,userId:d.userId,executionMode:'MANUAL_GROUP'},include:taskInclude});if(!task)throw fail('NOT_FOUND','Manual task not found.',404);const dto=taskDTO(task);await attachSignedMediaPreviews(db,d.userId,dto.items.flatMap(item=>item.mediaSnapshots));send(res,dto);});
+  router.get('/tasks',async(req,res)=>{const d=(req as any).device;await db.$transaction(tx=>activePlan(tx,d.userId));const tasks=await db.publishingTask.findMany({where:{userId:d.userId,executionMode:'MANUAL_GROUP',status:{in:['WAITING_CONFIRMATION','QUEUED','RUNNING','NEEDS_REVIEW','PARTIAL_FAILED','PAUSED']},OR:[{scheduledAt:null},{scheduledAt:{lte:new Date()}}]},include:taskInclude,orderBy:{createdAt:'asc'},take:15});const result=tasks.map(taskDTO).filter(t=>t.items.some(i=>['WAITING_CONFIRMATION','NEEDS_REVIEW','PENDING','PROCESSING'].includes(i.status)));send(res,result);});
+  router.get('/tasks/:id',async(req,res)=>{const d=(req as any).device;const taskId=validate(z.uuid(),req.params.id);await db.$transaction(tx=>activePlan(tx,d.userId));const task=await db.publishingTask.findFirst({where:{id:taskId,userId:d.userId,executionMode:'MANUAL_GROUP'},include:taskInclude});if(!task)throw fail('NOT_FOUND','Manual task not found.',404);const dto=taskDTO(task);send(res,dto);});
   router.post('/tasks/:id/clone-round',async(req,res)=>{
     const d=(req as any).device;
     const taskId=validate(z.uuid(),req.params.id);
@@ -146,7 +163,6 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
       await record(tx,d.userId,'TASK_LOOP_CLONED','publishing_tasks',nextTask.id);
       return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id:nextTask.id},include:taskInclude}));
     });
-    await attachSignedMediaPreviews(db,d.userId,created.items.flatMap(i=>i.mediaSnapshots));
     send(res,created);
   });
   router.post('/items/:id/confirm',async(req,res)=>{const d=(req as any).device;const input=validate(z.object({status:z.enum(['SUCCESS','FAILED','NEEDS_REVIEW']),resultPostUrl:z.url().refine(v=>/^https?:/.test(v)).nullable().optional(),errorMessage:z.string().max(2000).nullable().optional()}).strict(),req.body);send(res,await core.itemAction(d.userId,validate(z.uuid(),req.params.id),'confirm',input));});

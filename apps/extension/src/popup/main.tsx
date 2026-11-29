@@ -18,6 +18,17 @@ const send = async (body: any) => {
   return result.data;
 };
 
+function isRemoteNewer(remote: string | null | undefined, current: string): boolean {
+  if (!remote) return false;
+  const parse = (v: string) => v.trim().split('.').map((p) => Number.parseInt(p.replace(/\D.*$/, ''), 10) || 0);
+  const a = parse(remote);
+  const b = parse(current);
+  for (let i = 0; i < Math.max(a.length, b.length, 3); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return false;
+}
+
 function formatCountdown(nextDueAt: number | null | undefined, nowMs: number): string | null {
   if (!nextDueAt || nextDueAt <= nowMs) return null;
   const totalSec = Math.ceil((nextDueAt - nowMs) / 1000);
@@ -129,6 +140,8 @@ function Popup() {
   const running = browser && ['OPENING', 'PREPARING', 'SUBMITTING'].includes(browser.phase);
   const countdown = state.queue?.active ? formatCountdown(state.queue?.nextDueAt, nowMs) : null;
   const safetyLocked = Boolean(state.safetyLock?.locked);
+  const currentVersion = chrome.runtime.getManifest().version;
+  const hasNewerVersion = isRemoteNewer(state.latestExtensionVersion, currentVersion);
 
   const saveDelay = async (rawVal: string) => {
     editingDelayRef.current = false;
@@ -182,6 +195,20 @@ function Popup() {
         <small>Companion {chrome.runtime.getManifest().version}</small>
       </header>
       <main aria-busy={pending}>
+        {hasNewerVersion && (
+          <section className="notice" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 11 }}>
+              Có bản mới <strong>v{state.latestExtensionVersion}</strong>
+            </span>
+            <button
+              className="secondary"
+              style={{ padding: '4px 8px', fontSize: 11 }}
+              onClick={() => void chrome.tabs.create({ url: 'https://fb-marketing-pro.vercel.app/downloads/companion-latest.zip' })}
+            >
+              Tải bản mới
+            </button>
+          </section>
+        )}
         {error && (
           <p role="alert" className="error">
             {error}
@@ -203,7 +230,7 @@ function Popup() {
             <button
               className="secondary"
               style={{ marginTop: 8, width: '100%' }}
-              onClick={() => void chrome.tabs.create({ url: 'https://fb-marketing-pro.vercel.app/login' })}
+              onClick={() => void chrome.tabs.create({ url: 'https://fb-marketing-pro.vercel.app/' })}
             >
               Mở web FB POST PRO
             </button>

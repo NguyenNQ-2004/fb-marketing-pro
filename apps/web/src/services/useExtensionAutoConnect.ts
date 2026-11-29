@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { apiClient } from './apiClient';
-import { apiAppService } from './apiService';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 
 export function useExtensionAutoConnect(user: { id: string; displayName: string } | null, loading: boolean) {
@@ -24,7 +23,7 @@ export function useExtensionAutoConnect(user: { id: string; displayName: string 
         return;
       }
       if (event.data?.type === 'FB_POST_PRO_SYNC_UPDATED') {
-        if (user) void apiAppService.reload().catch(() => {});
+        // Handled centrally by ApiAppService with scope & cooldown filtering.
         return;
       }
       const requestId = event.data?.requestId;

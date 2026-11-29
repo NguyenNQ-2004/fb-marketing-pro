@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AvatarImage } from '../components/AvatarImage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -14,6 +14,11 @@ import type {
   FacebookAccountStatus,
 } from '../types/domain';
 import { formatRelativeTimeVi, formatVietnamDateTime } from '../utils/dateTime';
+import {
+  buildWorkspaceBackup,
+  downloadWorkspaceBackup,
+  parseWorkspaceBackup,
+} from '../utils/workspaceBackup';
 
 const ACCOUNT_STATUS_STYLE: Record<
   FacebookAccountStatus,
@@ -52,6 +57,11 @@ export const AccountsPage: React.FC = () => {
     currentUser,
     accounts,
     pages,
+    groups,
+    collections,
+    collectionItems,
+    savedPosts,
+    draftPosts,
     devices,
     usageSummary,
     retryConnection,
@@ -60,6 +70,9 @@ export const AccountsPage: React.FC = () => {
     syncPages,
     checkDeviceConnection,
     revokeDevice,
+    importGroups,
+    savePostTemplate,
+    updateDraftSlot,
     addToast,
   } = useApp();
 
@@ -68,6 +81,77 @@ export const AccountsPage: React.FC = () => {
   const [disconnectTarget, setDisconnectTarget] = useState<FacebookAccount | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ExtensionDevice | null>(null);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExportBackup = () => {
+    const payload = buildWorkspaceBackup({
+      groups,
+      collections,
+      collectionItems,
+      savedPosts,
+      draftPosts,
+    });
+    const filename = downloadWorkspaceBackup(payload);
+    addToast(
+      'success',
+      'Đã tải file sao lưu cá nhân',
+      `${filename} (${payload.groups.length} nhóm, ${payload.savedPosts.length} bài mẫu, ${payload.drafts.length} bài nháp).`
+    );
+  };
+
+  const handleRestoreBackupFile = async (file: File | undefined) => {
+    if (!file || restoringBackup) return;
+    setRestoringBackup(true);
+    try {
+      const text = await file.text();
+      const backup = parseWorkspaceBackup(text);
+      let restoredGroups = 0;
+      let restoredTemplates = 0;
+      let restoredDrafts = 0;
+
+      if (backup.groups.length > 0) {
+        const res = await importGroups(
+          backup.groups.map((g) => ({ ...g, facebookAccountId: null }))
+        );
+        if (res.ok) restoredGroups = res.data?.inserted.length ?? 0;
+      }
+
+      const existingSavedNames = new Set(savedPosts.map((s) => `${s.savedName ?? ''}|${s.content}`));
+      for (const sp of backup.savedPosts) {
+        if (existingSavedNames.has(`${sp.savedName}|${sp.content}`)) continue;
+        const r = await savePostTemplate({
+          savedName: sp.savedName,
+          content: sp.content,
+          linkUrl: sp.linkUrl,
+          media: [],
+        });
+        if (r.ok) restoredTemplates++;
+      }
+
+      for (const draft of backup.drafts) {
+        const existingDraft = draftPosts.find((d) => d.slotNumber === draft.slotNumber);
+        if (existingDraft && !existingDraft.content.trim() && !existingDraft.linkUrl) {
+          const r = await updateDraftSlot(draft.slotNumber, {
+            content: draft.content,
+            linkUrl: draft.linkUrl,
+          });
+          if (r.ok) restoredDrafts++;
+        }
+      }
+
+      await retryConnection().catch(() => {});
+      addToast(
+        'success',
+        'Đã khôi phục dữ liệu từ file',
+        `Thêm ${restoredGroups} nhóm, ${restoredTemplates} bài mẫu, ${restoredDrafts} bài nháp trống.`
+      );
+    } catch (err) {
+      addToast('error', 'Không thể đọc file sao lưu', err instanceof Error ? err.message : undefined);
+    } finally {
+      setRestoringBackup(false);
+    }
+  };
 
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   // Retain revoked records on the server for audit purposes, but keep the
@@ -429,6 +513,49 @@ export const AccountsPage: React.FC = () => {
             })}
           </div>
         )}
+      </section>
+
+      {/* Personal Backup & Restore (User-Owned Storage) */}
+      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Sao lưu &amp; Khôi phục dữ liệu trên máy của bạn
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Xuất toàn bộ danh sách nhóm, bài viết mẫu và bài nháp thành file JSON lưu trữ riêng trên máy tính để tự bảo vệ dữ liệu hoặc chuyển sang trình duyệt khác.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[16px]">download</span>
+              Xuất file sao lưu (.json)
+            </button>
+            <button
+              type="button"
+              disabled={restoringBackup}
+              onClick={() => backupInputRef.current?.click()}
+              className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-400 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[16px]">upload</span>
+              {restoringBackup ? 'Đang khôi phục...' : 'Khôi phục từ file'}
+            </button>
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                void handleRestoreBackupFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </div>
+        </div>
       </section>
 
       <ConnectAccountModal open={connectModalOpen} onClose={() => setConnectModalOpen(false)} />

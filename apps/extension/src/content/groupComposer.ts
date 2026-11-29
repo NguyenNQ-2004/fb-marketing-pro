@@ -16,6 +16,10 @@
     chunks: Uint8Array[];
     chunkBytes: number;
     expectedChunks: number;
+    extraPhotoLabels: string[];
+    extraSubmitLabels: string[];
+    extraUploadErrors: string[];
+    extraNonPostable: string[];
   };
   let run: Run | null = null;
 
@@ -254,14 +258,23 @@
 
   const postButton = () => {
     const editorEl = [...run!.dialog!.querySelectorAll<HTMLElement>('[contenteditable=true][role=textbox]')].find(visible);
-    const found = buttons(run!.dialog!, /^(Post|Đăng|Đăng bài|Submit|Gửi)$/i).filter(
-      (e) =>
-        (!editorEl || !editorEl.contains(e)) &&
-        e.getAttribute('aria-disabled') !== 'true' &&
-        !(e instanceof HTMLButtonElement && e.disabled) &&
-        getComputedStyle(e).pointerEvents !== 'none' &&
-        getComputedStyle(e).cursor !== 'not-allowed'
-    );
+    const extraSubmit = new Set((run?.extraSubmitLabels ?? []).map((s) => s.toLowerCase()));
+    const submitRegex = /^(Post|Đăng|Đăng bài|Submit|Gửi)$/i;
+    const matched = [...run!.dialog!.querySelectorAll<HTMLElement>('[role=button],button')].filter((e) => {
+      if (!visible(e)) return false;
+      const label = (e.getAttribute('aria-label') || e.innerText || '').replace(/\s+/g, ' ').trim();
+      return submitRegex.test(label) || extraSubmit.has(label.toLowerCase());
+    });
+    const found = matched
+      .filter((el, _, arr) => !arr.some((other) => other !== el && el.contains(other)))
+      .filter(
+        (e) =>
+          (!editorEl || !editorEl.contains(e)) &&
+          e.getAttribute('aria-disabled') !== 'true' &&
+          !(e instanceof HTMLButtonElement && e.disabled) &&
+          getComputedStyle(e).pointerEvents !== 'none' &&
+          getComputedStyle(e).cursor !== 'not-allowed'
+      );
     if (found.length === 0) return null;
     return found[found.length - 1];
   };
@@ -306,12 +319,24 @@
     return new File([rawBlob], name, { type: mime });
   };
 
+  const matchesUploadError = (text: string) => {
+    if (UPLOAD_ERROR_PATTERN.test(text)) return true;
+    const lower = text.toLowerCase();
+    return (run?.extraUploadErrors ?? []).some((p) => lower.includes(p.toLowerCase()));
+  };
+
+  const matchesNonPostable = (text: string) => {
+    if (NON_POSTABLE_GROUP_PATTERN.test(text)) return true;
+    const lower = text.toLowerCase();
+    return (run?.extraNonPostable ?? []).some((p) => lower.includes(p.toLowerCase()));
+  };
+
   const findDialogInlineError = (dlg: Element): string | null => {
     const candidates = [...dlg.querySelectorAll<HTMLElement>('[role=alert],[role=status],span,div')]
       .filter((e) => visible(e) && !e.closest('[contenteditable=true]'))
       .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
       .filter((t) => t.length > 0 && t.length <= 280);
-    return candidates.find((t) => UPLOAD_ERROR_PATTERN.test(t)) ?? null;
+    return candidates.find((t) => matchesUploadError(t)) ?? null;
   };
 
   const execute = async (message: any) => {
@@ -321,6 +346,7 @@
       if (expected.origin !== 'https://www.facebook.com' || !/^\/groups\/[^/]+\/?$/.test(expected.pathname)) {
         throw Error('DOM_CHANGED:URL nhóm đích không đúng định dạng Facebook Group.');
       }
+      const rcPatterns = message.remoteConfig?.patterns ?? {};
       run = {
         token: message.token,
         path: expected.pathname.replace(/\/$/, ''),
@@ -332,6 +358,10 @@
         chunks: [],
         chunkBytes: 0,
         expectedChunks: 0,
+        extraPhotoLabels: Array.isArray(rcPatterns.photoButtonLabels) ? rcPatterns.photoButtonLabels : [],
+        extraSubmitLabels: Array.isArray(rcPatterns.submitLabels) ? rcPatterns.submitLabels : [],
+        extraUploadErrors: Array.isArray(rcPatterns.uploadErrorExtra) ? rcPatterns.uploadErrorExtra : [],
+        extraNonPostable: Array.isArray(rcPatterns.nonPostableExtra) ? rcPatterns.nonPostableExtra : [],
       };
       guard();
       // Never replace an editor the user already opened or populated.
@@ -352,7 +382,7 @@
         if (found.length > 0) return found[0];
         // Fail fast if Facebook explicitly tells us this group cannot be viewed or joined/posted.
         const mainText = (root.textContent ?? '').replace(/\s+/g, ' ');
-        if (NON_POSTABLE_GROUP_PATTERN.test(mainText)) {
+        if (matchesNonPostable(mainText)) {
           throw Error('COMPOSER_UNAVAILABLE:Nhóm này không hỗ trợ đăng bài hoặc nội dung không khả dụng.');
         }
         const joinBtns = buttons(root, /^(Tham gia nhóm|Join group)$/i);
@@ -461,10 +491,14 @@
 
       // Always click Photo/video trigger if no multi-file input is already mounted inside the dialog.
       if (!findInput()) {
-        const photo = buttons(
-          run.dialog!,
-          /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh|video)(?:\s*(?:\/|hoặc|và|and)\s*(?:video|ảnh))?(?:\s+vào\s+bài\s+viết)?$/i
-        );
+        const extraPhoto = new Set((run.extraPhotoLabels ?? []).map((s) => s.toLowerCase()));
+        const photoRegex = /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh|video)(?:\s*(?:\/|hoặc|và|and)\s*(?:video|ảnh))?(?:\s+vào\s+bài\s+viết)?$/i;
+        const matchedPhoto = [...run.dialog!.querySelectorAll<HTMLElement>('[role=button],button')].filter((e) => {
+          if (!visible(e)) return false;
+          const label = (e.getAttribute('aria-label') || e.innerText || '').replace(/\s+/g, ' ').trim();
+          return photoRegex.test(label) || extraPhoto.has(label.toLowerCase());
+        });
+        const photo = matchedPhoto.filter((el, _, arr) => !arr.some((other) => other !== el && el.contains(other)));
         let trigger = photo[0] ?? null;
         if (!trigger) {
           const addRow = [...run.dialog!.querySelectorAll<HTMLElement>('*')]
@@ -523,7 +557,7 @@
         if (inlineErr) {
           throw Error(`MEDIA_FAILED:${inlineErr.slice(0, 260)}`);
         }
-        const sysErr = readSystemNoticeTexts().find((t) => UPLOAD_ERROR_PATTERN.test(t));
+        const sysErr = readSystemNoticeTexts().find((t) => matchesUploadError(t));
         if (sysErr) {
           throw Error(`MEDIA_FAILED:${sysErr.slice(0, 260)}`);
         }

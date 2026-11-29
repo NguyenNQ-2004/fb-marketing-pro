@@ -190,3 +190,4 @@ export class DemoMediaStorage {
 }
 
 export const demoMediaStorage = new DemoMediaStorage();
+export const localMediaStorage = demoMediaStorage;

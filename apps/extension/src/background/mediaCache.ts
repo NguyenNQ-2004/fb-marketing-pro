@@ -1,8 +1,8 @@
 const DB_NAME = 'fb_post_pro_media_cache';
 const STORE_NAME = 'media_blobs';
-const MAX_CACHE_BYTES = 150 * 1024 * 1024;
+const MAX_CACHE_BYTES = 400 * 1024 * 1024;
 const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024;
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 type CachedMediaRecord = {
   id: string;
