@@ -23,7 +23,7 @@ export type RemoteExtensionConfig = {
 
 export const DEFAULT_REMOTE_CONFIG: RemoteExtensionConfig = {
   version: 1,
-  latestExtensionVersion: '1.9.0',
+  latestExtensionVersion: '1.9.1',
   minExtensionVersion: '1.8.0',
   commandTimeouts: {
     attachMs: 100000,

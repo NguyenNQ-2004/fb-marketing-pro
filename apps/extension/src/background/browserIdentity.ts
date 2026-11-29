@@ -41,11 +41,14 @@ function isOtherProfileUrl(rawUrl: string | undefined, uid: string): boolean {
   }
 }
 
+const NON_PROFILE_LABEL_PATTERN =
+  /^(Facebook|Notifications|Thông báo|Trang chủ|Home|Menu|Trang cá nhân|Your profile|Profile|Tất cả|All|Bài viết|Posts|Giới thiệu|About|Bạn bè|Friends|Ảnh|Photos|Video|Videos|Xem thêm|More|Nhóm|Groups|Cài đặt|Settings|Bảng feed|Feeds|Đã lưu|Saved|Kỷ niệm|Memories|Tìm kiếm|Search|Tin nhắn|Chats|Messenger|Watch|Reels|Marketplace|Sự kiện|Events|Chơi game|Gaming|Xem trang cá nhân|See your profile)$/i;
+
 function cleanName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const text = raw.replace(/\s+/g, ' ').trim();
-  if (!text || text.length > 500) return null;
-  if (/^(Facebook|Notifications|Thông báo|Trang chủ|Home|Menu|Trang cá nhân|Your profile|Profile)$/i.test(text)) {
+  if (!text || text.length < 2 || text.length > 500) return null;
+  if (NON_PROFILE_LABEL_PATTERN.test(text)) {
     return null;
   }
   return text;
@@ -97,13 +100,31 @@ async function readProfileFromExistingTab(tabId: number, uid: string, allowMainP
         /(scontent|fbcdn\.net)/i.test(src) &&
         !/(rsrc\.php|emoji\.php|\/images\/emoji)/i.test(src);
 
+      const isIgnoredLabel = (txt: string) =>
+        /^(Facebook|Notifications|Thông báo|Trang chủ|Home|Menu|Trang cá nhân|Your profile|Profile|Tất cả|All|Bài viết|Posts|Giới thiệu|About|Bạn bè|Friends|Ảnh|Photos|Video|Videos|Xem thêm|More|Nhóm|Groups|Cài đặt|Settings|Bảng feed|Feeds|Đã lưu|Saved|Kỷ niệm|Memories|Tìm kiếm|Search|Tin nhắn|Chats|Messenger|Watch|Reels|Marketplace|Sự kiện|Events|Chơi game|Gaming|Xem trang cá nhân|See your profile)$/i.test(
+          txt
+        );
+
       let displayName: string | null = null;
       let avatarUrl: string | null = null;
 
       if (canReadMain) {
         const heading = document.querySelector('[role="main"] h1');
-        if (heading) {
-          displayName = (heading.textContent ?? '').replace(/\s+/g, ' ').trim() || null;
+        if (heading && !heading.closest('[role="tablist"], nav')) {
+          const cand = (heading.textContent ?? '').replace(/\s+/g, ' ').trim();
+          if (cand.length >= 2 && cand.length <= 120 && !isIgnoredLabel(cand)) {
+            displayName = cand;
+          }
+        }
+        if (!displayName && document.title) {
+          const fromTitle = document.title
+            .replace(/^\(\d+\+?\)\s*/, '')
+            .replace(/\s*[-|–]\s*Facebook$/i, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (fromTitle.length >= 2 && fromTitle.length <= 120 && !isIgnoredLabel(fromTitle)) {
+            displayName = fromTitle;
+          }
         }
         const main = document.querySelector('[role="main"]');
         if (main) {
@@ -137,14 +158,16 @@ async function readProfileFromExistingTab(tabId: number, uid: string, allowMainP
         const selfLink = [...document.querySelectorAll<HTMLAnchorElement>(
           `a[href*="/profile.php?id=${targetUid}"], a[href="/me/"], a[href="/me"]`
         )]
-          .filter(visible)
+          .filter((a) => {
+            if (!visible(a) || a.closest('[role="tablist"], [role="tab"]')) return false;
+            try {
+              const u = new URL(a.href, location.origin);
+              if (u.searchParams.get('sk')) return false;
+            } catch {}
+            return true;
+          })
           .map((a) => (a.textContent ?? '').replace(/\s+/g, ' ').trim())
-          .find(
-            (txt) =>
-              txt.length >= 2 &&
-              txt.length <= 120 &&
-              !/^(Trang cá nhân|Your profile|Trang chủ|Home|Menu|Facebook|Xem trang cá nhân)$/i.test(txt)
-          );
+          .find((txt) => txt.length >= 2 && txt.length <= 120 && !isIgnoredLabel(txt));
         if (selfLink) displayName = selfLink;
       }
 

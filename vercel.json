@@ -11,7 +11,7 @@
     },
     {
       "source": "/downloads/companion-latest.zip",
-      "destination": "/downloads/FB-POST-PRO-Extension-1.9.0.zip"
+      "destination": "/downloads/FB-POST-PRO-Extension-1.9.1.zip"
     },
     {
       "source": "/((?!api(?:/|$)|downloads(?:/|$)).*)",

@@ -184,16 +184,25 @@ async function nextQueuedItemId(
   preferredTaskId?: string | null,
   userId?: string | null
 ): Promise<{ itemId: string; taskId: string } | null> {
-  const [tasks, browserAccountId] = await Promise.all([
-    api('/tasks') as Promise<any[]>,
-    userId ? resolveCurrentBrowserAccountId(userId) : Promise.resolve(null),
-  ]);
-  const runnable = tasks.filter(
-    (task) =>
-      task.executionMode === 'MANUAL_GROUP' &&
-      !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
-      (!browserAccountId || !task.facebookAccountId || task.facebookAccountId === browserAccountId)
-  );
+  const browserAccountId = userId ? await resolveCurrentBrowserAccountId(userId) : null;
+  const isTaskRunnable = (task: any) =>
+    task &&
+    task.executionMode === 'MANUAL_GROUP' &&
+    !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
+    (!browserAccountId || !task.facebookAccountId || task.facebookAccountId === browserAccountId);
+
+  if (preferredTaskId) {
+    const directTask = await api(`/tasks/${preferredTaskId}`).catch(() => null);
+    if (isTaskRunnable(directTask)) {
+      const directCandidate = (directTask.items ?? []).find((item: any) =>
+        ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)
+      );
+      if (directCandidate?.id) return { itemId: directCandidate.id, taskId: directTask.id };
+    }
+  }
+
+  const tasks = (await api('/tasks')) as any[];
+  const runnable = tasks.filter(isTaskRunnable);
   const ordered = preferredTaskId
     ? [...runnable.filter((t) => t.id === preferredTaskId), ...runnable.filter((t) => t.id !== preferredTaskId)]
     : runnable;

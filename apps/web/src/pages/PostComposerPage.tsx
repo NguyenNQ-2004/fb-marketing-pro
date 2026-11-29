@@ -259,14 +259,28 @@ export const PostComposerPage: React.FC = () => {
     [showingAllSlots, visibleDraftPool]
   );
 
+  // Groups strictly scoped to selected Facebook profile (plus unassigned legacy groups)
+  const profileGroups = useMemo(() => {
+    if (!selectedAccountId) return groups;
+    return groups.filter((g) => !g.facebookAccountId || g.facebookAccountId === selectedAccountId);
+  }, [groups, selectedAccountId]);
+  const profileGroupIdSet = useMemo(() => new Set(profileGroups.map((g) => g.id)), [profileGroups]);
+
+  // Fanpages strictly filtered by selectedAccountId
+  const accountPages = useMemo(
+    () => pages.filter((p) => p.facebookAccountId === selectedAccountId),
+    [pages, selectedAccountId]
+  );
+  const accountPageIdSet = useMemo(() => new Set(accountPages.map((p) => p.id)), [accountPages]);
+
   const activeDraftId = activeDraft?.id ?? '';
   const selectedGroupIds = useMemo(
-    () => (activeDraftId ? groupIdsByDraftId[activeDraftId] ?? [] : []),
-    [groupIdsByDraftId, activeDraftId]
+    () => (activeDraftId ? (groupIdsByDraftId[activeDraftId] ?? []).filter((id) => profileGroupIdSet.has(id)) : []),
+    [groupIdsByDraftId, activeDraftId, profileGroupIdSet]
   );
   const selectedPageIds = useMemo(
-    () => (activeDraftId ? pageIdsByDraftId[activeDraftId] ?? [] : []),
-    [pageIdsByDraftId, activeDraftId]
+    () => (activeDraftId ? (pageIdsByDraftId[activeDraftId] ?? []).filter((id) => accountPageIdSet.has(id)) : []),
+    [pageIdsByDraftId, activeDraftId, accountPageIdSet]
   );
 
   const selectedAccount = useMemo(
@@ -331,18 +345,6 @@ export const PostComposerPage: React.FC = () => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [syncStatus?.queue?.active, syncStatus?.queue?.nextDueAt]);
-
-  // Groups strictly scoped to selected Facebook profile (plus unassigned legacy groups)
-  const profileGroups = useMemo(() => {
-    if (!selectedAccountId) return groups;
-    return groups.filter((g) => !g.facebookAccountId || g.facebookAccountId === selectedAccountId);
-  }, [groups, selectedAccountId]);
-
-  // Fanpages strictly filtered by selectedAccountId
-  const accountPages = useMemo(
-    () => pages.filter((p) => p.facebookAccountId === selectedAccountId),
-    [pages, selectedAccountId]
-  );
 
   // Many-to-many map: groupId -> GroupCollection[]
   const collectionsByGroupId = useMemo(() => {
@@ -1863,8 +1865,8 @@ export const PostComposerPage: React.FC = () => {
                 const hasContent = hasPublishableContent(draft);
                 const assignedCount =
                   targetType === 'GROUP'
-                    ? (groupIdsByDraftId[draft.id] ?? []).length
-                    : (pageIdsByDraftId[draft.id] ?? []).length;
+                    ? (groupIdsByDraftId[draft.id] ?? []).filter((id) => profileGroupIdSet.has(id)).length
+                    : (pageIdsByDraftId[draft.id] ?? []).filter((id) => accountPageIdSet.has(id)).length;
 
                 return (
                   <div

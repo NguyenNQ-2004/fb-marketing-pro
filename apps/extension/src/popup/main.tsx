@@ -122,12 +122,23 @@ function Popup() {
     }
   };
 
+  const queuedTaskId = state.queue?.active ? state.queue.taskId ?? state.queue.sourceTaskId : null;
+  const hasRunnableItem = (t: PublishingTask) =>
+    t.items.some((i) => ['WAITING_CONFIRMATION', 'PENDING', 'PROCESSING'].includes(i.status));
+
   const task: PublishingTask | undefined =
+    (queuedTaskId ? state.tasks.find((t: PublishingTask) => t.id === queuedTaskId) : undefined) ??
     state.tasks.find(
       (t: PublishingTask) =>
         !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(t.status) &&
-        t.items.some((i) => ['WAITING_CONFIRMATION', 'PENDING', 'PROCESSING', 'NEEDS_REVIEW'].includes(i.status))
-    ) ?? state.tasks.find((t: PublishingTask) => t.status === 'PAUSED');
+        hasRunnableItem(t)
+    ) ??
+    state.tasks.find(
+      (t: PublishingTask) =>
+        !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(t.status) &&
+        t.items.some((i) => i.status === 'NEEDS_REVIEW')
+    ) ??
+    state.tasks.find((t: PublishingTask) => t.status === 'PAUSED');
 
   const actionableItem = task?.items.find((i) =>
     ['PROCESSING', 'PENDING', 'WAITING_CONFIRMATION'].includes(i.status)

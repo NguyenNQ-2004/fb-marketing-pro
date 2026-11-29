@@ -3,7 +3,7 @@ declare const __LATEST_EXTENSION_VERSION__: string | undefined;
 export const LATEST_EXTENSION_VERSION =
   typeof __LATEST_EXTENSION_VERSION__ === 'string' && __LATEST_EXTENSION_VERSION__.trim()
     ? __LATEST_EXTENSION_VERSION__.trim()
-    : '1.9.0';
+    : '1.9.1';
 
 export const EXTENSION_DOWNLOAD_FILENAME = `FB-POST-PRO-Extension-${LATEST_EXTENSION_VERSION}.zip`;
 export const EXTENSION_DOWNLOAD_HREF = `/downloads/${EXTENSION_DOWNLOAD_FILENAME}`;
