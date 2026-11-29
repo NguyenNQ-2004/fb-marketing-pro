@@ -1548,10 +1548,19 @@ export const PostComposerPage: React.FC = () => {
                     Chờ chạy: {liveTaskProgress.pending}
                   </span>
                 )}
-                {liveTaskProgress.needsReview + liveTaskProgress.waitingConfirmation > 0 && (
+                {liveTaskProgress.waitingConfirmation > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium">
+                    Chờ đến lượt: {liveTaskProgress.waitingConfirmation}
+                  </span>
+                )}
+                {liveTaskProgress.needsReview > 0 && (
                   <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 text-[11px] font-semibold">
-                    Cần xác nhận / kiểm tra:{' '}
-                    {liveTaskProgress.needsReview + liveTaskProgress.waitingConfirmation}
+                    Đã gửi / Cần kiểm tra: {liveTaskProgress.needsReview}
+                  </span>
+                )}
+                {liveQueueState?.active && (liveQueueState.networkRetries ?? 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                    Mạng chậm — tự thử lại ({liveQueueState.networkRetries}/5)
                   </span>
                 )}
                 {liveTaskProgress.failed > 0 && (

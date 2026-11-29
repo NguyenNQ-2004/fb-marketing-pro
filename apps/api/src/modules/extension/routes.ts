@@ -18,7 +18,7 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
     res.setHeader('Cache-Control','public, max-age=300');
     send(res,{
       version:1,
-      latestExtensionVersion:process.env.LATEST_EXTENSION_VERSION??'1.9.1',
+      latestExtensionVersion:process.env.LATEST_EXTENSION_VERSION??'1.9.2',
       minExtensionVersion:'1.8.0',
       commandTimeouts:{attachMs:100000,submitMs:105000,tabLoadMs:30000},
       patterns:{

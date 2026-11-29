@@ -13,6 +13,7 @@ export type ExtensionQueueState = {
   loopRound: number;
   waitingNextRound: boolean;
   lastLoopError: string | null;
+  networkRetries?: number;
 };
 
 export type ExtensionSafetyLock = {

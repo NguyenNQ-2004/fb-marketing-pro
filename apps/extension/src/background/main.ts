@@ -32,6 +32,7 @@ type AutoQueueState = {
   waitingNextRound: boolean;
   lastLoopError: string | null;
   consecutiveFailures: number;
+  networkRetries?: number;
 };
 
 const EMPTY_QUEUE: AutoQueueState = {
@@ -46,6 +47,7 @@ const EMPTY_QUEUE: AutoQueueState = {
   waitingNextRound: false,
   lastLoopError: null,
   consecutiveFailures: 0,
+  networkRetries: 0,
 };
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -55,6 +57,16 @@ const serial = <T>(fn: () => Promise<T>) => {
   return next;
 };
 
+class TransientApiError extends Error {}
+
+function isTransientError(err: unknown): boolean {
+  if (err instanceof TransientApiError) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /signal timed out|timed out|quá thời gian|mất kết nối|failed to fetch|networkerror|network error|load failed|HTTP 5\d\d|HTTP 429/i.test(
+    msg
+  );
+}
+
 let recoveringSession = false;
 async function api(path: string, method = 'GET', body?: unknown, allowReconnect = true): Promise<any> {
   const session = await getSession();
@@ -63,38 +75,71 @@ async function api(path: string, method = 'GET', body?: unknown, allowReconnect 
     await saveSession(null);
     throw Error('Phiên thiết bị hết hạn. Hãy ghép nối lại.');
   }
-  const response = await fetch(session.base + '/extension' + path, {
-    method,
-    headers: {
-      Authorization: `Device ${session.token}`,
-      ...(method !== 'GET'
-        ? { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' }
-        : {}),
-    },
-    ...(method !== 'GET' ? { body: JSON.stringify(body ?? {}) } : {}),
-    signal: AbortSignal.timeout(15000),
-  });
-  const result = await response.json();
-  if (!response.ok) {
-    if (response.status === 401) {
-      await saveSession(null);
-      if (allowReconnect && !recoveringSession) {
-        recoveringSession = true;
-        try {
-          const recovered = await autoConnect(heartbeat, () => publisher.cancel(), false, {
-            silent: true,
-          }).catch(() => ({ paired: false }));
-          if (recovered?.paired) {
-            return await api(path, method, body, false);
+
+  const canRetryInPlace = method === 'GET' || path.endsWith('/clone-round');
+  const maxAttempts = canRetryInPlace ? 2 : 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(session.base + '/extension' + path, {
+        method,
+        headers: {
+          Authorization: `Device ${session.token}`,
+          ...(method !== 'GET'
+            ? { 'Content-Type': 'application/json', 'X-CSRF-Protection': '1' }
+            : {}),
+        },
+        ...(method !== 'GET' ? { body: JSON.stringify(body ?? {}) } : {}),
+        signal: AbortSignal.timeout(35000),
+      });
+    } catch (fetchErr) {
+      const rawMsg = fetchErr instanceof Error ? fetchErr.message : '';
+      const isTimeout =
+        (fetchErr instanceof Error && fetchErr.name === 'TimeoutError') ||
+        /signal timed out|aborted/i.test(rawMsg);
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      throw new TransientApiError(
+        isTimeout
+          ? 'Kết nối máy chủ bị chậm (quá thời gian phản hồi 35 giây).'
+          : 'Mất kết nối mạng tạm thời tới máy chủ.'
+      );
+    }
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401) {
+        await saveSession(null);
+        if (allowReconnect && !recoveringSession) {
+          recoveringSession = true;
+          try {
+            const recovered = await autoConnect(heartbeat, () => publisher.cancel(), false, {
+              silent: true,
+            }).catch(() => ({ paired: false }));
+            if (recovered?.paired) {
+              return await api(path, method, body, false);
+            }
+          } finally {
+            recoveringSession = false;
           }
-        } finally {
-          recoveringSession = false;
         }
       }
+      if (response.status >= 500 || response.status === 429) {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        throw new TransientApiError(
+          result?.error?.message ?? `Máy chủ đang bận tạm thời (HTTP ${response.status}).`
+        );
+      }
+      throw Error(result?.error?.message ?? `Không thể kết nối API (HTTP ${response.status}).`);
     }
-    throw Error(result.error?.message ?? 'Không thể kết nối API.');
+    return result.data;
   }
-  return result.data;
 }
 
 async function getQueueState(): Promise<AutoQueueState> {
@@ -116,7 +161,25 @@ async function getQueueState(): Promise<AutoQueueState> {
     waitingNextRound: raw.waitingNextRound === true,
     lastLoopError: typeof raw.lastLoopError === 'string' ? raw.lastLoopError : null,
     consecutiveFailures: Number.isInteger(failuresVal) && failuresVal >= 0 ? failuresVal : 0,
+    networkRetries: Number.isInteger(Number(raw.networkRetries)) && Number(raw.networkRetries) >= 0 ? Number(raw.networkRetries) : 0,
   };
+}
+
+async function scheduleTransientQueueRetry(qState: AutoQueueState, err: unknown): Promise<boolean> {
+  if (!qState.active || !isTransientError(err)) return false;
+  const attempt = (qState.networkRetries ?? 0) + 1;
+  if (attempt > 5) return false;
+  const backoffSec = [35, 60, 90, 120, 180][attempt - 1] ?? 120;
+  const retryAt = Date.now() + backoffSec * 1000;
+  await setQueueState({
+    ...qState,
+    nextDueAt: retryAt,
+    networkRetries: attempt,
+    lastLoopError: null,
+  });
+  await chrome.alarms.create('auto-next-post', { when: retryAt });
+  await notifyWebSyncUpdated('tasks');
+  return true;
 }
 
 async function setQueueState(state: AutoQueueState): Promise<void> {
@@ -351,28 +414,29 @@ async function handlePublisherFinished(info: {
         waitingNextRound: false,
         lastLoopError: null,
         consecutiveFailures: nextFailures,
+        networkRetries: 0,
       });
       await chrome.alarms.create('auto-next-post', { when: nextDueAt });
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
 
     if (!qState.loopEnabled) {
       await clearQueueState();
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
 
     const finishedTaskId = qState.taskId ?? qState.sourceTaskId;
     if (!finishedTaskId) {
       await clearQueueState();
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
     const finishedTask = await serial(() => api(`/tasks/${finishedTaskId}`)).catch(() => null);
     if (!finishedTask || ['PAUSED', 'CANCELLED'].includes(finishedTask.status)) {
       await clearQueueState();
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
     const anySubmitted = (finishedTask.items ?? []).some((item: any) =>
@@ -380,7 +444,7 @@ async function handlePublisherFinished(info: {
     );
     if (!anySubmitted) {
       await clearQueueState('Tất cả mục trong vòng vừa rồi đều lỗi nên đã tự dừng chế độ lặp.');
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
 
@@ -398,12 +462,18 @@ async function handlePublisherFinished(info: {
       waitingNextRound: true,
       lastLoopError: null,
       consecutiveFailures: nextFailures,
+      networkRetries: 0,
     });
     await chrome.alarms.create('auto-next-post', { when: nextDueAt });
-    await notifyWebSyncUpdated();
-  } catch {
-    await clearQueueState();
-    await notifyWebSyncUpdated();
+    await notifyWebSyncUpdated('tasks');
+  } catch (err) {
+    if (await scheduleTransientQueueRetry(qState, err)) {
+      return;
+    }
+    await clearQueueState(
+      err instanceof Error ? err.message : 'Không thể lên lịch lượt đăng kế tiếp.'
+    );
+    await notifyWebSyncUpdated('tasks');
   }
 }
 
@@ -475,8 +545,9 @@ async function resumeAutoQueueIfDue() {
         waitingNextRound: false,
         lastLoopError: null,
         consecutiveFailures: 0,
+        networkRetries: 0,
       });
-      await notifyWebSyncUpdated();
+      await notifyWebSyncUpdated('tasks');
       await publisher.start(candidate.id);
       return;
     }
@@ -484,6 +555,7 @@ async function resumeAutoQueueIfDue() {
     const next = await serial(() => nextQueuedItemId(qState.taskId, session.device.userId));
     if (!next) {
       await clearQueueState();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
     await setQueueState({
@@ -494,18 +566,26 @@ async function resumeAutoQueueIfDue() {
       sourceTaskId: next.taskId,
       nextDueAt: null,
       waitingNextRound: false,
+      lastLoopError: null,
       consecutiveFailures: qState.consecutiveFailures,
+      networkRetries: 0,
     });
     await publisher.start(next.itemId);
   } catch (err) {
     if (!(await getSession())) {
       await clearQueueState();
+      await notifyWebSyncUpdated('tasks');
       return;
     }
-    await clearQueueState(
-      err instanceof Error ? err.message : 'Không thể tiếp tục chuỗi đăng lặp.'
-    );
-    await notifyWebSyncUpdated();
+    if (await scheduleTransientQueueRetry(qState, err)) {
+      return;
+    }
+    const rawMsg = err instanceof Error ? err.message : '';
+    const friendlyMsg = isTransientError(err)
+      ? 'Mất kết nối máy chủ quá lâu sau 5 lần tự thử lại. Hãy kiểm tra mạng rồi bấm "Tiếp tục đăng".'
+      : rawMsg || 'Không thể tiếp tục chuỗi đăng lặp.';
+    await clearQueueState(friendlyMsg);
+    await notifyWebSyncUpdated('tasks');
   }
 }
 
