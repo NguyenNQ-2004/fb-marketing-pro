@@ -27,6 +27,7 @@ import { demoMediaStorage } from '../services/mediaStorage';
 import { apiClient } from '../services/apiClient';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
+import { useAuthModal } from '../state/AuthModalContext';
 import type {
   FacebookGroup,
   GroupCollection,
@@ -155,8 +156,22 @@ export const PostComposerPage: React.FC = () => {
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [taskActionBusy, setTaskActionBusy] = useState(false);
   const [cancellingLiveTaskOpen, setCancellingLiveTaskOpen] = useState(false);
+  const [showExtraSlots, setShowExtraSlots] = useState(false);
+  const [guestDraftContentBySlot, setGuestDraftContentBySlot] = useState<
+    Record<number, { content: string; linkUrl: string | null }>
+  >({});
 
+  const { openAuthModal } = useAuthModal();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const requireAuth = (reason?: string) => {
+    if (currentUser) return true;
+    openAuthModal({
+      mode: 'login',
+      reason: reason ?? 'Đăng nhập để sử dụng đầy đủ công cụ FB POST PRO.',
+    });
+    return false;
+  };
 
   // Keep selectedAccountId valid when accounts list changes (e.g., user switch)
   useEffect(() => {
@@ -199,9 +214,48 @@ export const PostComposerPage: React.FC = () => {
     setPageIdsByDraftId({});
   }, [currentUser?.id, draftPosts]);
 
+  const visibleDraftPool: Post[] = useMemo(() => {
+    if (currentUser && draftPosts.length > 0) return draftPosts;
+    return Array.from({ length: 10 }, (_, idx) => {
+      const slot = idx + 1;
+      const local = guestDraftContentBySlot[slot];
+      return {
+        id: `guest-slot-${slot}`,
+        userId: 'guest',
+        slotNumber: slot,
+        status: 'DRAFT',
+        savedName: null,
+        content: local?.content ?? '',
+        linkUrl: local?.linkUrl ?? null,
+        media: [],
+        createdAt: '',
+        updatedAt: '',
+      };
+    });
+  }, [currentUser, draftPosts, guestDraftContentBySlot]);
+
   const activeDraft: Post | undefined = useMemo(
-    () => draftPosts.find((d) => d.slotNumber === activeSlotNumber) ?? draftPosts[0],
-    [draftPosts, activeSlotNumber]
+    () => visibleDraftPool.find((d) => d.slotNumber === activeSlotNumber) ?? visibleDraftPool[0],
+    [visibleDraftPool, activeSlotNumber]
+  );
+
+  const hasContentInExtraSlots = useMemo(
+    () =>
+      visibleDraftPool
+        .filter((d) => (d.slotNumber ?? 1) > 5)
+        .some(
+          (d) =>
+            hasPublishableContent(d) ||
+            selectedDraftIds.includes(d.id) ||
+            (groupIdsByDraftId[d.id]?.length ?? 0) > 0 ||
+            (pageIdsByDraftId[d.id]?.length ?? 0) > 0
+        ),
+    [visibleDraftPool, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId]
+  );
+  const showingAllSlots = showExtraSlots || activeSlotNumber > 5 || hasContentInExtraSlots;
+  const displayedDraftSlots = useMemo(
+    () => (showingAllSlots ? visibleDraftPool : visibleDraftPool.slice(0, 5)),
+    [showingAllSlots, visibleDraftPool]
   );
 
   const activeDraftId = activeDraft?.id ?? '';
@@ -342,12 +396,14 @@ export const PostComposerPage: React.FC = () => {
   }, [profileGroups, groupSearch, activeCollectionId, collectionItems, approvalFilter]);
 
   const handleAccountChange = (newAccountId: string) => {
+    if (!requireAuth('Đăng nhập để chọn hoặc quản lý hồ sơ Facebook.')) return;
     setSelectedAccountId(newAccountId);
     // Clear invalid Fanpage selections immediately when switching account
     setPageIdsByDraftId({});
   };
 
   const toggleDraftSelection = (postId: string) => {
+    if (!requireAuth('Đăng nhập để chọn bài viết đưa vào tác vụ đăng.')) return;
     setSelectedDraftIds((prev) =>
       prev.includes(postId) ? prev.filter((id) => id !== postId) : [...prev, postId]
     );
@@ -355,6 +411,7 @@ export const PostComposerPage: React.FC = () => {
 
   const handleMediaFiles = async (fileList: FileList | null) => {
     if (!fileList || !activeDraft) return;
+    if (!requireAuth('Đăng nhập để tải ảnh hoặc video đính kèm lên bài viết.')) return;
     const files = Array.from(fileList);
     const currentMedia = activeDraft.media;
     const remainingSlots = MAX_MEDIA_PER_POST - currentMedia.length;
@@ -461,6 +518,7 @@ export const PostComposerPage: React.FC = () => {
   };
 
   const handleToggleGroup = (groupId: string) => {
+    if (!requireAuth('Đăng nhập để chọn nhóm Facebook thực hiện đăng bài.')) return;
     if (!activeDraftId) return;
     setGroupIdsByDraftId((prev) => {
       const current = prev[activeDraftId] ?? [];
@@ -540,6 +598,7 @@ export const PostComposerPage: React.FC = () => {
   };
 
   const handleQuickScanGroups = async () => {
+    if (!requireAuth('Đăng nhập để quét danh sách nhóm Facebook qua Extension.')) return;
     if (IS_DEMO_MODE || !currentUser || scanningGroups) return;
     setScanningGroups(true);
     try {
@@ -663,6 +722,10 @@ export const PostComposerPage: React.FC = () => {
   };
 
   const handleOpenPublishConfirmation = () => {
+    if (!requireAuth('Đăng nhập để tạo tác vụ đăng bài hoặc lên lịch tự động.')) {
+      return;
+    }
+
     if (!usageSummary.isActive) {
       addToast(
         'error',
@@ -1129,8 +1192,37 @@ export const PostComposerPage: React.FC = () => {
     <>
     {uploadProgress !== null && <div role="status" className="fixed bottom-4 right-4 z-[100] rounded-lg bg-slate-900 px-4 py-2 text-xs text-white">Đang tải tệp: {uploadProgress}%</div>}
     <div className="space-y-4">
+      {/* Guest Welcome Strip (Main screen showcase; login modal opens when using tools) */}
+      {!currentUser && (
+        <div className="rounded-xl bg-white border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[20px]">auto_awesome</span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900">
+                Công cụ soạn bài &amp; đăng tự động lên Nhóm Facebook, Fanpage
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Bạn có thể xem giao diện và soạn thử nội dung ngay. Bấm tính năng bất kỳ hoặc Đăng nhập để bắt đầu sử dụng.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openAuthModal({ mode: 'login' })}
+              className="h-8.5 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs"
+            >
+              <span className="material-symbols-outlined text-[16px]">login</span>
+              Đăng nhập để sử dụng
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Loading Workspace Indicator */}
-      {!workspaceLoaded && (
+      {currentUser && !workspaceLoaded && (
         <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-center gap-2.5">
           <span className="material-symbols-outlined text-blue-600 text-[18px] shrink-0">sync</span>
           <span>Đang tải hồ sơ Facebook, danh sách nhóm và các bài nháp từ máy chủ...</span>
@@ -1138,7 +1230,7 @@ export const PostComposerPage: React.FC = () => {
       )}
 
       {/* Expired / Inactive Subscription Guard Banner */}
-      {workspaceLoaded && !usageSummary.isActive && (
+      {currentUser && workspaceLoaded && !usageSummary.isActive && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <span className="material-symbols-outlined text-rose-600 text-[20px] mt-0.5">
@@ -1252,7 +1344,11 @@ export const PostComposerPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setTargetType('PAGE')}
+                onClick={() => {
+                  if (requireAuth('Đăng nhập để kết nối và chọn Fanpage.')) {
+                    setTargetType('PAGE');
+                  }
+                }}
                 className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors ${
                   targetType === 'PAGE'
                     ? 'bg-white text-blue-700 shadow-xs'
@@ -1371,14 +1467,18 @@ export const PostComposerPage: React.FC = () => {
 
           <button
             type="button"
-            disabled={!workspaceLoaded || !usageSummary.isActive}
+            disabled={Boolean(currentUser && (!workspaceLoaded || !usageSummary.isActive))}
             onClick={handleOpenPublishConfirmation}
             className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs"
           >
             <span className="material-symbols-outlined text-[17px]">
-              {publishMode === 'SCHEDULE' ? 'schedule_send' : 'send'}
+              {!currentUser ? 'login' : publishMode === 'SCHEDULE' ? 'schedule_send' : 'send'}
             </span>
-            {!workspaceLoaded
+            {!currentUser
+              ? publishMode === 'SCHEDULE'
+                ? 'Đăng nhập để lên lịch'
+                : 'Đăng nhập để đăng bài'
+              : !workspaceLoaded
               ? 'Đang tải dữ liệu...'
               : publishMode === 'SCHEDULE'
               ? 'Lên lịch tác vụ'
@@ -1609,24 +1709,32 @@ export const PostComposerPage: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-0.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
             {liveImmediateTask.items.map((item) => {
               const itemMeta = TASK_ITEM_STATUS_META[item.status];
               return (
                 <button
                   key={item.id}
                   type="button"
+                  title={item.errorMessage ?? undefined}
                   onClick={() => setDrawerTaskId(liveImmediateTask.id)}
-                  className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50/70 transition-colors flex items-center justify-between gap-2"
+                  className="text-left px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50/70 transition-colors flex flex-col gap-0.5"
                 >
-                  <span className="text-[11px] font-medium text-slate-800 truncate">
-                    {item.destinationNameSnapshot}
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${itemMeta.badgeClass}`}
-                  >
-                    {itemMeta.label}
-                  </span>
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="text-[11px] font-medium text-slate-800 truncate">
+                      {item.destinationNameSnapshot}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${itemMeta.badgeClass}`}
+                    >
+                      {itemMeta.label}
+                    </span>
+                  </div>
+                  {item.status === 'FAILED' && item.errorMessage && (
+                    <span className="text-[10px] text-rose-600 truncate block w-full">
+                      {item.errorMessage}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1641,16 +1749,20 @@ export const PostComposerPage: React.FC = () => {
           <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h1 className="text-sm font-bold text-slate-900">
-                Soạn nội dung bài viết (10 khung bài nháp)
+                Soạn nội dung bài viết
               </h1>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Chọn tab để chỉnh sửa, đánh dấu ô chọn để đưa nhiều bài vào cùng 1 tác vụ.
+                Chọn khung bài để soạn thảo; tích ô chọn nếu muốn gộp nhiều bài trong cùng lượt đăng.
               </p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowSavedDrawer((s) => !s)}
+                onClick={() => {
+                  if (requireAuth('Đăng nhập để mở thư viện bài viết đã lưu.')) {
+                    setShowSavedDrawer((s) => !s);
+                  }
+                }}
                 className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <span className="material-symbols-outlined text-[16px]">bookmarks</span>
@@ -1726,10 +1838,10 @@ export const PostComposerPage: React.FC = () => {
             </div>
           )}
 
-          {/* 10 Independent Draft Slot Tabs */}
-          <div className="px-5 pt-3.5 pb-3 border-b border-slate-100">
+          {/* Draft Slot Tabs (5 clean primary tabs + expandable 6..10) */}
+          <div className="px-5 pt-3.5 pb-3 border-b border-slate-100 space-y-2">
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-              {draftPosts.map((draft) => {
+              {displayedDraftSlots.map((draft) => {
                 const slot = draft.slotNumber ?? 1;
                 const isEditing = slot === activeSlotNumber;
                 const isChecked = selectedDraftIds.includes(draft.id);
@@ -1783,6 +1895,20 @@ export const PostComposerPage: React.FC = () => {
                 );
               })}
             </div>
+            {!hasContentInExtraSlots && activeSlotNumber <= 5 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowExtraSlots((prev) => !prev)}
+                  className="text-[11px] font-medium text-slate-500 hover:text-blue-600 inline-flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-[14px]">
+                    {showingAllSlots ? 'expand_less' : 'expand_more'}
+                  </span>
+                  {showingAllSlots ? 'Thu gọn Bài 6–10' : 'Hiện thêm Bài 6–10'}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Active Draft Editor */}
@@ -1811,21 +1937,38 @@ export const PostComposerPage: React.FC = () => {
               {/* Text Content */}
               <div>
                 <label htmlFor="draft-content" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Nội dung văn bản (có thể bỏ trống nếu có ảnh/video hoặc link)
+                  Nội dung bài viết (tùy chọn nếu đã có ảnh/video hoặc link)
                 </label>
                 <textarea
                   id="draft-content"
                   rows={6}
                   value={activeDraft.content}
-                  onChange={async (e) =>
-                    await updateDraftSlot(activeSlotNumber, { content: e.target.value })
-                  }
+                  onChange={async (e) => {
+                    const nextVal = e.target.value;
+                    if (!currentUser) {
+                      setGuestDraftContentBySlot((prev) => ({
+                        ...prev,
+                        [activeSlotNumber]: {
+                          content: nextVal,
+                          linkUrl: prev[activeSlotNumber]?.linkUrl ?? null,
+                        },
+                      }));
+                      return;
+                    }
+                    await updateDraftSlot(activeSlotNumber, { content: nextVal });
+                  }}
                   placeholder="Nhập nội dung bài viết Facebook của bạn tại đây..."
                   className="w-full p-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 resize-y"
                 />
                 <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
                   <span>{activeDraft.content.length} ký tự</span>
-                  <span>{IS_DEMO_MODE ? 'Tự động lưu nháp cục bộ (DEMO)' : 'Tự động lưu nháp lên máy chủ'}</span>
+                  <span>
+                    {!currentUser
+                      ? 'Đang soạn thử (đăng nhập để lưu nháp & đăng bài)'
+                      : IS_DEMO_MODE
+                      ? 'Tự động lưu nháp cục bộ (DEMO)'
+                      : 'Tự động lưu nháp lên máy chủ'}
+                  </span>
                 </div>
               </div>
 
@@ -1838,11 +1981,22 @@ export const PostComposerPage: React.FC = () => {
                   id="draft-link"
                   type="url"
                   value={activeDraft.linkUrl ?? ''}
-                  onChange={async (e) =>
+                  onChange={async (e) => {
+                    const nextUrl = e.target.value || null;
+                    if (!currentUser) {
+                      setGuestDraftContentBySlot((prev) => ({
+                        ...prev,
+                        [activeSlotNumber]: {
+                          content: prev[activeSlotNumber]?.content ?? '',
+                          linkUrl: nextUrl,
+                        },
+                      }));
+                      return;
+                    }
                     await updateDraftSlot(activeSlotNumber, {
-                      linkUrl: e.target.value || null,
-                    })
-                  }
+                      linkUrl: nextUrl,
+                    });
+                  }}
                   placeholder="https://example.com/san-pham"
                   className="w-full h-10 px-3.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
                 />
@@ -1855,7 +2009,7 @@ export const PostComposerPage: React.FC = () => {
                     Ảnh &amp; Video đính kèm ({activeDraft.media.length}/{MAX_MEDIA_PER_POST})
                   </label>
                   <span className={`text-[11px] px-2 py-0.5 rounded ${IS_DEMO_MODE ? 'text-amber-700 bg-amber-50' : 'text-slate-600 bg-slate-100'}`}>
-                    {IS_DEMO_MODE ? 'Lưu tạm cục bộ trên trình duyệt (DEMO)' : 'Lưu an toàn trên máy chủ (tối đa 16MB/tệp)'}
+                    {IS_DEMO_MODE ? 'Lưu tạm cục bộ (DEMO)' : 'Tự động tối ưu ảnh JPG · tối đa 16MB/tệp'}
                   </span>
                 </div>
 
@@ -1876,13 +2030,17 @@ export const PostComposerPage: React.FC = () => {
                         Kéo thả ảnh/video vào đây hoặc bấm chọn tệp
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        JPG, PNG, WEBP, GIF (&le;20MB) · MP4, WEBM, MOV (&le;100MB)
+                        JPG, PNG, WEBP (tự đổi JPG), GIF (&le;20MB) · MP4, MOV (&le;100MB)
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      if (requireAuth('Đăng nhập để tải ảnh hoặc video lên bài viết.')) {
+                        fileInputRef.current?.click();
+                      }
+                    }}
                     className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold"
                   >
                     Chọn ảnh / video
@@ -1991,7 +2149,16 @@ export const PostComposerPage: React.FC = () => {
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setResetSlotConfirmOpen(true)}
+                    onClick={() => {
+                      if (!currentUser) {
+                        setGuestDraftContentBySlot((prev) => ({
+                          ...prev,
+                          [activeSlotNumber]: { content: '', linkUrl: null },
+                        }));
+                        return;
+                      }
+                      setResetSlotConfirmOpen(true);
+                    }}
                     className="h-8 px-3 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1"
                   >
                     <span className="material-symbols-outlined text-[16px]">delete_sweep</span>
@@ -1999,7 +2166,11 @@ export const PostComposerPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSaveTemplateOpen(true)}
+                    onClick={() => {
+                      if (requireAuth('Đăng nhập để lưu bài viết vào thư viện mẫu.')) {
+                        setSaveTemplateOpen(true);
+                      }
+                    }}
                     className="h-8 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <span className="material-symbols-outlined text-[16px]">bookmark_add</span>
@@ -2030,6 +2201,7 @@ export const PostComposerPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
+                        if (!requireAuth('Đăng nhập để thêm nhóm Facebook mới.')) return;
                         setEditingGroup(null);
                         setGroupModalOpen(true);
                       }}
@@ -2040,16 +2212,33 @@ export const PostComposerPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setCsvModalOpen(true)}
+                      onClick={() => {
+                        if (!requireAuth('Đăng nhập để nhập danh sách nhóm từ CSV.')) return;
+                        setCsvModalOpen(true);
+                      }}
                       className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <span className="material-symbols-outlined text-[16px]">upload_file</span>
                       Nhập CSV
                     </button>
-                    {!IS_DEMO_MODE && <button type="button" onClick={() => setFacebookGroupsOpen(true)} className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">Lấy nhóm từ Facebook</button>}
+                    {!IS_DEMO_MODE && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!requireAuth('Đăng nhập để lấy danh sách nhóm từ Facebook.')) return;
+                          setFacebookGroupsOpen(true);
+                        }}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                      >
+                        Lấy nhóm FB
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={handleExportCsv}
+                      onClick={() => {
+                        if (!requireAuth('Đăng nhập để xuất danh sách nhóm CSV.')) return;
+                        handleExportCsv();
+                      }}
                       className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <span className="material-symbols-outlined text-[16px]">download</span>
@@ -2061,27 +2250,24 @@ export const PostComposerPage: React.FC = () => {
                 </div>
 
                 {!IS_DEMO_MODE && (
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="min-w-0 flex-1 text-slate-600">
                       {syncStatus?.syncedAt ? (
-                        <p>
-                          <span className="font-semibold text-slate-800">Đồng bộ gần nhất:</span>{' '}
-                          {formatVietnamDateTime(syncStatus.syncedAt)} · Quét {syncStatus.readCount} nhóm
-                          {syncStatus.facebookProfileName ? ` (${syncStatus.facebookProfileName})` : ''}.{' '}
-                          <span className="text-amber-700">
-                            {syncStatus.complete
-                              ? 'Đã đồng bộ phần hiển thị.'
-                              : 'Facebook có thể chỉ nạp một phần danh sách; hãy cuộn trang Nhóm FB và quét tiếp.'}
-                          </span>
+                        <p className="truncate" title={syncStatus.complete ? 'Đã đồng bộ phần hiển thị' : 'Cuộn trang Nhóm FB trên Chrome rồi bấm Quét tiếp để nạp thêm'}>
+                          <span className="font-semibold text-slate-800">Đồng bộ:</span>{' '}
+                          {formatVietnamDateTime(syncStatus.syncedAt)} · {syncStatus.readCount} nhóm
+                          {syncStatus.facebookProfileName ? ` (${syncStatus.facebookProfileName})` : ''}
                         </p>
                       ) : (
-                        <p>
-                          Khi bạn mở Facebook trên cùng Chrome, extension sẽ tự đồng bộ thêm nhóm mới. Danh sách dài trên Facebook thường chỉ nạp một phần — dùng &ldquo;Quét tiếp&rdquo; sau khi cuộn.
+                        <p className="text-slate-500">
+                          {currentUser
+                            ? 'Mở trang Nhóm FB trên Chrome rồi bấm Quét tiếp để đồng bộ nhanh.'
+                            : 'Extension tự động đồng bộ nhóm bạn đã tham gia khi đăng nhập.'}
                         </p>
                       )}
                       {syncStatus?.lastError && (
-                        <p className="text-rose-700 font-medium mt-0.5">
-                          Lỗi đồng bộ gần nhất: {syncStatus.lastError}
+                        <p className="text-rose-700 font-medium mt-0.5 truncate">
+                          Lỗi đồng bộ: {syncStatus.lastError}
                         </p>
                       )}
                     </div>
@@ -2089,6 +2275,7 @@ export const PostComposerPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          if (!requireAuth('Đăng nhập để mở nhanh trang Nhóm Facebook trên Chrome.')) return;
                           if (currentUser) {
                             void openFacebookGroupsJoins(currentUser.id).catch(() =>
                               addToast('warning', 'Không mở được trang Nhóm FB qua extension')
@@ -2097,7 +2284,7 @@ export const PostComposerPage: React.FC = () => {
                         }}
                         className="h-7 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
                       >
-                        Mở trang Nhóm FB
+                        Mở Nhóm FB
                       </button>
                       <button
                         type="button"
@@ -2244,15 +2431,27 @@ export const PostComposerPage: React.FC = () => {
               {/* Group Items List */}
               <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
                 {filteredGroups.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500 space-y-2">
+                  <div className="p-8 text-center text-xs text-slate-500 space-y-2.5">
                     <span className="material-symbols-outlined text-[32px] text-slate-300">
                       groups
                     </span>
                     <p>
-                      {profileGroups.length === 0
-                        ? 'Chưa có nhóm Facebook nào cho hồ sơ này. Hãy bấm "Lấy nhóm từ Facebook", "Thêm nhóm" hoặc "Nhập CSV".'
+                      {!currentUser
+                        ? 'Đăng nhập để đồng bộ tự động danh sách Nhóm Facebook của bạn hoặc nhập danh sách nhóm.'
+                        : profileGroups.length === 0
+                        ? 'Chưa có nhóm Facebook nào cho hồ sơ này. Hãy bấm "Lấy nhóm FB", "Thêm nhóm" hoặc "Nhập CSV".'
                         : 'Không tìm thấy nhóm phù hợp với bộ lọc hiện tại.'}
                     </p>
+                    {!currentUser && (
+                      <button
+                        type="button"
+                        onClick={() => openAuthModal({ mode: 'login' })}
+                        className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">login</span>
+                        Đăng nhập ngay
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredGroups.map((group) => {
@@ -2322,9 +2521,11 @@ export const PostComposerPage: React.FC = () => {
                           </a>
 
                           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                              Thành viên: {formatMemberCount(group.memberCount)}
-                            </span>
+                            {group.memberCount !== null && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                                {formatMemberCount(group.memberCount)} thành viên
+                              </span>
+                            )}
                             <span
                               className={`px-1.5 py-0.5 rounded font-medium ${
                                 group.requiresApproval === true
@@ -2335,10 +2536,10 @@ export const PostComposerPage: React.FC = () => {
                               }`}
                             >
                               {group.requiresApproval === true
-                                ? 'Cần duyệt bài'
+                                ? 'Cần duyệt'
                                 : group.requiresApproval === false
-                                ? 'Không cần duyệt'
-                                : 'Duyệt bài: Chưa rõ'}
+                                ? 'Đăng ngay'
+                                : 'Chưa rõ duyệt'}
                             </span>
                             {groupCols.map((c) => (
                               <span

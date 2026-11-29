@@ -266,6 +266,54 @@
     return found[found.length - 1];
   };
 
+  const NON_POSTABLE_GROUP_PATTERN =
+    /(nội dung này hiện không hiển thị|this content isn't available|trang này hiện không hiển thị|bạn đã bị chặn khỏi nhóm|nhóm tạm dừng|group paused|chỉ quản trị viên mới có thể đăng|only admins can post)/i;
+
+  const UPLOAD_ERROR_PATTERN =
+    /(không thể tải file của bạn lên|không thể tải tệp của bạn lên|tệp không được hỗ trợ|file couldn't be uploaded|couldn't upload|cannot upload|unable to upload|unsupported file|file is too large|vượt quá kích thước)/i;
+
+  const normalizeUploadFile = async (bytes: ArrayBuffer[], name: string, mime: string): Promise<File> => {
+    const rawBlob = new Blob(bytes, { type: mime });
+    const isWebp = mime === 'image/webp' || /\.webp$/i.test(name);
+    if (!isWebp) {
+      return new File([rawBlob], name, { type: mime });
+    }
+    // Facebook Group composer rejects .webp attachments; convert cleanly to JPEG on the client.
+    try {
+      const bitmap = await createImageBitmap(rawBlob);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const jpegBlob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+        );
+        if (jpegBlob && jpegBlob.size > 0) {
+          const base = name.replace(/\.[^/.]+$/, '') || 'image';
+          return new File([jpegBlob], `${base}.jpg`, { type: 'image/jpeg' });
+        }
+      } else {
+        bitmap.close();
+      }
+    } catch {
+      // Fall back to original File if bitmap decode is unsupported.
+    }
+    return new File([rawBlob], name, { type: mime });
+  };
+
+  const findDialogInlineError = (dlg: Element): string | null => {
+    const candidates = [...dlg.querySelectorAll<HTMLElement>('[role=alert],[role=status],span,div')]
+      .filter((e) => visible(e) && !e.closest('[contenteditable=true]'))
+      .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+      .filter((t) => t.length > 0 && t.length <= 280);
+    return candidates.find((t) => UPLOAD_ERROR_PATTERN.test(t)) ?? null;
+  };
+
   const execute = async (message: any) => {
     if (message.command === 'begin') {
       if (run && !run.cancelled) throw Error('COMPOSER_UNAVAILABLE:Một hộp soạn bài khác đang hoạt động.');
@@ -287,18 +335,40 @@
       };
       guard();
       // Never replace an editor the user already opened or populated.
-      if ([...document.querySelectorAll('[role=dialog]')].some(visible)) {
-        throw Error('COMPOSER_UNAVAILABLE:Đang có hộp thoại mở sẵn trong tab Facebook.');
+      if (
+        [...document.querySelectorAll('[role=dialog]')].some(
+          (dlg) => visible(dlg) && Boolean(dlg.querySelector('[contenteditable=true][role=textbox]'))
+        )
+      ) {
+        throw Error('COMPOSER_UNAVAILABLE:Đang có hộp soạn bài mở sẵn trong tab Facebook.');
       }
-      const root = document.querySelector('[role=main]') ?? document.body;
-      const candidates = buttons(
-        root,
-        /^(Write something|Create a public post|Create post|Write post|Share something|Viết gì đó|Bạn viết gì đi|Viết bài|Tạo bài viết công khai|Tạo bài viết|Chia sẻ điều gì đó|What's on your mind|Bạn đang nghĩ gì)([.\s…?].*)?$/i
+
+      const composerPattern =
+        /^(Write something|Create a public post|Create post|Write post|Share something|Start a discussion|Viết gì đó|Hãy viết gì đó|Bạn viết gì đi|Viết bài|Tạo bài viết công khai|Tạo bài viết|Chia sẻ điều gì đó|Bắt đầu thảo luận|What's on your mind|Bạn đang nghĩ gì)([.\s…?].*)?$/i;
+
+      const findComposerTrigger = () => {
+        const root = document.querySelector('[role=main]') ?? document.body;
+        const found = buttons(root, composerPattern);
+        if (found.length > 0) return found[0];
+        // Fail fast if Facebook explicitly tells us this group cannot be viewed or joined/posted.
+        const mainText = (root.textContent ?? '').replace(/\s+/g, ' ');
+        if (NON_POSTABLE_GROUP_PATTERN.test(mainText)) {
+          throw Error('COMPOSER_UNAVAILABLE:Nhóm này không hỗ trợ đăng bài hoặc nội dung không khả dụng.');
+        }
+        const joinBtns = buttons(root, /^(Tham gia nhóm|Join group)$/i);
+        if (joinBtns.length > 0) {
+          throw Error('COMPOSER_UNAVAILABLE:Bạn chưa tham gia nhóm Facebook này.');
+        }
+        return null;
+      };
+
+      const trigger = await wait(
+        findComposerTrigger,
+        12000,
+        'COMPOSER_UNAVAILABLE:Nhóm này không hiển thị khung tạo bài (có thể bạn chưa tham gia hoặc bị hạn chế đăng).'
       );
-      if (candidates.length === 0) {
-        throw Error('COMPOSER_UNAVAILABLE:Nhóm này không hiển thị khung tạo bài (có thể bạn chưa tham gia hoặc bị hạn chế đăng).');
-      }
-      candidates[0].click();
+      trigger.scrollIntoView({ block: 'center' });
+      trigger.click();
 
       run.dialog = await wait(() => {
         const found = [...document.querySelectorAll<HTMLElement>('[role=dialog]')].filter(
@@ -307,6 +377,7 @@
         return found.length === 1 ? found[0] : null;
       }, 20000, 'COMPOSER_UNAVAILABLE:Không mở được hộp thoại soạn bài viết.');
 
+      await sleep(200);
       const input = editor();
       if (normalize(input.innerText)) throw Error('CONTENT_MISMATCH:Hộp soạn bài đã có sẵn văn bản.');
       if (run.text && !(await insertFormattedText(input, run.text))) {
@@ -346,13 +417,12 @@
       if (run.chunks.length !== run.expectedChunks || run.chunkBytes !== message.size) {
         throw Error('MEDIA_FAILED:Tệp media nhận được không đủ dữ liệu.');
       }
-      run.files.push(
-        new File(
-          run.chunks.map((chunk) => chunk.buffer as ArrayBuffer),
-          String(message.name),
-          { type: message.mime }
-        )
+      const converted = await normalizeUploadFile(
+        run.chunks.map((chunk) => chunk.buffer as ArrayBuffer),
+        String(message.name),
+        String(message.mime)
       );
+      run.files.push(converted);
       run.chunks = [];
       run.chunkBytes = 0;
       return { received: true };
@@ -361,29 +431,40 @@
     if (message.command === 'attach') {
       const initialInputs = new Set(document.querySelectorAll<HTMLInputElement>('input[type=file]'));
       let photoClicked = false;
+      const matchesAccept = (e: HTMLInputElement) =>
+        run!.files.every((file) => {
+          if (!e.accept) return true;
+          return e.accept.split(',').some((part) => {
+            const accept = part.trim().toLowerCase();
+            if (!accept || accept === '*/*' || accept === file.type) return true;
+            if (accept === file.type.split('/')[0] + '/*') return true;
+            if (file.type === 'image/jpeg' && (accept === '.jpg' || accept === '.jpeg')) return true;
+            return accept.startsWith('.') && file.name.toLowerCase().endsWith(accept);
+          });
+        });
+
       const findInput = () => {
-        const matching = [...document.querySelectorAll<HTMLInputElement>('input[type=file]')]
-          .filter((e) => run!.dialog!.contains(e) || (photoClicked && !initialInputs.has(e)))
-          .filter((e) =>
-            run!.files.every(
-              (file) =>
-                !e.accept ||
-                e.accept.split(',').some((part) => {
-                  const accept = part.trim();
-                  return (
-                    accept === '*/*' ||
-                    accept === file.type ||
-                    accept === file.type.split('/')[0] + '/*' ||
-                    (file.name.toLowerCase().endsWith(accept.toLowerCase()) && accept.startsWith('.'))
-                  );
-                })
-            )
-          );
-        return matching.find((e) => e.multiple) ?? (run!.files.length === 1 ? matching[0] : undefined) ?? null;
+        const all = [...document.querySelectorAll<HTMLInputElement>('input[type=file]')];
+        const dialogScoped = all.filter((e) => run!.dialog!.contains(e) && matchesAccept(e));
+        const multiInDialog = dialogScoped.find((e) => e.multiple);
+        if (multiInDialog) return multiInDialog;
+        if (dialogScoped.length > 0 && run!.files.length === 1) return dialogScoped[0];
+
+        if (photoClicked) {
+          const newlyMounted = all.filter((e) => !initialInputs.has(e) && matchesAccept(e));
+          const multiNew = newlyMounted.find((e) => e.multiple);
+          if (multiNew) return multiNew;
+          if (newlyMounted.length > 0 && run!.files.length === 1) return newlyMounted[0];
+        }
+        return null;
       };
 
+      // Always click Photo/video trigger if no multi-file input is already mounted inside the dialog.
       if (!findInput()) {
-        const photo = buttons(run.dialog!, /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh)(?:\s*(?:\/|hoặc|và|and)\s*video)?(?:\s+vào\s+bài\s+viết)?$/i);
+        const photo = buttons(
+          run.dialog!,
+          /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh|video)(?:\s*(?:\/|hoặc|và|and)\s*(?:video|ảnh))?(?:\s+vào\s+bài\s+viết)?$/i
+        );
         let trigger = photo[0] ?? null;
         if (!trigger) {
           const addRow = [...run.dialog!.querySelectorAll<HTMLElement>('*')]
@@ -400,7 +481,9 @@
         if (!trigger) throw Error('MEDIA_FAILED:Không tìm thấy nút đính kèm ảnh/video trong hộp soạn bài.');
         photoClicked = true;
         trigger.click();
+        await sleep(300);
       }
+
       const input = await wait(findInput, 20000, 'MEDIA_FAILED:Không tìm thấy ô chọn tệp ảnh/video.');
       const existingMedia = new Set(
         [...run.dialog!.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
@@ -416,24 +499,62 @@
       await sleep(700);
 
       const expectedCount = run.files.length;
-      const attachDone = () => {
-        const busy = [...run!.dialog!.querySelectorAll('[role=progressbar],[aria-busy=true]')].some(visible);
-        const removeBtns = buttons(
+      const countPreviews = () =>
+        [...run!.dialog!.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')].filter((node) => {
+          if (!visible(node)) return false;
+          const src = node.currentSrc || node.src || '';
+          if (!src || existingMedia.has(src)) return false;
+          if (node instanceof HTMLVideoElement) return true;
+          if ((src.startsWith('blob:') || src.startsWith('data:')) && node.naturalWidth > 0) return true;
+          return node.naturalWidth >= 80 && node.naturalHeight >= 80;
+        }).length;
+
+      const countRemoveBtns = () =>
+        buttons(
           run!.dialog!,
           /^(Remove(\s+(photo|video|attachment|media|file))?|Edit(\s+all)?|Xóa(\s+(ảnh|video|tệp))?|Gỡ(\s+(bỏ|ảnh|video|tệp))?|Chỉnh sửa(\s+tất cả)?)(\s|$)/i
         ).length;
-        const previews = [...run!.dialog!.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')]
-          .filter((node) => {
-            if (!visible(node)) return false;
-            const src = node.currentSrc || node.src || '';
-            if (!src || existingMedia.has(src)) return false;
-            if (node instanceof HTMLVideoElement) return true;
-            if ((src.startsWith('blob:') || src.startsWith('data:')) && node.naturalWidth > 0) return true;
-            return node.naturalWidth >= 80 && node.naturalHeight >= 80;
-          }).length;
-        return !busy && (removeBtns >= 1 || previews >= expectedCount) && postButton() ? true : null;
+
+      // If input.change produced zero reaction after 3.5s, try a DragEvent drop fallback on the dialog/editor.
+      let dropTried = false;
+      const attachStartedAt = Date.now();
+      const attachDone = () => {
+        const inlineErr = findDialogInlineError(run!.dialog!);
+        if (inlineErr) {
+          throw Error(`MEDIA_FAILED:${inlineErr.slice(0, 260)}`);
+        }
+        const sysErr = readSystemNoticeTexts().find((t) => UPLOAD_ERROR_PATTERN.test(t));
+        if (sysErr) {
+          throw Error(`MEDIA_FAILED:${sysErr.slice(0, 260)}`);
+        }
+        const busy = [...run!.dialog!.querySelectorAll('[role=progressbar],[aria-busy=true]')].some(visible);
+        const removeBtns = countRemoveBtns();
+        const previews = countPreviews();
+        if (!busy && !removeBtns && !previews && !dropTried && Date.now() - attachStartedAt >= 3500) {
+          dropTried = true;
+          try {
+            const targetEl =
+              [...run!.dialog!.querySelectorAll<HTMLElement>('[contenteditable=true][role=textbox]')].find(visible) ??
+              run!.dialog!;
+            targetEl.dispatchEvent(
+              new DragEvent('drop', {
+                dataTransfer: files,
+                bubbles: true,
+                cancelable: true,
+              })
+            );
+          } catch {
+            // Ignore drop fallback errors cleanly.
+          }
+        }
+        const allAttached =
+          previews >= expectedCount ||
+          removeBtns >= expectedCount ||
+          (expectedCount === 1 && removeBtns >= 1) ||
+          (removeBtns >= 1 && previews >= 1 && Date.now() - attachStartedAt >= 4000);
+        return !busy && allAttached && postButton() ? true : null;
       };
-      await wait(attachDone, 60000, 'MEDIA_FAILED:Tải ảnh/video lên hộp soạn bài Facebook thất bại hoặc quá thời gian.');
+      await wait(attachDone, 65000, 'MEDIA_FAILED:Tải ảnh/video lên hộp soạn bài Facebook thất bại hoặc quá thời gian.');
       // Confirm uploads stay settled for 1s so multi-file queues don't click Đăng between images.
       await sleep(1000);
       await wait(attachDone, 20000, 'MEDIA_FAILED:Ảnh/video vẫn đang tải dở lên Facebook.');
@@ -471,11 +592,24 @@
       button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
       button.click();
 
-      await wait(
-        () => (!run!.dialog!.isConnected || !visible(run!.dialog!) ? true : null),
-        60000,
-        'SUBMISSION_SENT:Facebook chưa đóng khung soạn bài sau khi bấm Đăng; hãy kiểm tra tab trước khi thử lại.'
-      );
+      await wait(() => {
+        if (!run!.dialog!.isConnected || !visible(run!.dialog!)) return true;
+        const inlineErr = findDialogInlineError(run!.dialog!);
+        if (inlineErr) throw Error(`MEDIA_FAILED:${inlineErr.slice(0, 260)}`);
+        const dlgNotices = [...run!.dialog!.querySelectorAll('[role=alert]')]
+          .filter(visible)
+          .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        const restHit = dlgNotices.find((t) => RESTRICTION_NOTICE_PATTERN.test(t));
+        if (restHit) throw Error(`RESTRICTION:${restHit.slice(0, 280)}`);
+        const errHit = dlgNotices.find((t) =>
+          /không thể đăng|đã xảy ra lỗi|không thành công|couldn't post|could not post|failed to post|something went wrong|you can't post/i.test(
+            t
+          )
+        );
+        if (errHit) throw Error(`SUBMISSION_SENT:${errHit.slice(0, 280)}`);
+        return null;
+      }, 60000, 'SUBMISSION_SENT:Facebook chưa đóng khung soạn bài sau khi bấm Đăng; hãy kiểm tra tab trước khi thử lại.');
 
       // Wait for Facebook's optimistic modal dismiss to actually finish posting & settling
       // before browserPublisher considers closing the tab.

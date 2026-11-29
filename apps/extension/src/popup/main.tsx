@@ -3,6 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { getTaskProgress, normalizeFacebookGroupUrl, type PublishingTask } from '@fb-marketing-pro/shared';
 import './style.css';
 
+const PHASE_LABELS: Record<string, string> = {
+  OPENING: 'Đang mở nhóm Facebook',
+  PREPARING: 'Đang điền nội dung & chèn ảnh',
+  SUBMITTING: 'Đang bấm Đăng & chờ xác nhận',
+  NEEDS_REVIEW: 'Đã bấm Đăng — Cần kiểm tra',
+  STOPPED: 'Đã dừng lượt vừa rồi',
+  INTERRUPTED: 'Phiên chạy bị gián đoạn',
+};
+
 const send = async (body: any) => {
   const result = await chrome.runtime.sendMessage(body);
   if (!result?.ok) throw Error(result?.error ?? 'Extension service worker unavailable.');
@@ -339,7 +348,7 @@ function Popup() {
 
             {browser && (
               <section role="status">
-                <strong>{browser.phase}</strong>
+                <strong>{PHASE_LABELS[browser.phase] ?? browser.phase}</strong>
                 <p>{browser.message}</p>
                 {(running || state.queue?.active) && (
                   <button className="danger" disabled={pending} onClick={() => void action({ action: 'browser-stop' })}>

@@ -162,6 +162,7 @@ export async function autoConnect(
   await chrome.storage.local.set({
     lastPairedDevice: { id: data.data.device.id, userId: result.userId },
   });
-  await chrome.alarms.create('heartbeat', { periodInMinutes: 1 });
+  await chrome.storage.session.set({ lastHeartbeatAt: Date.now() }).catch(() => {});
+  await chrome.alarms.create('heartbeat', { periodInMinutes: 3 });
   return { paired: true };
 }

@@ -30,7 +30,7 @@ export async function createApp(db: PrismaClient, config: Config, email: EmailSe
   options: { rateLimitStore?: (namespace: string) => Store; functionName?: string } = {}) {
   await dummyPasswordHash();
   const app = express(), auth = new AuthService(db, config, email);
-  app.disable('x-powered-by'); app.set('trust proxy', config.TRUST_PROXY_HOPS || false);
+  app.disable('x-powered-by'); app.set('trust proxy', config.TRUST_PROXY_HOPS || (options.functionName ? 1 : false));
   if (options.functionName) app.use((req, res, next) => {
     const prefixes = [`/functions/v1/${options.functionName}`, `/${options.functionName}`];
     const prefix = prefixes.find(p => req.url === p || req.url.startsWith(p + '/') || req.url.startsWith(p + '?'));

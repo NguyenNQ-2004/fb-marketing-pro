@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { LayoutShell } from './components/LayoutShell';
 import { ToastContainer } from './components/ToastContainer';
 import { AccountsPage } from './pages/AccountsPage';
@@ -13,12 +13,28 @@ import { IS_DEV_OR_DEMO } from './config/demoConfig';
 import { IS_DEMO_MODE } from './config/demoConfig';
 import { apiClient } from './services/apiClient';
 import { AppProvider, useApp } from './state/AppContext';
+import { AuthModalProvider, useAuthModal } from './state/AuthModalContext';
 import { useExtensionAutoConnect } from './services/useExtensionAutoConnect';
+
+const RequireAuthRedirect: React.FC<{ reason: string; redirectTo?: string }> = ({
+  reason,
+  redirectTo,
+}) => {
+  const { openAuthModal } = useAuthModal();
+  const location = useLocation();
+  const target = redirectTo ?? location.pathname;
+
+  React.useEffect(() => {
+    openAuthModal({ mode: 'login', redirectTo: target, reason });
+  }, [openAuthModal, reason, target]);
+
+  return <Navigate to="/" replace />;
+};
 
 const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useApp();
   if (!currentUser) {
-    return <Navigate to="/login" replace />;
+    return <RequireAuthRedirect reason="Đăng nhập để sử dụng đầy đủ công cụ FB POST PRO." />;
   }
   return <LayoutShell>{children}</LayoutShell>;
 };
@@ -26,7 +42,7 @@ const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 const AdminGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useApp();
   if (!currentUser) {
-    return <Navigate to="/login" replace />;
+    return <RequireAuthRedirect reason="Đăng nhập tài khoản Quản trị viên để tiếp tục." />;
   }
   if (currentUser.role !== 'ADMIN') {
     return (
@@ -118,10 +134,14 @@ const AppRoutes: React.FC = () => {
 
       <div inert={networkPending || undefined}><Routes>
         <Route path="/extension-connect" element={<div className="p-8 text-center space-y-4"><h1 className="font-bold">Kết nối FB POST PRO Companion</h1><p>{currentUser ? 'Đang tự kết nối extension với tài khoản web của bạn…' : 'Đăng nhập web rồi mở lại extension để tự kết nối.'}</p><Link to={currentUser ? '/accounts' : '/login'} className="text-blue-600">{currentUser ? 'Về Tài khoản' : 'Đăng nhập FB POST PRO'}</Link></div>} />
-        {/* Root redirect */}
+        {/* Main Composer Screen (public showcase; login modal opens when using tools) */}
         <Route
           path="/"
-          element={<Navigate to={currentUser ? '/post' : '/login'} replace />}
+          element={
+            <LayoutShell>
+              <PostComposerPage />
+            </LayoutShell>
+          }
         />
 
         {/* Public Auth Routes */}
@@ -158,13 +178,13 @@ const AppRoutes: React.FC = () => {
           }
         />
 
-        {/* Authenticated Customer/Admin Routes */}
+        {/* Public & Authenticated Tool Routes */}
         <Route
           path="/post"
           element={
-            <AuthGuard>
+            <LayoutShell>
               <PostComposerPage />
-            </AuthGuard>
+            </LayoutShell>
           }
         />
         <Route
@@ -215,10 +235,7 @@ const AppRoutes: React.FC = () => {
         />
 
         {/* Catch-all fallback */}
-        <Route
-          path="*"
-          element={<Navigate to={currentUser ? '/post' : '/login'} replace />}
-        />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes></div>
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
@@ -230,7 +247,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppProvider>
-        <AppRoutes />
+        <AuthModalProvider>
+          <AppRoutes />
+        </AuthModalProvider>
       </AppProvider>
     </BrowserRouter>
   );

@@ -9,6 +9,7 @@ import {
 } from '../config/extensionRelease';
 import { getExtensionSyncStatus, type ExtensionSyncStatus } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
+import { useAuthModal } from '../state/AuthModalContext';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ExtensionGuideModal } from './ExtensionGuideModal';
 
@@ -19,6 +20,7 @@ interface LayoutShellProps {
 export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const { freeAccess, workspaceLoaded, currentUser, currentPlan, usageSummary, devices, logout, resetDemoData, addToast } =
     useApp();
+  const { openAuthModal } = useAuthModal();
   const navigate = useNavigate();
   const location = useLocation();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -120,18 +122,35 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     };
   }, []);
 
+  const isComposerRoute = location.pathname === '/' || location.pathname === '/post';
+
   const navItems = [
-    { to: '/post', label: 'Đăng bài', icon: 'edit_square' },
-    { to: '/dashboard', label: 'Tổng quan & Lịch', icon: 'calendar_month' },
-    { to: '/accounts', label: 'Tài khoản', icon: 'manage_accounts' },
-    ...(!freeAccess && workspaceLoaded ? [{ to: '/pricing', label: 'Gói dịch vụ', icon: 'workspace_premium' }] : []),
-    ...(isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: 'admin_panel_settings' }] : []),
+    { to: currentUser ? '/post' : '/', label: 'Đăng bài', icon: 'edit_square', composer: true },
+    { to: '/dashboard', label: 'Tổng quan & Lịch', icon: 'calendar_month', composer: false },
+    { to: '/accounts', label: 'Tài khoản', icon: 'manage_accounts', composer: false },
+    ...(!freeAccess && workspaceLoaded ? [{ to: '/pricing', label: 'Gói dịch vụ', icon: 'workspace_premium', composer: false }] : []),
+    ...(isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: 'admin_panel_settings', composer: false }] : []),
   ];
+
+  const handleNavClick = (
+    e: React.MouseEvent,
+    item: { to: string; label: string; composer: boolean }
+  ) => {
+    if (!currentUser && !item.composer) {
+      e.preventDefault();
+      setMobileMenuOpen(false);
+      openAuthModal({
+        mode: 'login',
+        redirectTo: item.to,
+        reason: `Đăng nhập để mở mục "${item.label}".`,
+      });
+    }
+  };
 
   const handleLogout = async () => {
     await logout();
     addToast('info', 'Đã đăng xuất', 'Phiên làm việc hiện tại đã được xóa.');
-    navigate('/login', { replace: true });
+    navigate('/', { replace: true });
   };
 
   const initials = currentUser
@@ -150,7 +169,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         <div className="max-w-[1440px] mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand + Nav */}
           <div className="flex items-center gap-4 min-w-0">
-            <Link to="/post" className="flex items-center gap-2.5 shrink-0">
+            <Link to="/" className="flex items-center gap-2.5 shrink-0">
               <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
                 <span className="material-symbols-outlined text-[20px]">send</span>
               </div>
@@ -172,28 +191,32 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             </Link>
 
             <nav className="hidden lg:flex items-center gap-1" aria-label="Điều hướng chính">
-              {navItems.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      isActive
-                        ? 'bg-blue-50 text-blue-700'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`
-                  }
-                >
-                  <span className="material-symbols-outlined text-[17px]">{item.icon}</span>
-                  <span>{item.label}</span>
-                </NavLink>
-              ))}
+              {navItems.map((item) => {
+                const active = item.composer ? isComposerRoute : location.pathname === item.to;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={(e) => handleNavClick(e, item)}
+                    className={() =>
+                      `px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`
+                    }
+                  >
+                    <span className="material-symbols-outlined text-[17px]">{item.icon}</span>
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
             </nav>
           </div>
 
           {/* Right controls */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            {!IS_DEMO_MODE && currentUser && (
+          <div className="flex items-center gap-2 shrink-0">
+            {!IS_DEMO_MODE && (
               <button
                 type="button"
                 onClick={() => setExtensionModalOpen(true)}
@@ -202,7 +225,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     ? `Có bản Extension mới v${LATEST_EXTENSION_VERSION} (bạn đang dùng v${installedExtensionVersion})`
                     : extensionMissing
                     ? `Tải Extension v${LATEST_EXTENSION_VERSION}`
-                    : `Extension v${LATEST_EXTENSION_VERSION} (Tải lại hoặc xem hướng dẫn)`
+                    : `Extension v${LATEST_EXTENSION_VERSION} (Tải hoặc xem hướng dẫn)`
                 }
                 className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                   needsExtensionUpdate || extensionMissing
@@ -240,6 +263,27 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                   Preview
                 </span>
               </Link>
+            )}
+
+            {/* Guest Login / Register Buttons */}
+            {!currentUser && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal({ mode: 'register' })}
+                  className="hidden sm:inline-flex h-8.5 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold items-center transition-colors"
+                >
+                  Đăng ký
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAuthModal({ mode: 'login' })}
+                  className="h-8.5 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[16px]">login</span>
+                  <span>Đăng nhập</span>
+                </button>
+              </div>
             )}
 
             {/* User Profile Dropdown */}
@@ -383,22 +427,51 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
           <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-1">
-            {navItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  `px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`
-                }
-              >
-                <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
-                <span>{item.label}</span>
-              </NavLink>
-            ))}
+            {navItems.map((item) => {
+              const active = item.composer ? isComposerRoute : location.pathname === item.to;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={(e) => handleNavClick(e, item)}
+                  className={() =>
+                    `px-3 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 ${
+                      active
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`
+                  }
+                >
+                  <span className="material-symbols-outlined text-[18px]">{item.icon}</span>
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+            {!currentUser && (
+              <div className="pt-2 mt-2 border-t border-slate-100 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openAuthModal({ mode: 'login' });
+                  }}
+                  className="flex-1 h-9 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]">login</span>
+                  Đăng nhập
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openAuthModal({ mode: 'register' });
+                  }}
+                  className="flex-1 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  Đăng ký
+                </button>
+              </div>
+            )}
             {IS_DEV_OR_DEMO && (
               <NavLink
                 to="/extension-preview"

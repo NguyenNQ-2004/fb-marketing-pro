@@ -17,17 +17,20 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number):
 }
 
 /**
- * Downscales and compresses heavy PNG/JPEG images before uploading to Storage
- * so multi-image posts consume a fraction of Supabase Storage Egress while
- * keeping sharp HD quality (<= 1920px). Returns the original file on fallback.
+ * Downscales and converts images to Facebook-compatible JPEG (`.jpg`) before
+ * uploading so `.webp` rejections never happen and heavy PNG/JPEG uploads use
+ * a fraction of Supabase Storage bandwidth while staying sharp (<= 1920px).
  */
 export async function optimizeImageForUpload(file: File): Promise<File> {
+  const lowerName = file.name.toLowerCase();
+  const isWebp = file.type === 'image/webp' || lowerName.endsWith('.webp');
+
   if (
     typeof document === 'undefined' ||
     typeof URL === 'undefined' ||
     !file.type.startsWith('image/') ||
     file.type === 'image/gif' ||
-    file.size <= MIN_OPTIMIZE_BYTES
+    (!isWebp && file.size <= MIN_OPTIMIZE_BYTES)
   ) {
     return file;
   }
@@ -54,22 +57,22 @@ export async function optimizeImageForUpload(file: File): Promise<File> {
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return file;
+
+    // Fill white background before drawing so PNG/WebP transparency renders cleanly as JPEG.
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    let candidate = await canvasToBlob(canvas, 'image/webp', 0.85);
-    if (!candidate || candidate.type !== 'image/webp') {
-      candidate = await canvasToBlob(canvas, 'image/jpeg', 0.86);
-    }
-    if (!candidate || !['image/webp', 'image/jpeg'].includes(candidate.type)) {
+    const candidate = await canvasToBlob(canvas, 'image/jpeg', isWebp ? 0.9 : 0.86);
+    if (!candidate || candidate.type !== 'image/jpeg') {
       return file;
     }
-    if (candidate.size >= file.size * 0.9) {
+    if (!isWebp && candidate.size >= file.size * 0.92) {
       return file;
     }
 
-    const ext = candidate.type === 'image/webp' ? 'webp' : 'jpg';
-    return new File([candidate], replaceExtension(file.name, ext), {
-      type: candidate.type,
+    return new File([candidate], replaceExtension(file.name, 'jpg'), {
+      type: 'image/jpeg',
       lastModified: file.lastModified,
     });
   } catch {

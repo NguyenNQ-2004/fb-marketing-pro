@@ -66,16 +66,41 @@ export function createBrowserPublisher(
       ? { itemId: value.itemId, phase: value.phase, message: value.message, tabId: value.tabId }
       : null;
   };
-  const command = async (cmd: string, body: Record<string, unknown> = {}) => {
+  const command = async (cmd: string, body: Record<string, unknown> = {}, timeoutMs = 35000) => {
     if (!active || active.cancelled) throw Error('CANCELLED');
-    const result = await chrome.tabs.sendMessage(active.tabId!, {
+    const tabId = active.tabId!;
+    const msgPromise = chrome.tabs.sendMessage(tabId, {
       kind: 'FB_POST_PRO_BROWSER',
       token: active.token,
       command: cmd,
       ...body,
     });
+    const result = await Promise.race([
+      msgPromise,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(Error('DOM_CHANGED:Tab Facebook không phản hồi quá thời gian.')), timeoutMs)
+      ),
+    ]);
     if (!result?.ok) throw Error(result?.error ?? 'DOM_CHANGED');
     return result.data;
+  };
+  const closeHelperTabIfSafe = async (tabId: number | undefined, targetUrl: string) => {
+    if (!tabId) return;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      const currentTab = await chrome.tabs.get(tabId);
+      const current = new URL(currentTab.url ?? '');
+      const target = new URL(targetUrl);
+      const targetBasePath = target.pathname.replace(/\/$/, '');
+      if (
+        current.origin === target.origin &&
+        current.pathname.replace(/\/$/, '').startsWith(targetBasePath)
+      ) {
+        await chrome.tabs.remove(tabId);
+      }
+    } catch {
+      // The user may have closed or navigated the tab first.
+    }
   };
   const heartbeat = async () => {
     if (!active || active.cancelled) return;
@@ -98,6 +123,12 @@ export function createBrowserPublisher(
         }
       });
     }, 15000);
+    const onTabRemoved = (removedTabId: number) => {
+      if (active && active.tabId === removedTabId && !active.submitted) {
+        active.cancelled = true;
+      }
+    };
+    chrome.tabs.onRemoved.addListener(onTabRemoved);
 
     try {
       const tab = await chrome.tabs.create({ url: payload.url, active: true });
@@ -190,14 +221,14 @@ export function createBrowserPublisher(
         await command('file-end', { name: media.name, mime: media.mime, size: media.size });
       }
 
-      if (payload.media.length) await command('attach');
+      if (payload.media.length) await command('attach', {}, 100000);
       // Recheck server authorization immediately before authorizing the DOM click.
       await heartbeat();
       active!.phase = 'SUBMITTING';
       active!.submitted = true;
       await save();
 
-      const submitted = await command('submit');
+      const submitted = await command('submit', {}, 105000);
       if (!submitted?.composerClosed) throw Error('SUBMISSION_SENT:Chưa xác nhận Facebook đã đóng khung soạn bài.');
       outcome = 'SUBMITTED';
       finalReason = 'SUBMISSION_SENT';
@@ -206,6 +237,7 @@ export function createBrowserPublisher(
         'Đã bấm nút Đăng trên Facebook. Hãy kiểm tra nhóm trước khi xác nhận thành công (bài có thể đang chờ duyệt).';
       await save();
       finalizing = true;
+      clearInterval(timer);
       await api(`/items/${active!.itemId}/browser-result`, 'POST', {
         claim: active!.claim,
         outcome: 'SUBMITTED',
@@ -214,23 +246,10 @@ export function createBrowserPublisher(
       // Only close the tab created for this attempt after post-submit network & UI settle
       // cleanly without a follow-up prompt. Leave uncertain or interactive tabs open.
       if (submitted.settled !== false && !submitted.keepTabOpen) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        try {
-          const currentTab = await chrome.tabs.get(tab.id);
-          const current = new URL(currentTab.url ?? '');
-          const target = new URL(payload.url);
-          const targetBasePath = target.pathname.replace(/\/$/, '');
-          if (
-            current.origin === target.origin &&
-            current.pathname.replace(/\/$/, '').startsWith(targetBasePath)
-          ) {
-            await chrome.tabs.remove(tab.id);
-          }
-        } catch {
-          // The user may have closed or navigated the tab first.
-        }
+        await closeHelperTabIfSafe(tab.id, payload.url);
       }
     } catch (error) {
+      clearInterval(timer);
       if (active) {
         const parsed = parseErrorReason(error);
         finalReason = parsed.reason;
@@ -257,9 +276,18 @@ export function createBrowserPublisher(
           active.message += ' Chưa đồng bộ được kết quả; lease sẽ hết hạn và chuyển sang cần kiểm tra.';
           await save();
         }
+        // Auto-close pre-submit failed tabs (except RESTRICTION/AUTH_REQUIRED which need user inspection)
+        // so one restricted/unjoined group does not leave hung Facebook tabs behind.
+        if (
+          outcome === 'NOT_SUBMITTED' &&
+          !['RESTRICTION', 'AUTH_REQUIRED'].includes(parsed.reason)
+        ) {
+          await closeHelperTabIfSafe(active.tabId, payload.url);
+        }
       }
     } finally {
       clearInterval(timer);
+      chrome.tabs.onRemoved.removeListener(onTabRemoved);
       active = null;
       void onFinished?.({ itemId: finishedItemId, outcome, reason: finalReason, detail: finalDetail });
     }

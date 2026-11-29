@@ -297,7 +297,8 @@ async function handlePublisherFinished(info: {
   }
 
   const nextFailures = info.outcome === 'SUBMITTED' ? 0 : qState.consecutiveFailures + 1;
-  if (nextFailures >= 3) {
+  const failureThreshold = info.reason === 'COMPOSER_UNAVAILABLE' ? 6 : 3;
+  if (nextFailures >= failureThreshold) {
     await engageSafetyStop(
       session.device.userId,
       'CONSECUTIVE_FAILURES',
