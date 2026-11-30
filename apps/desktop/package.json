@@ -1,13 +1,14 @@
 {
   "name": "@fb-marketing-pro/desktop",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "FB POST PRO - Internal Windows Desktop App with per-profile Proxy and Auto-Update",
   "main": "dist/main.cjs",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:parallel": "bun run build:web && bun test ./tests/parallelRunner.integration.ts && node ../web/node_modules/tsx/dist/cli.mjs --test tests/parallelUi.integration.ts",
     "build:main": "esbuild src/main.ts --bundle --platform=node --format=cjs --outfile=dist/main.cjs --external:electron --external:electron-updater --external:playwright-core && esbuild src/preload.ts --bundle --platform=node --format=cjs --outfile=dist/preload.cjs --external:electron",
     "build:web": "node scripts/build-web.mjs",
     "build": "bun run build:main && bun run build:web",

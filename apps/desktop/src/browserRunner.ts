@@ -65,7 +65,10 @@ export class DesktopBrowserRunner {
   private profileWatchers = new Map<string, ReturnType<typeof setInterval>>();
   private queueTimer: ReturnType<typeof setTimeout> | null = null;
   private scheduleTimer: ReturnType<typeof setInterval> | null = null;
-  private activeAttempt: { itemId: string; taskId: string; cancelled: boolean } | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  private shuttingDown = false;
+  private activeAttempts = new Map<string, { itemId: string; taskId: string; cancelled: boolean; page?: Page; facebookUid?: string }>();
+  private get activeAttempt() { return this.activeAttempts.values().next().value ?? null; }
   private activeAccountId: string | null = null;
   private lastProfileSnapshot: (IdentityPageResult & { accountId: string }) | null = null;
   private lastSyncMeta = {
@@ -82,7 +85,7 @@ export class DesktopBrowserRunner {
       void this.tickScheduledTasks().catch(() => {});
     }, 15000);
     // Resume pending queue on startup if one was active
-    setTimeout(() => {
+    this.startupTimer = setTimeout(() => {
       void this.resumeQueueIfDue().catch(() => {});
     }, 2000);
   }
@@ -107,6 +110,7 @@ export class DesktopBrowserRunner {
       extensionVersion: null,
       queue: settings.queue,
       safetyLock: settings.safetyLock,
+      activeAccountIds: [...this.activeAttempts.keys()].map(id => this.store.loadWorkspace()?.tasks.find(task => task.id === id)?.facebookAccountId).filter(Boolean),
     };
   }
 
@@ -508,9 +512,13 @@ export class DesktopBrowserRunner {
 
   async setLoopConfig(loopEnabled: boolean, loopDelayMinutes: number, taskId?: string | null): Promise<DesktopQueueState> {
     const cur = this.store.getRunnerSettings();
+    if (loopEnabled && cur.queue.parallelTaskIds?.length) {
+      throw new Error('Đăng song song sẽ kết thúc khi hết nhóm đã chọn. Không bật lặp lại trong lượt này.');
+    }
     if (loopEnabled && cur.safetyLock?.locked) {
       throw new Error(`Đang bật khóa an toàn chống spam: ${cur.safetyLock.message}`);
     }
+    if (cur.queue.parallelTaskIds?.length) return cur.queue;
     const safeLoop = Number.isInteger(loopDelayMinutes) && loopDelayMinutes >= 1 && loopDelayMinutes <= 1440 ? loopDelayMinutes : cur.queue.loopDelayMinutes;
     if (!loopEnabled && cur.queue.waitingNextRound) {
       const cleared: DesktopQueueState = { ...EMPTY_QUEUE };
@@ -557,20 +565,29 @@ export class DesktopBrowserRunner {
 
   async stopQueue(): Promise<void> {
     this.clearQueueTimer();
-    if (this.activeAttempt) this.activeAttempt.cancelled = true;
-    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE } });
+    this.cancelActiveAttempts();
+    const queue = this.store.getRunnerSettings().queue;
+    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId } });
     this.emitRunnerStatus();
+  }
+
+  private cancelActiveAttempts(): void {
+    for (const attempt of this.activeAttempts.values()) {
+      attempt.cancelled = true;
+      void attempt.page?.evaluate(() => { (window as any).__fbPostProCancelled = true; }).catch(() => {});
+    }
   }
 
   async startQueue(
     taskId: string,
-    options: { minutes?: number; loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean } = {}
+    options: { minutes?: number; loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean; parallelTaskIds?: string[] } = {}
   ): Promise<void> {
     const cur = this.store.getRunnerSettings();
     if (cur.safetyLock?.locked) {
       throw new Error(`Đang bật khóa an toàn chống spam: ${cur.safetyLock.message}`);
     }
     if (this.activeAttempt) throw new Error('Một lượt đăng đang chạy trên trình duyệt.');
+    if (cur.queue.active && cur.queue.taskId !== taskId) throw new Error('Hãy dừng hàng đợi đang chạy trước khi bắt đầu lượt khác.');
 
     if (options.minutes !== undefined && Number.isInteger(options.minutes) && options.minutes >= 1 && options.minutes <= 1440) {
       this.store.saveRunnerSettings({ postDelayMinutes: options.minutes });
@@ -584,6 +601,36 @@ export class DesktopBrowserRunner {
     if (!task || task.executionMode !== 'MANUAL_GROUP') {
       throw new Error('Không tìm thấy tác vụ nhóm phù hợp.');
     }
+    const parallelTaskIds = options.parallelTaskIds ??
+      (cur.queue.parallelTaskIds?.includes(taskId) ? cur.queue.parallelTaskIds : undefined);
+    if (parallelTaskIds?.length) {
+      if (parallelTaskIds.length < 2 || parallelTaskIds.length > 10 || new Set(parallelTaskIds).size !== parallelTaskIds.length || !parallelTaskIds.includes(taskId)) {
+        throw new Error('Chọn từ 2 đến 10 tài khoản khác nhau cho lượt đăng song song.');
+      }
+      const accountIds = new Set<string>();
+      const facebookUids = new Set<string>();
+      const destinations = new Map<string, string>();
+      for (const id of parallelTaskIds) {
+        const member = ws!.tasks.find(candidate => candidate.id === id);
+        const account = ws!.accounts.find(candidate => candidate.id === member?.facebookAccountId);
+        if (!member || member.userId !== task.userId || member.executionMode !== 'MANUAL_GROUP' || member.scheduledAt ||
+          !account || account.userId !== task.userId || account.connectionType !== 'MANUAL_PROFILE' || account.status === 'DISCONNECTED' || accountIds.has(account.id)) {
+          throw new Error('Mỗi tác vụ đăng song song phải thuộc một hồ sơ Facebook riêng đang kết nối.');
+        }
+        accountIds.add(account.id);
+        if (account.facebookUid && facebookUids.has(account.facebookUid)) throw new Error('Hai hồ sơ đang dùng cùng tài khoản Facebook. Hãy chọn các tài khoản khác nhau.');
+        if (account.facebookUid) facebookUids.add(account.facebookUid);
+        for (const item of member.items) {
+          const group = ws!.groups.find(candidate => candidate.id === item.groupId);
+          if (!group || group.facebookAccountId !== account.id) throw new Error('Nhóm đăng song song phải thuộc đúng hồ sơ đã chọn.');
+          const key = group.groupUid || normalizeFacebookGroupUrl(group.groupUrl)?.toLowerCase();
+          if (!key) throw new Error('Đường dẫn nhóm không hợp lệ.');
+          if (destinations.has(key) && destinations.get(key) !== account.id) throw new Error('Không chọn cùng một nhóm cho nhiều tài khoản trong một lượt đăng song song.');
+          destinations.set(key, account.id);
+        }
+      }
+    }
+    if (['PAUSED', 'CANCELLED', 'SCHEDULED'].includes(task.status)) throw new Error('Tác vụ đang dừng hoặc chờ lịch. Hãy tiếp tục tác vụ trước.');
     const candidate = task.items.find((i) => ['PENDING', 'WAITING_CONFIRMATION'].includes(i.status));
     if (!candidate) {
       throw new Error('Không có mục nào đang chờ thực thi cho tác vụ này.');
@@ -591,7 +638,7 @@ export class DesktopBrowserRunner {
 
     this.activeAccountId = task.facebookAccountId ?? null;
     const latest = this.store.getRunnerSettings();
-    const loopEnabled = options.loopEnabled !== undefined ? options.loopEnabled : latest.queue.loopEnabled;
+    const loopEnabled = parallelTaskIds?.length ? false : options.loopEnabled !== undefined ? options.loopEnabled : latest.queue.loopEnabled;
     const loopDelayMinutes =
       options.loopDelayMinutes !== undefined && Number.isInteger(options.loopDelayMinutes) && options.loopDelayMinutes >= 1
         ? options.loopDelayMinutes
@@ -610,13 +657,50 @@ export class DesktopBrowserRunner {
       lastLoopError: null,
       consecutiveFailures: 0,
       networkRetries: 0,
+      parallelTaskIds,
+      accountNextDueAt: {},
+      accountCursor: undefined,
     };
     this.store.saveRunnerSettings({ queue: nextQueue });
     this.emitRunnerStatus();
-    void this.executeItem(task.id, candidate.id);
+    if (parallelTaskIds?.length) this.dispatchAccountQueue();
+    else void this.executeItem(task.id, candidate.id);
+  }
+
+  private dispatchAccountQueue(): void {
+    if (this.shuttingDown) return;
+    this.clearQueueTimer();
+    const settings = this.store.getRunnerSettings();
+    let queue = settings.queue;
+    if (!queue.active || !queue.parallelTaskIds?.length || settings.safetyLock?.locked) return;
+    const workspace = this.store.loadWorkspace();
+    const ids = queue.parallelTaskIds;
+    const start = queue.accountCursor ? ids.indexOf(queue.accountCursor) + 1 : 0;
+    for (let offset = 0; offset < ids.length && this.activeAttempts.size < 2; offset++) {
+      const task = workspace?.tasks.find(candidate => candidate.id === ids[(start + offset) % ids.length]);
+      if (!task || this.activeAttempts.has(task.id) || ['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status)) continue;
+      if ((queue.accountNextDueAt?.[task.id] ?? 0) > Date.now()) continue;
+      const item = task.items.find(candidate => ['PENDING', 'WAITING_CONFIRMATION'].includes(candidate.status));
+      if (!item) continue;
+      queue = { ...queue, taskId: task.id, sourceTaskId: task.id, accountCursor: task.id, nextDueAt: null };
+      this.store.saveRunnerSettings({ queue });
+      void this.executeItem(task.id, item.id);
+    }
+    const pending = (workspace?.tasks ?? []).filter(task => ids.includes(task.id) &&
+      !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
+      !this.activeAttempts.has(task.id) && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
+    if (!pending.length && !this.activeAttempts.size) {
+      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: ids } });
+    } else if (pending.length && this.activeAttempts.size < 2) {
+      const nextDueAt = Math.min(...pending.map(task => queue.accountNextDueAt?.[task.id] ?? 0));
+      this.store.saveRunnerSettings({ queue: { ...queue, nextDueAt } });
+      this.scheduleNextTick(nextDueAt);
+    }
+    this.emitRunnerStatus();
   }
 
   private async resumeQueueIfDue(): Promise<void> {
+    if (this.shuttingDown) return;
     const settings = this.store.getRunnerSettings();
     const qState = settings.queue;
     if (!qState.active) return;
@@ -627,6 +711,29 @@ export class DesktopBrowserRunner {
     }
     if (qState.nextDueAt && Date.now() < qState.nextDueAt) {
       this.scheduleNextTick(qState.nextDueAt);
+      return;
+    }
+    if (qState.parallelTaskIds?.length) {
+      await this.store.runExclusive(async () => {
+        const workspace = this.store.loadWorkspace();
+        if (!workspace) return;
+        let changed = false;
+        for (const task of workspace.tasks) {
+          if (!qState.parallelTaskIds!.includes(task.id) || this.activeAttempts.has(task.id)) continue;
+          for (const item of task.items) if (item.status === 'PROCESSING') {
+            item.status = 'NEEDS_REVIEW';
+            item.errorCode = 'INTERRUPTED';
+            item.errorMessage = 'Ứng dụng đã dừng khi đang đăng. Hãy kiểm tra Facebook trước khi thử lại.';
+            changed = true;
+          }
+          if (changed) task.status = deriveTaskStatus(task.items, { isPaused: task.status === 'PAUSED', isCancelled: task.status === 'CANCELLED' });
+        }
+        if (changed) {
+          this.store.saveWorkspace(workspace);
+          this.onEvent({ type: 'workspace-sync', tasks: workspace.tasks });
+        }
+      });
+      this.dispatchAccountQueue();
       return;
     }
     if (this.activeAttempt) return;
@@ -772,8 +879,9 @@ export class DesktopBrowserRunner {
   }
 
   private async executeItem(taskId: string, itemId: string): Promise<void> {
-    const attempt = { itemId, taskId, cancelled: false };
-    this.activeAttempt = attempt;
+    const attempt: { itemId: string; taskId: string; cancelled: boolean; page?: Page; facebookUid?: string } = { itemId, taskId, cancelled: false };
+    if (this.activeAttempts.has(taskId)) return;
+    this.activeAttempts.set(taskId, attempt);
     let outcome: 'SUBMITTED' | 'NOT_SUBMITTED' | 'UNKNOWN' = 'NOT_SUBMITTED';
     let finalReason = 'CONNECTION_LOST';
     let finalDetail: string | undefined;
@@ -789,6 +897,13 @@ export class DesktopBrowserRunner {
       }
       taskAccountId = task.facebookAccountId ?? null;
       this.activeAccountId = taskAccountId;
+      if (this.store.getRunnerSettings().queue.parallelTaskIds?.length) {
+        const account = ws!.accounts.find(candidate => candidate.id === taskAccountId);
+        const group = ws!.groups.find(candidate => candidate.id === item.groupId);
+        if (!account || account.status === 'DISCONNECTED' || !group || group.facebookAccountId !== account.id) {
+          throw Error('AUTH_REQUIRED:Hồ sơ hoặc nhóm đã thay đổi. Hãy kiểm tra lại lượt đăng song song.');
+        }
+      }
 
       await this.updateItemState(
         taskId,
@@ -818,7 +933,15 @@ export class DesktopBrowserRunner {
       }
 
       const ctx = await this.getOrLaunchContext(taskAccountId);
+      if (this.store.getRunnerSettings().queue.parallelTaskIds?.length) {
+        const uid = await this.readCookiesUid(ctx);
+        const expectedUid = ws!.accounts.find(account => account.id === taskAccountId)?.facebookUid;
+        if (!uid || (expectedUid && uid !== expectedUid)) throw Error('AUTH_REQUIRED:Phiên Facebook không khớp hồ sơ của tác vụ.');
+        if ([...this.activeAttempts.values()].some(other => other !== attempt && other.facebookUid === uid)) throw Error('AUTH_REQUIRED:Hai hồ sơ đang đăng nhập cùng tài khoản Facebook.');
+        attempt.facebookUid = uid;
+      }
       page = await this.browserPages.createWorkPage(ctx);
+      attempt.page = page;
       await page.goto(groupUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
       await page.waitForTimeout(1200);
       await this.persistAuthCookies(ctx, taskAccountId);
@@ -853,7 +976,8 @@ export class DesktopBrowserRunner {
       const parsed = parseErrorReason(error);
       finalReason = parsed.reason;
       finalDetail = parsed.detail;
-      outcome = attempt.cancelled ? 'NOT_SUBMITTED' : finalReason === 'SUBMISSION_SENT' ? 'UNKNOWN' : 'NOT_SUBMITTED';
+      const mayHaveSubmitted = finalReason === 'SUBMISSION_SENT' || Boolean(await page?.evaluate(() => (window as any).__fbPostProSubmitted === true).catch(() => false));
+      outcome = mayHaveSubmitted ? 'UNKNOWN' : 'NOT_SUBMITTED';
       const isEmergencySafety = finalReason === 'RESTRICTION' || finalReason === 'AUTH_REQUIRED';
 
       await this.updateItemState(
@@ -873,7 +997,7 @@ export class DesktopBrowserRunner {
         page = null;
       }
     } finally {
-      this.activeAttempt = null;
+      this.activeAttempts.delete(taskId);
       await this.handleAttemptFinished(taskId, outcome, finalReason, finalDetail);
     }
   }
@@ -886,19 +1010,20 @@ export class DesktopBrowserRunner {
   ): Promise<void> {
     const settings = this.store.getRunnerSettings();
     const qState = settings.queue;
-    if (!qState.active) return;
+    if (!qState.active || (qState.parallelTaskIds?.length ? !qState.parallelTaskIds.includes(taskId) : qState.taskId !== taskId)) return;
 
     if (reason === 'RESTRICTION' || reason === 'AUTH_REQUIRED') {
+      this.cancelActiveAttempts();
       const lock: DesktopSafetyLock = {
         locked: true,
         reason,
         message: detail || 'Facebook cảnh báo hạn chế hoặc yêu cầu xác minh tài khoản.',
         lockedAt: new Date().toISOString(),
-        facebookUid: this.lastProfileSnapshot?.facebookUid ?? null,
+        facebookUid: this.store.loadWorkspace()?.accounts.find(account => account.id === this.store.loadWorkspace()?.tasks.find(task => task.id === taskId)?.facebookAccountId)?.facebookUid ?? null,
       };
       this.store.saveRunnerSettings({
         safetyLock: lock,
-        queue: { ...EMPTY_QUEUE, lastLoopError: lock.message },
+        queue: { ...EMPTY_QUEUE, parallelTaskIds: qState.parallelTaskIds, taskId, lastLoopError: lock.message },
       });
       this.emitRunnerStatus();
       return;
@@ -907,6 +1032,7 @@ export class DesktopBrowserRunner {
     const nextFailures = outcome === 'SUBMITTED' ? 0 : qState.consecutiveFailures + 1;
     const threshold = reason === 'COMPOSER_UNAVAILABLE' ? 6 : 3;
     if (nextFailures >= threshold) {
+      this.cancelActiveAttempts();
       const lock: DesktopSafetyLock = {
         locked: true,
         reason: 'CONSECUTIVE_FAILURES',
@@ -916,13 +1042,19 @@ export class DesktopBrowserRunner {
       };
       this.store.saveRunnerSettings({
         safetyLock: lock,
-        queue: { ...EMPTY_QUEUE, lastLoopError: lock.message },
+        queue: { ...EMPTY_QUEUE, parallelTaskIds: qState.parallelTaskIds, taskId, lastLoopError: lock.message },
       });
       this.emitRunnerStatus();
       return;
     }
 
     const ws = this.store.loadWorkspace();
+    if (qState.parallelTaskIds?.length) {
+      const dueAt = Date.now() + computeDelayMs(settings.postDelayMinutes, settings.antiSpamEnabled);
+      this.store.saveRunnerSettings({ queue: { ...qState, accountNextDueAt: { ...qState.accountNextDueAt, [taskId]: dueAt }, consecutiveFailures: nextFailures } });
+      this.dispatchAccountQueue();
+      return;
+    }
     const task = ws?.tasks.find((t) => t.id === taskId && !['PAUSED', 'CANCELLED'].includes(t.status));
     const nextItem = task?.items.find((i) => ['PENDING', 'WAITING_CONFIRMATION'].includes(i.status));
     if (task && nextItem) {
@@ -1014,6 +1146,9 @@ export class DesktopBrowserRunner {
   }
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    this.cancelActiveAttempts();
+    if (this.startupTimer) clearTimeout(this.startupTimer);
     this.clearQueueTimer();
     if (this.scheduleTimer) {
       clearInterval(this.scheduleTimer);

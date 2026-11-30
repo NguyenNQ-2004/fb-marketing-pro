@@ -23,6 +23,9 @@ export interface DesktopQueueState {
   lastLoopError: string | null;
   consecutiveFailures: number;
   networkRetries: number;
+  parallelTaskIds?: string[];
+  accountNextDueAt?: Record<string, number>;
+  accountCursor?: string;
 }
 
 export interface DesktopSafetyLock {
@@ -69,6 +72,9 @@ export const EMPTY_QUEUE: DesktopQueueState = {
   lastLoopError: null,
   consecutiveFailures: 0,
   networkRetries: 0,
+  parallelTaskIds: undefined,
+  accountNextDueAt: {},
+  accountCursor: undefined,
 };
 
 function atomicWriteJson(filePath: string, data: unknown): void {

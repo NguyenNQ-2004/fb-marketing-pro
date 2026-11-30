@@ -15,6 +15,7 @@ export type ExtensionQueueState = {
   waitingNextRound: boolean;
   lastLoopError: string | null;
   networkRetries?: number;
+  parallelTaskIds?: string[];
 };
 
 export type ExtensionSafetyLock = {

@@ -1,5 +1,24 @@
 # Desktop updates
 
+## Parallel posting
+
+On the posting screen, choose **Đăng song song 2 tài khoản**. Prepare separate
+drafts (Bài 1, Bài 2, etc.) with their images/videos, then assign posts and groups
+under each profile. Select 2–10 personal profiles for the batch; at most two
+profiles work concurrently, with only one active group per profile. A group can
+only be selected once in the batch. Each profile retains its own browser data
+and proxy. The delay applies between groups on the same profile.
+
+The batch finishes when its selected groups are exhausted; it does not repeat
+automatically. Stop/resume applies to the batch. Facebook authentication or
+restriction warnings stop the batch. After an interrupted app session, in-flight
+items require review instead of being sent again automatically.
+
+Run `bun run --cwd apps/desktop test:parallel` for the simulated scheduler and
+browser UI checks. These tests use synthetic profiles and do not contact Facebook.
+
+## Publishing updates
+
 The installed app checks the public GitHub Releases feed for
 `NguyenNQ-2004/fb-marketing-pro`. End users do not need a GitHub account or token.
 

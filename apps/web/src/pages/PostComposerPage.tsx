@@ -12,6 +12,7 @@ import {
 import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
+import { AccountParallelModal } from '../components/composer/AccountParallelModal';
 import { shuffleArray } from '@fb-marketing-pro/shared';
 import {
   cacheMediaInExtension,
@@ -68,6 +69,7 @@ import {
 export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
+  const [parallelModalOpen, setParallelModalOpen] = useState(false);
   const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
   const [antiSpamEnabled, setAntiSpamEnabled] = useState<boolean>(() => {
     try {
@@ -1171,6 +1173,29 @@ export const PostComposerPage: React.FC = () => {
   };
 
   const liveQueueState = syncStatus?.queue ?? null;
+  const parallelTasks = (liveQueueState?.parallelTaskIds ?? []).map(id => tasks.find(task => task.id === id)).filter((task): task is PublishingTask => Boolean(task));
+  const parallelItems = parallelTasks.flatMap(task => task.items);
+  const parallelRemaining = parallelItems.filter(item => ['PENDING', 'WAITING_CONFIRMATION', 'PROCESSING'].includes(item.status)).length;
+  const handleParallelControl = async () => {
+    const desktop = getDesktopBridge();
+    if (!desktop || taskActionBusy) return;
+    setTaskActionBusy(true);
+    try {
+      if (liveQueueState?.active) await desktop.stopQueue();
+      else {
+        for (const task of parallelTasks.filter(task => task.status === 'PAUSED')) {
+          const result = await resumeTask(task.id);
+          if (!result.ok) throw Error(result.error);
+        }
+        const pending = parallelTasks.filter(task => task.status !== 'CANCELLED' && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
+        const next = pending.find(task => task.id === liveQueueState?.taskId) ?? pending[0];
+        if (!next) throw Error('Không còn nhóm đang chờ trong lượt đăng song song.');
+        await desktop.startQueue(next.id, { parallelTaskIds: liveQueueState?.parallelTaskIds, minutes: postDelayMinutes, antiSpamEnabled, loopEnabled: false });
+      }
+      setSyncStatus(await desktop.getRunnerStatus());
+    } catch (error) { addToast('warning', 'Chưa thay đổi được lượt đăng song song', (error as Error).message); }
+    finally { setTaskActionBusy(false); }
+  };
   const queueCountdownSec =
     liveQueueState?.active && liveQueueState.nextDueAt && liveQueueState.nextDueAt > nowMs
       ? Math.ceil((liveQueueState.nextDueAt - nowMs) / 1000)
@@ -1183,6 +1208,10 @@ export const PostComposerPage: React.FC = () => {
       : null;
 
   const liveImmediateTask: PublishingTask | null = useMemo(() => {
+    if (liveQueueState?.active && liveQueueState.parallelTaskIds?.length) {
+      const processing = tasks.find(task => task.id === liveQueueState.taskId);
+      if (processing) return processing;
+    }
     const queueFocusedId = liveQueueState?.active
       ? liveQueueState.taskId ?? liveQueueState.sourceTaskId
       : null;
@@ -1202,7 +1231,7 @@ export const PostComposerPage: React.FC = () => {
           ['RUNNING', 'QUEUED', 'WAITING_CONFIRMATION', 'PAUSED'].includes(t.status)
       ) ?? null
     );
-  }, [tasks, liveTaskId, dismissedTaskId, liveQueueState?.active, liveQueueState?.taskId, liveQueueState?.sourceTaskId]);
+  }, [tasks, liveTaskId, dismissedTaskId, liveQueueState?.active, liveQueueState?.taskId, liveQueueState?.sourceTaskId, liveQueueState?.parallelTaskIds]);
 
   const liveTaskProgress = useMemo(
     () => (liveImmediateTask ? getTaskProgress(liveImmediateTask.items) : null),
@@ -1455,6 +1484,18 @@ export const PostComposerPage: React.FC = () => {
     <>
     {uploadProgress !== null && <div role="status" className="fixed bottom-4 right-4 z-[100] rounded-lg bg-slate-900 px-4 py-2 text-xs text-white">Đang tải tệp: {uploadProgress}%</div>}
     <div className="space-y-4">
+      {IS_DESKTOP_APP && parallelTasks.length > 0 && <section className="border border-blue-200 bg-blue-50 rounded-xl p-4 space-y-3" aria-label="Tiến trình đăng song song">
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <div><p className="font-bold text-sm text-blue-950">Đăng song song · Tối đa 2 tài khoản cùng lúc</p>
+            <p className="text-xs mt-1 text-blue-800">Đã xử lý {parallelItems.length - parallelRemaining}/{parallelItems.length} nhóm · {liveQueueState?.active ? 'Đang chạy' : parallelItems.some(item => item.status === 'PROCESSING') ? 'Đang dừng…' : parallelRemaining ? 'Đã dừng' : 'Đã kết thúc'}</p></div>
+          <button type="button" disabled={taskActionBusy || (!liveQueueState?.active && (!parallelRemaining || parallelItems.some(item => item.status === 'PROCESSING')))} onClick={() => void handleParallelControl()} className="px-3 py-2 rounded-lg bg-white border border-blue-200 text-sm font-semibold disabled:opacity-40">{liveQueueState?.active ? 'Dừng cả hai tài khoản' : 'Tiếp tục đăng song song'}</button>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-2">{parallelTasks.map(task => {
+          const processing = task.items.find(item => item.status === 'PROCESSING');
+          const remaining = task.items.filter(item => ['PENDING', 'WAITING_CONFIRMATION', 'PROCESSING'].includes(item.status)).length;
+          return <div key={task.id} className="rounded-lg bg-white p-3 text-xs"><p className="font-semibold">{accounts.find(account => account.id === task.facebookAccountId)?.displayName ?? 'Hồ sơ đã xóa'}</p><p className="mt-1 text-slate-600">{processing ? `Đang đăng: ${processing.destinationNameSnapshot}` : remaining ? `Còn ${remaining} nhóm · ${liveQueueState?.active ? 'Chờ lượt / giãn cách' : 'Đã dừng'}` : 'Đã xử lý hết nhóm'}</p></div>;
+        })}</div>
+      </section>}
       {/* Guest Welcome Strip (Main screen showcase; login modal opens when using tools) */}
       {!currentUser && (
         <div className="rounded-xl bg-white border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
@@ -1586,6 +1627,9 @@ export const PostComposerPage: React.FC = () => {
                   </option>
                 ))}
               </select>
+              {IS_DESKTOP_APP && targetType === 'GROUP' && <button type="button" disabled={Boolean(liveQueueState?.active)} onClick={() => {
+                if (requireAuth()) setParallelModalOpen(true);
+              }} className="h-9 px-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold disabled:opacity-40">Đăng song song 2 tài khoản</button>}
             </div>
           </div>
 
@@ -2983,6 +3027,15 @@ export const PostComposerPage: React.FC = () => {
       </div>
 
       {/* Modals */}
+      {parallelModalOpen && <AccountParallelModal
+        posts={[...visibleDraftPool, ...savedPosts].filter(post => hasPublishableContent(post))}
+        initialDelay={postDelayMinutes} antiSpam={antiSpamEnabled}
+        onClose={() => setParallelModalOpen(false)}
+        onStarted={(taskId) => {
+          setLiveTaskId(taskId); setDismissedTaskId(null); setParallelModalOpen(false);
+          void getDesktopBridge()?.getRunnerStatus().then(setSyncStatus);
+        }}
+      />}
       {facebookGroupsOpen && (
         <FacebookGroupsImportModal
           selectedAccountId={selectedAccountId || null}

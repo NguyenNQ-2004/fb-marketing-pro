@@ -350,6 +350,7 @@ export async function runFacebookGroupPostInPage(args: ComposerRunArgs): Promise
   };
 
   const guard = () => {
+    if ((window as any).__fbPostProCancelled) throw Error(submitted ? 'SUBMISSION_SENT:Đã bấm Đăng trước khi dừng. Hãy kiểm tra Facebook.' : 'CANCELLED');
     if (
       /checkpoint|challenge|captcha|login|locked/i.test(location.pathname) ||
       [...document.querySelectorAll('input[type=password],iframe[src*="captcha"]')].some(visible)
@@ -614,7 +615,9 @@ export async function runFacebookGroupPostInPage(args: ComposerRunArgs): Promise
     guard();
   }
 
+  guard();
   submitted = true;
+  (window as any).__fbPostProSubmitted = true;
   const baselineAlerts = new Set(
     [...document.querySelectorAll('[role=alert],[role=status]')]
       .filter(visible)
