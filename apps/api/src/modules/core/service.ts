@@ -81,6 +81,46 @@ export class CoreService {
     if(action==='cancel'){if(!canPauseTask(dto)&&task.status!=='PAUSED')throw fail('INVALID_TRANSITION','Terminal task cannot be cancelled.');await tx.publishingTaskItem.updateMany({where:{taskId:id,status:{in:['PENDING','WAITING_CONFIRMATION']}},data:{status:'CANCELLED',finishedAt:new Date()}});await tx.publishingTaskItem.updateMany({where:{taskId:id,status:'PROCESSING'},data:{status:'NEEDS_REVIEW',errorCode:'CANCELLED_IN_FLIGHT',leaseOwner:null,leaseExpiresAt:null,finishedAt:new Date()}});const items=await tx.publishingTaskItem.findMany({where:{taskId:id}});status=items.some(i=>i.status==='NEEDS_REVIEW')?'NEEDS_REVIEW':'CANCELLED';}
     await tx.publishingTask.update({where:{id},data:{status,...(action==='cancel'?{finishedAt:new Date()}:{} )}});await record(tx,userId,`TASK_${action.toUpperCase()}`,'publishing_tasks',id);return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id},include:taskInclude}));
   });}
+  async deleteTasks(userId:string,ids:string[]){const unique=[...new Set(ids)];if(!unique.length)return {deletedIds:[] as string[]};return this.transaction(userId,async tx=>{
+    const tasks=await tx.publishingTask.findMany({where:{id:{in:unique},userId},include:{items:{select:{id:true,status:true}}}});
+    if(!tasks.length)throw fail('NOT_FOUND','Không tìm thấy tác vụ cần xóa.',404);
+    const blocked=tasks.find(t=>t.status==='RUNNING'||t.items.some(i=>i.status==='PROCESSING'));
+    if(blocked)throw fail('TASK_RUNNING','Hãy tạm dừng hoặc hủy tác vụ đang chạy trước khi xóa.');
+    const deletableIds=tasks.map(t=>t.id);
+    const itemIds=tasks.flatMap(t=>t.items.map(i=>i.id));
+    if(itemIds.length){
+      await tx.taskItemMedia.deleteMany({where:{userId,taskItemId:{in:itemIds}}});
+      await tx.publishingTaskItem.deleteMany({where:{userId,taskId:{in:deletableIds}}});
+    }
+    await tx.publishingTask.deleteMany({where:{userId,id:{in:deletableIds}}});
+    for(const deletedId of deletableIds)await record(tx,userId,'TASK_DELETED','publishing_tasks',deletedId);
+    return {deletedIds:deletableIds};
+  });}
+  async deleteAccount(userId:string,accountId:string){return this.transaction(userId,async tx=>{
+    const acc=await tx.facebookAccount.findFirst({where:{id:accountId,userId}});
+    if(!acc)throw fail('NOT_FOUND','Không tìm thấy hồ sơ Facebook cần xóa.',404);
+    const activeTask=await tx.publishingTask.findFirst({where:{userId,facebookAccountId:accountId,OR:[{status:{in:['RUNNING','QUEUED','WAITING_CONFIRMATION','SCHEDULED']}},{items:{some:{status:'PROCESSING'}}}]}});
+    if(activeTask)throw fail('ACCOUNT_IN_USE','Hồ sơ đang có tác vụ chạy hoặc chờ lịch. Hãy hủy hoặc xóa các tác vụ đó trước khi xóa hồ sơ.');
+    await tx.publishingTask.updateMany({where:{userId,facebookAccountId:accountId},data:{facebookAccountId:null}});
+    const [accGroups,accPages]=await Promise.all([
+      tx.facebookGroup.findMany({where:{userId,facebookAccountId:accountId},select:{id:true}}),
+      tx.facebookPage.findMany({where:{userId,facebookAccountId:accountId},select:{id:true}}),
+    ]);
+    const groupIds=accGroups.map(g=>g.id);
+    const pageIds=accPages.map(p=>p.id);
+    if(groupIds.length){
+      await tx.publishingTaskItem.updateMany({where:{userId,groupId:{in:groupIds}},data:{groupId:null}});
+      await tx.groupCollectionItem.deleteMany({where:{userId,groupId:{in:groupIds}}});
+      await tx.facebookGroup.deleteMany({where:{userId,id:{in:groupIds}}});
+    }
+    if(pageIds.length){
+      await tx.publishingTaskItem.updateMany({where:{userId,pageId:{in:pageIds}},data:{pageId:null}});
+      await tx.facebookPage.deleteMany({where:{userId,id:{in:pageIds}}});
+    }
+    await tx.facebookAccount.delete({where:{id:accountId}});
+    await record(tx,userId,'ACCOUNT_DELETED','facebook_accounts',accountId);
+    return {deleted:true,id:accountId};
+  });}
   async itemAction(userId:string,id:string,action:'confirm'|'retry',input:any){return this.transaction(userId,async tx=>{
     const item=await tx.publishingTaskItem.findFirst({where:{id,userId}});if(!item)throw fail('NOT_FOUND','Item not found.',404);await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${item.taskId}::uuid FOR UPDATE`;const task=await tx.publishingTask.findUniqueOrThrow({where:{id:item.taskId},include:taskInclude});const current=task.items.find(i=>i.id===id)!;
     if(action==='confirm'){const check=validateUserConfirmItem(taskDTO(task),json(current));if(!check.allowed)throw fail('INVALID_TRANSITION',check.error??'Confirmation rejected.');await tx.publishingTaskItem.update({where:{id},data:{status:input.status,leaseOwner:null,leaseExpiresAt:null,leaseHeartbeatAt:null,confirmationType:'USER',resultPostUrl:input.resultPostUrl??null,errorCode:input.status==='FAILED'?'USER_REPORTED_FAILURE':input.status==='NEEDS_REVIEW'?'MANUAL_REVIEW_REQUIRED':null,errorMessage:input.errorMessage??null,finishedAt:new Date(),attemptCount:Math.max(1,current.attemptCount)}});}

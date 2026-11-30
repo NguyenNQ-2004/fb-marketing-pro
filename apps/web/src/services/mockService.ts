@@ -1462,6 +1462,19 @@ export class MockAppService
     return { ok: true, data: updated };
   }
 
+  public deleteTasks(userId: string, taskIds: string[]): ServiceResult<{ deletedIds: string[] }> {
+    const idSet = new Set(taskIds);
+    const targets = this.db.tasks.filter((t) => t.userId === userId && idSet.has(t.id));
+    if (targets.length === 0) return { ok: false, error: 'Không tìm thấy tác vụ cần xóa.' };
+    if (targets.some((t) => t.status === 'RUNNING' || t.items.some((i) => i.status === 'PROCESSING'))) {
+      return { ok: false, error: 'Hãy tạm dừng hoặc hủy tác vụ đang chạy trước khi xóa.' };
+    }
+    const deletedSet = new Set(targets.map((t) => t.id));
+    const nextTasks = this.db.tasks.filter((t) => !deletedSet.has(t.id));
+    this.commit({ ...this.db, tasks: nextTasks });
+    return { ok: true, data: { deletedIds: [...deletedSet] } };
+  }
+
   // ==================== ACCOUNTS & EXTENSION DEVICES ====================
 
   public createManualProfile(
@@ -1589,6 +1602,43 @@ export class MockAppService
     const nextAccounts = this.db.accounts.map((a) => (a.id === accountId ? updated : a));
     this.commit({ ...this.db, accounts: nextAccounts });
     return { ok: true, data: updated };
+  }
+
+  public deleteAccount(
+    userId: string,
+    accountId: string
+  ): ServiceResult<{ deleted: boolean; id: string }> {
+    const existing = this.db.accounts.find((a) => a.id === accountId && a.userId === userId);
+    if (!existing) return { ok: false, error: 'Không tìm thấy hồ sơ.' };
+    const inUse = this.db.tasks.some(
+      (t) =>
+        t.userId === userId &&
+        t.facebookAccountId === accountId &&
+        (['RUNNING', 'QUEUED', 'WAITING_CONFIRMATION', 'SCHEDULED'].includes(t.status) ||
+          t.items.some((i) => i.status === 'PROCESSING'))
+    );
+    if (inUse) {
+      return { ok: false, error: 'Hồ sơ đang có tác vụ chạy hoặc chờ lịch.' };
+    }
+    const removedGroupIds = new Set(
+      this.db.groups.filter((g) => g.userId === userId && g.facebookAccountId === accountId).map((g) => g.id)
+    );
+    const nextAccounts = this.db.accounts.filter((a) => a.id !== accountId);
+    const nextPages = this.db.pages.filter((p) => p.facebookAccountId !== accountId);
+    const nextGroups = this.db.groups.filter((g) => g.facebookAccountId !== accountId);
+    const nextCollectionItems = this.db.collectionItems.filter((ci) => !removedGroupIds.has(ci.groupId));
+    const nextTasks = this.db.tasks.map((t) =>
+      t.facebookAccountId === accountId ? { ...t, facebookAccountId: null } : t
+    );
+    this.commit({
+      ...this.db,
+      accounts: nextAccounts,
+      pages: nextPages,
+      groups: nextGroups,
+      collectionItems: nextCollectionItems,
+      tasks: nextTasks,
+    });
+    return { ok: true, data: { deleted: true, id: accountId } };
   }
 
   public syncPages(

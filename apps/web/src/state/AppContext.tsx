@@ -136,6 +136,8 @@ interface AppContextValue {
   confirmTaskItem: (req: ConfirmTaskItemRequest) => Promise<ServiceResult<PublishingTask>>;
   retryTaskItem: (taskId: string, itemId: string) => Promise<ServiceResult<PublishingTask>>;
   retryFailedItems: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  deleteTask: (taskId: string) => Promise<ServiceResult<{ deletedIds: string[] }>>;
+  deleteTasks: (taskIds: string[]) => Promise<ServiceResult<{ deletedIds: string[] }>>;
   // Account & Device actions
   createManualProfile: (req: CreateManualProfileRequest) => Promise<ServiceResult<FacebookAccount>>;
   simulateDemoOAuthConnect: (
@@ -143,6 +145,7 @@ interface AppContextValue {
   ) => Promise<ServiceResult<{ account: FacebookAccount; pages: FacebookPage[] }>>;
   refreshAccountStatus: (accountId: string) => Promise<ServiceResult<FacebookAccount>>;
   disconnectAccount: (accountId: string) => Promise<ServiceResult<FacebookAccount>>;
+  deleteAccount: (accountId: string) => Promise<ServiceResult<{ deleted: boolean; id: string }>>;
   syncPages: (accountId: string) => Promise<ServiceResult<{ pages: FacebookPage[]; message: string }>>;
   connectExtensionDevice: (deviceName: string) => Promise<ServiceResult<ExtensionDevice>>;
   checkDeviceConnection: (deviceId: string) => Promise<ServiceResult<ExtensionDevice>>;
@@ -512,6 +515,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [userId]
   );
 
+  const deleteTasks = useCallback(
+    async (taskIds: string[]) => {
+      if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
+      return await mockAppService.deleteTasks(userId, taskIds);
+    },
+    [userId]
+  );
+
+  const deleteTask = useCallback(
+    async (taskId: string) => deleteTasks([taskId]),
+    [deleteTasks]
+  );
+
   // Account & Device actions
   const createManualProfile = useCallback(
     async (req: CreateManualProfileRequest) => {
@@ -541,6 +557,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
       return await mockAppService.disconnectAccount(userId, accountId);
+    },
+    [userId]
+  );
+
+  const deleteAccount = useCallback(
+    async (accountId: string) => {
+      if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
+      return await mockAppService.deleteAccount(userId, accountId);
     },
     [userId]
   );
@@ -693,10 +717,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     confirmTaskItem,
     retryTaskItem,
     retryFailedItems,
+    deleteTask,
+    deleteTasks,
     createManualProfile,
     simulateDemoOAuthConnect,
     refreshAccountStatus,
     disconnectAccount,
+    deleteAccount,
     syncPages,
     connectExtensionDevice,
     checkDeviceConnection,

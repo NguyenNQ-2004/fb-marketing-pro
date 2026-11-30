@@ -188,8 +188,9 @@ export const PostComposerPage: React.FC = () => {
     }
   }, [accounts, selectedAccountId]);
 
-  // Prune deleted group IDs from all per-draft group assignments
+  // Prune deleted group IDs from all per-draft group assignments once workspace has loaded
   useEffect(() => {
+    if (!workspaceLoaded || groups.length === 0) return;
     const validIds = new Set(groups.map((g) => g.id));
     setGroupIdsByDraftId((prev) => {
       let changed = false;
@@ -201,19 +202,86 @@ export const PostComposerPage: React.FC = () => {
       }
       return changed ? next : prev;
     });
-  }, [groups]);
+  }, [groups, workspaceLoaded]);
 
-  // One-time default draft selection per signed-in user (never re-checks after user unchecks all)
+  // Restore user's last active draft slot, selection & destinations (or default to first valid draft)
   useEffect(() => {
     const uid = currentUser?.id ?? null;
     if (!uid || draftPosts.length === 0) return;
     if (initializedUserRef.current === uid) return;
     initializedUserRef.current = uid;
+
+    const validDraftIds = new Set(draftPosts.map((d) => d.id));
+    try {
+      const raw = localStorage.getItem(`fbpostpro_composer_ui_v1:${uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          activeSlotNumber?: number;
+          selectedDraftIds?: string[];
+          groupIdsByDraftId?: Record<string, string[]>;
+          pageIdsByDraftId?: Record<string, string[]>;
+        };
+        if (
+          typeof parsed.activeSlotNumber === 'number' &&
+          parsed.activeSlotNumber >= 1 &&
+          parsed.activeSlotNumber <= 10
+        ) {
+          setActiveSlotNumber(parsed.activeSlotNumber);
+        }
+        if (Array.isArray(parsed.selectedDraftIds)) {
+          setSelectedDraftIds(parsed.selectedDraftIds.filter((id) => validDraftIds.has(id)));
+        }
+        if (parsed.groupIdsByDraftId && typeof parsed.groupIdsByDraftId === 'object') {
+          const cleanGroups: Record<string, string[]> = {};
+          for (const [k, v] of Object.entries(parsed.groupIdsByDraftId)) {
+            if (validDraftIds.has(k) && Array.isArray(v)) {
+              cleanGroups[k] = v.filter((id): id is string => typeof id === 'string');
+            }
+          }
+          setGroupIdsByDraftId(cleanGroups);
+        }
+        if (parsed.pageIdsByDraftId && typeof parsed.pageIdsByDraftId === 'object') {
+          const cleanPages: Record<string, string[]> = {};
+          for (const [k, v] of Object.entries(parsed.pageIdsByDraftId)) {
+            if (validDraftIds.has(k) && Array.isArray(v)) {
+              cleanPages[k] = v.filter((id): id is string => typeof id === 'string');
+            }
+          }
+          setPageIdsByDraftId(cleanPages);
+        }
+        return;
+      }
+    } catch {
+      // Ignore corrupt saved UI prefs and initialize cleanly below.
+    }
+
     const firstValid = draftPosts.find((d) => hasPublishableContent(d));
+    if (firstValid?.slotNumber) {
+      setActiveSlotNumber(firstValid.slotNumber);
+    }
     setSelectedDraftIds(firstValid ? [firstValid.id] : []);
     setGroupIdsByDraftId({});
     setPageIdsByDraftId({});
   }, [currentUser?.id, draftPosts]);
+
+  // Persist user's active slot & selections across navigation/reloads
+  useEffect(() => {
+    const uid = currentUser?.id ?? null;
+    if (!uid || initializedUserRef.current !== uid) return;
+    try {
+      localStorage.setItem(
+        `fbpostpro_composer_ui_v1:${uid}`,
+        JSON.stringify({
+          activeSlotNumber,
+          selectedDraftIds,
+          groupIdsByDraftId,
+          pageIdsByDraftId,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors cleanly.
+    }
+  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId]);
 
   const visibleDraftPool: Post[] = useMemo(() => {
     if (currentUser && draftPosts.length > 0) return draftPosts;
@@ -405,11 +473,15 @@ export const PostComposerPage: React.FC = () => {
     setPageIdsByDraftId({});
   };
 
-  const toggleDraftSelection = (postId: string) => {
+  const toggleDraftSelection = (postId: string, slotNumber?: number) => {
     if (!requireAuth('Đăng nhập để chọn bài viết đưa vào tác vụ đăng.')) return;
+    const turningOn = !selectedDraftIds.includes(postId);
     setSelectedDraftIds((prev) =>
       prev.includes(postId) ? prev.filter((id) => id !== postId) : [...prev, postId]
     );
+    if (turningOn && typeof slotNumber === 'number') {
+      setActiveSlotNumber(slotNumber);
+    }
   };
 
   const handleMediaFiles = async (fileList: FileList | null) => {
@@ -1889,7 +1961,7 @@ export const PostComposerPage: React.FC = () => {
                     <input
                       type="checkbox"
                       checked={isChecked}
-                      onChange={() => toggleDraftSelection(draft.id)}
+                      onChange={() => toggleDraftSelection(draft.id, slot)}
                       aria-label={`Chọn Bài ${slot} để đăng`}
                       title={`Chọn Bài ${slot} để đưa vào tác vụ đăng`}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"

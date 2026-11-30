@@ -6,6 +6,7 @@ import {
   EXTENSION_DOWNLOAD_FILENAME,
   EXTENSION_DOWNLOAD_HREF,
   LATEST_EXTENSION_VERSION,
+  MIN_COMPATIBLE_EXTENSION_VERSION,
 } from '../config/extensionRelease';
 import { getExtensionSyncStatus, type ExtensionSyncStatus } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
@@ -84,11 +85,17 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     ? liveExtStatus.extensionVersion || latestServerDeviceVersion || '1.7.4'
     : latestServerDeviceVersion;
 
-  const needsExtensionUpdate =
+  const hasOptionalExtensionUpdate =
     !IS_DEMO_MODE &&
     Boolean(currentUser) &&
     Boolean(installedExtensionVersion) &&
     compareExtensionVersions(installedExtensionVersion, LATEST_EXTENSION_VERSION) < 0;
+
+  const needsExtensionUpdate =
+    !IS_DEMO_MODE &&
+    Boolean(currentUser) &&
+    Boolean(installedExtensionVersion) &&
+    compareExtensionVersions(installedExtensionVersion, MIN_COMPATIBLE_EXTENSION_VERSION) < 0;
 
   const extensionMissing =
     !IS_DEMO_MODE &&
@@ -222,7 +229,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 onClick={() => setExtensionModalOpen(true)}
                 title={
                   needsExtensionUpdate
-                    ? `Có bản Extension mới v${LATEST_EXTENSION_VERSION} (bạn đang dùng v${installedExtensionVersion})`
+                    ? `Cần cập nhật Extension tối thiểu v${MIN_COMPATIBLE_EXTENSION_VERSION} (bạn đang dùng v${installedExtensionVersion})`
+                    : hasOptionalExtensionUpdate
+                    ? `Có bản Extension tối ưu mới v${LATEST_EXTENSION_VERSION} (bản hiện tại v${installedExtensionVersion} vẫn dùng bình thường)`
                     : extensionMissing
                     ? `Tải Extension v${LATEST_EXTENSION_VERSION}`
                     : `Extension v${LATEST_EXTENSION_VERSION} (Tải hoặc xem hướng dẫn)`
@@ -235,8 +244,12 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               >
                 <span className="material-symbols-outlined text-[16px]">download</span>
                 <span>v{LATEST_EXTENSION_VERSION}</span>
-                {needsExtensionUpdate && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                {(needsExtensionUpdate || hasOptionalExtensionUpdate) && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      needsExtensionUpdate ? 'bg-rose-500 animate-pulse' : 'bg-blue-500'
+                    }`}
+                  />
                 )}
               </button>
             )}

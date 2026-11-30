@@ -275,6 +275,35 @@ export class ApiAppService {
           /^\/task-items\/[^/]+\/(confirm|retry)$/.test(path))
       ) {
         this.mergeTask(data as PublishingTask);
+      } else if (path === '/tasks/bulk-delete' && Array.isArray(data?.deletedIds)) {
+        const deleted = new Set<string>(data.deletedIds);
+        this.publish({
+          db: { ...this.state.db, tasks: this.state.db.tasks.filter((t) => !deleted.has(t.id)) },
+        });
+      } else if (/^\/tasks\/[^/]+$/.test(path) && method === 'DELETE') {
+        const deletedId = path.split('/')[2];
+        this.publish({
+          db: { ...this.state.db, tasks: this.state.db.tasks.filter((t) => t.id !== deletedId) },
+        });
+      } else if (/^\/accounts\/[^/]+$/.test(path) && method === 'DELETE') {
+        const deletedId = path.split('/')[2];
+        const removedGroupIds = new Set(
+          this.state.db.groups.filter((g) => g.facebookAccountId === deletedId).map((g) => g.id)
+        );
+        this.publish({
+          db: {
+            ...this.state.db,
+            accounts: this.state.db.accounts.filter((a) => a.id !== deletedId),
+            pages: this.state.db.pages.filter((p) => p.facebookAccountId !== deletedId),
+            groups: this.state.db.groups.filter((g) => g.facebookAccountId !== deletedId),
+            collectionItems: this.state.db.collectionItems.filter(
+              (ci) => !removedGroupIds.has(ci.groupId)
+            ),
+            tasks: this.state.db.tasks.map((t) =>
+              t.facebookAccountId === deletedId ? { ...t, facebookAccountId: null } : t
+            ),
+          },
+        });
       } else if (path === '/groups' && method === 'POST' && data?.id) {
         const nextGroups = [data, ...this.state.db.groups.filter((g) => g.id !== data.id)];
         this.publish({ db: { ...this.state.db, groups: nextGroups } });
@@ -514,6 +543,10 @@ export class ApiAppService {
     }
     return result;
   };
+  deleteTasks = (_u: string, ids: string[]) =>
+    ids.length === 1
+      ? this.perform(`/tasks/${ids[0]}`, 'DELETE')
+      : this.perform('/tasks/bulk-delete', 'POST', { ids });
 
   createManualProfile = (_u: string, req: any) => this.perform('/accounts/connect', 'POST', req);
   simulateDemoOAuthConnect = async (_u: string, _name: string) => {
@@ -527,6 +560,7 @@ export class ApiAppService {
   };
   refreshAccountStatus = (_u: string, id: string) => this.perform(`/accounts/${id}/refresh`);
   disconnectAccount = (_u: string, id: string) => this.perform(`/accounts/${id}/disconnect`);
+  deleteAccount = (_u: string, id: string) => this.perform(`/accounts/${id}`, 'DELETE');
   syncPages = (_u: string, id: string) => this.perform(`/accounts/${id}/sync-pages`);
 
   connectExtensionDevice = async (_u: string, _name: string) => {

@@ -127,6 +127,8 @@ export interface TaskServiceContract {
   retryTaskItem(userId: string, taskId: string, itemId: string): ServiceResult<PublishingTask>;
   /** POST /api/tasks/:taskId/retry-failed */
   retryFailedItems(userId: string, taskId: string): ServiceResult<PublishingTask>;
+  /** POST /api/tasks/bulk-delete */
+  deleteTasks(userId: string, taskIds: string[]): ServiceResult<{ deletedIds: string[] }>;
 }
 
 export interface AccountServiceContract {
@@ -144,6 +146,8 @@ export interface AccountServiceContract {
   refreshAccountStatus(userId: string, accountId: string): ServiceResult<FacebookAccount>;
   /** POST /api/facebook-accounts/:accountId/disconnect */
   disconnectAccount(userId: string, accountId: string): ServiceResult<FacebookAccount>;
+  /** DELETE /api/accounts/:accountId */
+  deleteAccount(userId: string, accountId: string): ServiceResult<{ deleted: boolean; id: string }>;
   /** POST /api/facebook-accounts/:accountId/sync-pages */
   syncPages(userId: string, accountId: string): ServiceResult<{
     pages: FacebookPage[];

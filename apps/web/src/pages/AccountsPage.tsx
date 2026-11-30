@@ -67,6 +67,7 @@ export const AccountsPage: React.FC = () => {
     retryConnection,
     refreshAccountStatus,
     disconnectAccount,
+    deleteAccount,
     syncPages,
     checkDeviceConnection,
     revokeDevice,
@@ -79,6 +80,7 @@ export const AccountsPage: React.FC = () => {
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<FacebookAccount | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<FacebookAccount | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ExtensionDevice | null>(null);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
@@ -323,18 +325,20 @@ export const AccountsPage: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={syncingAccountId === acc.id}
-                      onClick={() => handleRefreshAccount(acc)}
-                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold"
-                    >
-                      {syncingAccountId === acc.id
-                        ? 'Đang cập nhật...'
-                        : !IS_DEMO_MODE && acc.connectionType === 'MANUAL_PROFILE'
-                        ? 'Cập nhật tên & ảnh FB'
-                        : 'Kiểm tra trạng thái'}
-                    </button>
+                    {acc.status !== 'DISCONNECTED' && (
+                      <button
+                        type="button"
+                        disabled={syncingAccountId === acc.id}
+                        onClick={() => handleRefreshAccount(acc)}
+                        className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold"
+                      >
+                        {syncingAccountId === acc.id
+                          ? 'Đang cập nhật...'
+                          : !IS_DEMO_MODE && acc.connectionType === 'MANUAL_PROFILE'
+                          ? 'Cập nhật tên & ảnh FB'
+                          : 'Kiểm tra trạng thái'}
+                      </button>
+                    )}
                     {acc.connectionType === 'META_OAUTH' && acc.status === 'CONNECTED' && (
                       <button
                         type="button"
@@ -348,11 +352,19 @@ export const AccountsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setDisconnectTarget(acc)}
-                        className="h-8 px-3 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold"
+                        className="h-8 px-3 rounded-lg border border-amber-200 bg-white hover:bg-amber-50 text-amber-800 text-xs font-semibold"
                       >
                         Ngắt kết nối
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(acc)}
+                      className="h-8 px-3 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">delete</span>
+                      Xóa hồ sơ
+                    </button>
                   </div>
                 </div>
               );
@@ -577,6 +589,25 @@ export const AccountsPage: React.FC = () => {
             }
           }
           setDisconnectTarget(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Xóa hoàn toàn hồ sơ Facebook?"
+        description={`Xóa hồ sơ "${deleteTarget?.displayName ?? ''}" sẽ gỡ bỏ hồ sơ này cùng danh sách nhóm/Fanpage gắn riêng với nó (lịch sử các lượt đã đăng vẫn được giữ lại).`}
+        confirmLabel="Xóa hồ sơ"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (deleteTarget) {
+            const res = await deleteAccount(deleteTarget.id);
+            if (!res.ok) {
+              addToast('error', 'Không thể xóa hồ sơ', res.error);
+            } else {
+              addToast('success', 'Đã xóa hồ sơ', deleteTarget.displayName);
+            }
+          }
+          setDeleteTarget(null);
         }}
       />
 
