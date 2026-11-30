@@ -10,6 +10,7 @@ import {
   type PublishingTaskItem,
 } from '@fb-marketing-pro/shared';
 import { findInstalledBrowser } from './chromeFinder';
+import { BrowserPages } from './browserPages';
 import {
   readFacebookGroupsInPage,
   readFacebookIdentityInPage,
@@ -60,6 +61,7 @@ function computeDelayMs(minutes: number, antiSpam: boolean, minFactor = 0.85, sp
 
 export class DesktopBrowserRunner {
   private contexts = new Map<string, BrowserContext>();
+  private browserPages = new BrowserPages();
   private profileWatchers = new Map<string, ReturnType<typeof setInterval>>();
   private queueTimer: ReturnType<typeof setTimeout> | null = null;
   private scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -157,6 +159,7 @@ export class DesktopBrowserRunner {
       ],
     });
 
+    this.browserPages.rememberStartupTab(ctx);
     const savedCookies = this.store.loadAccountCookies(key);
     if (savedCookies.length > 0) {
       const currentCookies = await ctx.cookies('https://www.facebook.com').catch(() => []);
@@ -406,6 +409,11 @@ export class DesktopBrowserRunner {
     const ctx = await this.getOrLaunchContext(accountId);
     const cookieUid = await this.readCookiesUid(ctx);
     if (!cookieUid) {
+      const page = ctx.pages().find(candidate => candidate.url().startsWith('https://www.facebook.com/'))
+        ?? await this.browserPages.createWorkPage(ctx);
+      if (page.url() === 'about:blank') {
+        await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+      }
       this.emitRunnerStatus();
       return null;
     }
@@ -426,7 +434,7 @@ export class DesktopBrowserRunner {
       }
     }
     const targetUrl = `https://www.facebook.com/profile.php?id=${cookieUid}`;
-    const page = await ctx.newPage();
+    const page = await this.browserPages.createWorkPage(ctx);
     try {
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
       for (let i = 0; i < 30; i++) {
@@ -457,7 +465,7 @@ export class DesktopBrowserRunner {
   async scanGroups(accountId: string | null): Promise<{ groups: GroupReadItem[]; complete: boolean; profile: IdentityPageResult | null }> {
     this.activeAccountId = accountId;
     const ctx = await this.getOrLaunchContext(accountId);
-    const page = await ctx.newPage();
+    const page = await this.browserPages.createWorkPage(ctx);
     try {
       await page.goto('https://www.facebook.com/groups/joins/', { waitUntil: 'domcontentloaded', timeout: 35000 });
       await page.waitForFunction(() =>
@@ -810,7 +818,7 @@ export class DesktopBrowserRunner {
       }
 
       const ctx = await this.getOrLaunchContext(taskAccountId);
-      page = await ctx.newPage();
+      page = await this.browserPages.createWorkPage(ctx);
       await page.goto(groupUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
       await page.waitForTimeout(1200);
       await this.persistAuthCookies(ctx, taskAccountId);
