@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { findInstalledBrowser } from '../src/chromeFinder';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
-test('desktop UI assigns separate posts/images and retries a batch without duplicate tasks', { timeout: 30000 }, async () => {
+test('opens parallel setup with a hidden active queue, stops it explicitly, and preserves separate post/image assignments', { timeout: 30000 }, async () => {
   const browser = await chromium.launch({ executablePath: findInstalledBrowser()!.executablePath, headless: true });
   const errors: string[] = [];
   const page = await browser.newPage({ viewport: { width: 1360, height: 1000 } });
@@ -23,13 +23,19 @@ test('desktop UI assigns separate posts/images and retries a batch without dupli
     await page.addInitScript(`
       window.__testDatabase = ${JSON.stringify(database)};
       window.__startCount = 0;
-      const status = {queue:{active:false}, safetyLock:null, postDelayMinutes:2, syncedAt:null};
+      const status = {queue:{active:true,taskId:'missing-old-task',loopEnabled:true,waitingNextRound:true}, activeAccountIds:[], safetyLock:null, postDelayMinutes:2, syncedAt:null};
       window.fbDesktop = {
         isDesktop:true, loadWorkspace:async()=>window.__testDatabase,
         saveWorkspace:async db=>{window.__testDatabase=structuredClone(db)},
-        getAppVersion:async()=>'1.0.5', getRunnerStatus:async()=>status,
-        getUpdateState:async()=>({status:'idle',currentVersion:'1.0.5'}),
+        getAppVersion:async()=>'1.0.6', getRunnerStatus:async()=>structuredClone(status),
+        getUpdateState:async()=>({status:'idle',currentVersion:'1.0.6'}),
         getAccountConfigs:async()=>({}), onEvent:()=>()=>{},
+        stopQueue:async()=>{
+          window.__stopCount=(window.__stopCount||0)+1;
+          status.queue={active:false};
+          status.activeAccountIds=['A'];
+          setTimeout(()=>{status.activeAccountIds=[]},100);
+        },
         startQueue:async(id,options)=>{
           window.__startCount++;
           if(window.__startCount===1) throw Error('Simulated temporary start failure');
@@ -51,6 +57,7 @@ test('desktop UI assigns separate posts/images and retries a batch without dupli
     stage = 'opening the parallel dialog';
     await page.getByRole('button', { name: 'Đăng song song 2 tài khoản', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Đăng nhóm song song 2 tài khoản' });
+    await dialog.getByRole('button', { name: 'Dừng hàng đợi cũ', exact: true }).waitFor();
     for (const [index, account] of ['A', 'B'].entries()) {
       stage = `choosing posts/groups for ${account}`;
       await dialog.getByRole('checkbox', { name: new RegExp(`^Tài khoản ${account}`) }).check();
@@ -59,6 +66,9 @@ test('desktop UI assigns separate posts/images and retries a batch without dupli
       await card.getByRole('checkbox', { name: `Nhóm ${account}`, exact: true }).check();
     }
     await page.screenshot({ path: path.resolve(testDir, '../release/parallel-ui-test.png'), fullPage: true });
+    assert.equal(await dialog.getByRole('button', { name: 'Tạo & chạy song song', exact: true }).isDisabled(), true);
+    assert.equal(await page.evaluate(() => (window as any).__testDatabase.tasks.length), 0);
+    await dialog.getByRole('button', { name: 'Dừng hàng đợi cũ', exact: true }).click();
     stage = 'starting and retrying the batch';
     await dialog.getByRole('button', { name: 'Tạo & chạy song song', exact: true }).click();
     await dialog.getByText(/Simulated temporary start failure/).waitFor();
@@ -73,6 +83,7 @@ test('desktop UI assigns separate posts/images and retries a batch without dupli
       assert.equal(task.items[0].groupId, `group-${account}`);
     }
     assert.equal(result.options.parallelTaskIds.length, 2);
+    assert.equal(await page.evaluate(() => (window as any).__stopCount), 1);
     assert.deepEqual(errors, []);
   } catch (error) {
     await page.screenshot({ path: path.resolve(testDir, '../release/parallel-ui-error.png'), fullPage: true });

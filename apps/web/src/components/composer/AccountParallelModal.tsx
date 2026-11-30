@@ -1,10 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Post } from '../../types/domain';
 import { useApp } from '../../state/AppContext';
 import { getDesktopBridge } from '../../services/desktopBridge';
 import { buildParallelAccountPlan, parallelGroupKey, parallelPreview } from '../../utils/accountParallel';
 import { generateId } from '../../utils/formatters';
 import { MediaPreview } from '../MediaPreview';
+import type { ExtensionSyncStatus } from '../../services/extensionBridge';
 
 export function AccountParallelModal({ posts, initialDelay, antiSpam, onClose, onStarted }: {
   posts: Post[]; initialDelay: number; antiSpam: boolean; onClose: () => void; onStarted: (taskId: string) => void;
@@ -16,9 +17,34 @@ export function AccountParallelModal({ posts, initialDelay, antiSpam, onClose, o
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [sealed, setSealed] = useState(false);
+  const [runnerState, setRunnerState] = useState<ExtensionSyncStatus | null>(null);
+  const [stopping, setStopping] = useState(false);
   const submitting = useRef(false);
   const batchKey = useRef(generateId());
   const created = useRef(new Map<string, string>());
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () => {
+      void getDesktopBridge()?.getRunnerStatus().then(status => {
+        if (mounted) setRunnerState({ ...status });
+      }).catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 1500);
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, []);
+  const queueBusy = Boolean(runnerState?.queue?.active || runnerState?.activeAccountIds?.length);
+  const stopExistingQueue = async () => {
+    if (stopping || busy) return;
+    setStopping(true); setError('');
+    try {
+      const desktop = getDesktopBridge();
+      if (!desktop) throw Error('Không kết nối được ứng dụng desktop.');
+      await desktop.stopQueue();
+      setRunnerState({ ...await desktop.getRunnerStatus() });
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setStopping(false); }
+  };
   const profiles = accounts.filter(account => account.connectionType === 'MANUAL_PROFILE' && account.status !== 'DISCONNECTED');
   const selectedKeys = useMemo(() => new Set(Object.values(selections).flat().map(id => groups.find(group => group.id === id)).filter(Boolean).map(group => parallelGroupKey(group!))), [selections, groups]);
   let plan: ReturnType<typeof buildParallelAccountPlan> = [];
@@ -35,7 +61,9 @@ export function AccountParallelModal({ posts, initialDelay, antiSpam, onClose, o
       const desktop = getDesktopBridge();
       if (!desktop) throw Error('Đăng song song cần dùng ứng dụng desktop.');
       const status = await desktop.getRunnerStatus();
+      setRunnerState({ ...status });
       if (status.queue?.active) throw Error('Hãy dừng hàng đợi đang chạy trước khi tạo lượt đăng song song mới.');
+      if (status.activeAccountIds?.length) throw Error('Lượt đăng cũ đang dừng. Hãy chờ xử lý xong rồi bắt đầu lượt mới.');
       if (status.safetyLock?.locked) throw Error(status.safetyLock.message);
       setSealed(true);
       for (const entry of plan) {
@@ -65,6 +93,10 @@ export function AccountParallelModal({ posts, initialDelay, antiSpam, onClose, o
         <button type="button" disabled={busy} onClick={onClose} aria-label="Đóng" className="px-2 text-xl disabled:opacity-40">×</button>
       </div>
       <div className="p-5 overflow-y-auto space-y-4">
+        {queueBusy && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2">
+          <p className="text-sm text-amber-900">{runnerState?.queue?.active ? 'Hàng đợi cũ đang chạy hoặc chờ giãn cách. Bạn có thể chọn bài và nhóm, rồi dừng hàng đợi cũ trước khi chạy song song.' : 'Đang dừng lượt đăng cũ. Chờ xử lý xong để tránh hai lượt cùng điều khiển một tài khoản.'}</p>
+          <button type="button" disabled={stopping || busy || !runnerState?.queue?.active} onClick={() => void stopExistingQueue()} className="rounded-lg px-3 py-2 bg-white border border-amber-300 text-sm font-semibold text-amber-900 disabled:opacity-50">{stopping || !runnerState?.queue?.active ? 'Đang dừng…' : 'Dừng hàng đợi cũ'}</button>
+        </div>}
         <p className="text-sm">Chọn nội dung và nhóm riêng dưới mỗi tài khoản. Ảnh/video đi kèm đúng bài đã chọn. Mỗi nhóm chỉ xuất hiện một lần trong lượt này.</p>
         {!posts.length && <p className="text-sm text-amber-800">Chưa có bài viết. Đóng hộp thoại, soạn nội dung và tải ảnh trong Bài 1, Bài 2… rồi quay lại chọn bài cho từng hồ sơ.</p>}
         {profiles.length < 2 && <p className="text-amber-800 bg-amber-50 p-3 rounded-lg text-sm">Cần ít nhất 2 hồ sơ cá nhân. Thêm và đăng nhập hồ sơ trong Tài khoản &amp; Proxy.</p>}
@@ -116,7 +148,7 @@ export function AccountParallelModal({ posts, initialDelay, antiSpam, onClose, o
       </div>
       <div className="border-t border-slate-200 p-4 flex justify-end gap-2">
         <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-sm">Đóng</button>
-        <button type="button" disabled={busy || Boolean(validationError)} onClick={() => void start()} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold disabled:opacity-40">{busy ? 'Đang chuẩn bị…' : created.current.size ? 'Tiếp tục bằng tác vụ đã lưu' : 'Tạo & chạy song song'}</button>
+        <button type="button" disabled={busy || stopping || queueBusy || Boolean(validationError)} onClick={() => void start()} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold disabled:opacity-40">{busy ? 'Đang chuẩn bị…' : created.current.size ? 'Tiếp tục bằng tác vụ đã lưu' : 'Tạo & chạy song song'}</button>
       </div>
     </section>
   </div>;

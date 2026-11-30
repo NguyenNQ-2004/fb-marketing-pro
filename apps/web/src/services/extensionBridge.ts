@@ -27,6 +27,7 @@ export type ExtensionSafetyLock = {
 };
 
 export type ExtensionSyncStatus = {
+  activeAccountIds?: string[];
   syncedAt: string | null;
   readCount: number;
   insertedCount: number;

@@ -1627,7 +1627,7 @@ export const PostComposerPage: React.FC = () => {
                   </option>
                 ))}
               </select>
-              {IS_DESKTOP_APP && targetType === 'GROUP' && <button type="button" disabled={Boolean(liveQueueState?.active)} onClick={() => {
+              {IS_DESKTOP_APP && targetType === 'GROUP' && <button type="button" onClick={() => {
                 if (requireAuth()) setParallelModalOpen(true);
               }} className="h-9 px-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold disabled:opacity-40">Đăng song song 2 tài khoản</button>}
             </div>
@@ -3032,7 +3032,7 @@ export const PostComposerPage: React.FC = () => {
         initialDelay={postDelayMinutes} antiSpam={antiSpamEnabled}
         onClose={() => setParallelModalOpen(false)}
         onStarted={(taskId) => {
-          setLiveTaskId(taskId); setDismissedTaskId(null); setParallelModalOpen(false);
+          setLiveTaskId(taskId); setDismissedTaskId(null); setParallelModalOpen(false); setLoopEnabled(false);
           void getDesktopBridge()?.getRunnerStatus().then(setSyncStatus);
         }}
       />}
