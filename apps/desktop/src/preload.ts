@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('fbDesktop', {
     ipcRenderer.invoke('desktop:test-account-proxy', { accountId, proxyUrl }),
   openProfileBrowser: (accountId: string) =>
     ipcRenderer.invoke('desktop:open-profile-browser', accountId),
+  importAccountCookies: (accountId: string, cookieText: string) =>
+    ipcRenderer.invoke('desktop:import-account-cookies', { accountId, cookieText }),
   syncProfileFromBrowser: (accountId: string) =>
     ipcRenderer.invoke('desktop:sync-profile-browser', accountId),
   scanGroupsForAccount: (accountId: string | null) =>

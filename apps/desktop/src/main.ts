@@ -122,6 +122,10 @@ app.whenReady().then(async () => {
     runner.openProfileBrowser(accountId)
   );
 
+  ipcMain.handle('desktop:import-account-cookies', (_e, payload: { accountId: string; cookieText: string }) =>
+    runner.importAccountCookies(payload.accountId, payload.cookieText)
+  );
+
   ipcMain.handle('desktop:sync-profile-browser', (_e, accountId: string) =>
     runner.syncProfileFromBrowser(accountId)
   );

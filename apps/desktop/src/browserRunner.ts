@@ -156,6 +156,14 @@ export class DesktopBrowserRunner {
       ],
     });
 
+    const savedCookies = this.store.loadAccountCookies(key);
+    if (savedCookies.length > 0) {
+      const currentCookies = await ctx.cookies('https://www.facebook.com').catch(() => []);
+      if (!currentCookies.some((c) => c.name === 'c_user' && c.value && c.value !== '0')) {
+        await ctx.addCookies(savedCookies).catch(() => {});
+      }
+    }
+
     ctx.on('close', () => {
       if (this.contexts.get(key) === ctx) {
         this.contexts.delete(key);
@@ -166,10 +174,82 @@ export class DesktopBrowserRunner {
     return ctx;
   }
 
+  private async persistAuthCookies(ctx: BrowserContext, accountId: string | null): Promise<void> {
+    try {
+      const key = accountId || '__default__';
+      const cookies = await ctx.cookies('https://www.facebook.com');
+      if (cookies.some((c) => c.name === 'c_user' && /^\d+$/.test(c.value) && c.value !== '0')) {
+        this.store.saveAccountCookies(key, cookies);
+      }
+    } catch {}
+  }
+
+  async importAccountCookies(
+    accountId: string,
+    rawInput: string
+  ): Promise<{ ok: boolean; profile?: IdentityPageResult | null; error?: string }> {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return { ok: false, error: 'Vui lòng dán chuỗi Cookie Facebook.' };
+    const fallbackExpiry = Math.floor(Date.now() / 1000) + 90 * 86400;
+    let parsed: any[] = [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const arr = JSON.parse(trimmed);
+        if (Array.isArray(arr)) {
+          parsed = arr
+            .filter((c) => c && typeof c.name === 'string' && typeof c.value === 'string')
+            .map((c) => ({
+              name: c.name.trim(),
+              value: c.value,
+              domain: typeof c.domain === 'string' && c.domain ? c.domain : '.facebook.com',
+              path: typeof c.path === 'string' && c.path ? c.path : '/',
+              expires: typeof c.expirationDate === 'number' && c.expirationDate > 0 ? c.expirationDate : typeof c.expires === 'number' && c.expires > 0 ? c.expires : fallbackExpiry,
+              httpOnly: Boolean(c.httpOnly),
+              secure: c.secure !== false,
+              sameSite: 'None' as const,
+            }));
+        }
+      } catch {
+        return { ok: false, error: 'JSON Cookie không hợp lệ.' };
+      }
+    } else {
+      parsed = trimmed
+        .split(';')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .map((part) => {
+          const eq = part.indexOf('=');
+          if (eq <= 0) return null;
+          return {
+            name: part.slice(0, eq).trim(),
+            value: part.slice(eq + 1).trim(),
+            domain: '.facebook.com',
+            path: '/',
+            expires: fallbackExpiry,
+            httpOnly: false,
+            secure: true,
+            sameSite: 'None' as const,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x && x.name));
+    }
+    const cUser = parsed.find((c) => c.name === 'c_user' && /^\d+$/.test(c.value) && c.value !== '0');
+    const xs = parsed.find((c) => c.name === 'xs' && c.value.length > 0);
+    if (!cUser || !xs) {
+      return { ok: false, error: 'Cookie thiếu trường bắt buộc c_user hoặc xs của Facebook.' };
+    }
+    this.store.saveAccountCookies(accountId, parsed);
+    const ctx = await this.getOrLaunchContext(accountId);
+    await ctx.addCookies(this.store.loadAccountCookies(accountId));
+    const profile = await this.syncProfileFromBrowser(accountId).catch(() => null);
+    return { ok: true, profile };
+  }
+
   async closeAccountBrowser(accountId: string): Promise<void> {
     const key = accountId || '__default__';
     const ctx = this.contexts.get(key);
     if (ctx) {
+      await this.persistAuthCookies(ctx, accountId);
       this.contexts.delete(key);
       await ctx.close().catch(() => {});
     }
@@ -221,6 +301,16 @@ export class DesktopBrowserRunner {
     }
   }
 
+  private async readCookiesUid(ctx: BrowserContext): Promise<string | null> {
+    try {
+      const cookies = await ctx.cookies('https://www.facebook.com');
+      const cUser = cookies.find((c) => c.name === 'c_user' && /^\d+$/.test(c.value) && c.value !== '0');
+      return cUser?.value ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async openProfileBrowser(accountId: string): Promise<{ ok: boolean; profile?: IdentityPageResult | null; error?: string }> {
     try {
       this.activeAccountId = accountId;
@@ -231,6 +321,40 @@ export class DesktopBrowserRunner {
       if (!curUrl || curUrl === 'about:blank' || !curUrl.includes('facebook.com')) {
         await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
       }
+
+      // Watch for login completion (c_user cookie appears) and auto-sync real profile name/avatar.
+      let autoSyncedUid: string | null = null;
+      const watcher = setInterval(() => {
+        void (async () => {
+          try {
+            ctx.pages();
+          } catch {
+            clearInterval(watcher);
+            return;
+          }
+          const uid = await this.readCookiesUid(ctx);
+          if (uid) {
+            await this.persistAuthCookies(ctx, accountId);
+          }
+          if (uid && uid !== autoSyncedUid) {
+            const ws = this.store.loadWorkspace();
+            const existing = ws?.accounts.find((a) => a.id === accountId);
+            const hasRealName =
+              existing &&
+              existing.facebookUid === uid &&
+              existing.displayName &&
+              !/^(facebook|hồ sơ facebook #\d+|nick facebook #\d+)$/i.test(existing.displayName.trim());
+            if (hasRealName) {
+              autoSyncedUid = uid;
+              return;
+            }
+            autoSyncedUid = uid;
+            await this.syncProfileFromBrowser(accountId).catch(() => {});
+          }
+        })();
+      }, 3000);
+      ctx.once('close', () => clearInterval(watcher));
+
       const profile = await this.tryReadIdentity(page, accountId);
       return { ok: true, profile };
     } catch (err) {
@@ -238,20 +362,26 @@ export class DesktopBrowserRunner {
     }
   }
 
-  private async tryReadIdentity(page: Page, accountId: string | null): Promise<IdentityPageResult | null> {
+  private async tryReadIdentity(page: Page, accountId: string | null, fallbackUid?: string | null): Promise<IdentityPageResult | null> {
     try {
       const identity = await page.evaluate(readFacebookIdentityInPage);
+      const resolvedUid = identity?.facebookUid ?? fallbackUid ?? null;
       if (identity && accountId) {
-        this.lastProfileSnapshot = { ...identity, accountId };
+        const merged: IdentityPageResult = { ...identity, facebookUid: resolvedUid };
+        this.lastProfileSnapshot = { ...merged, accountId };
         await this.store.runExclusive(async () => {
           const ws = this.store.loadWorkspace();
           if (!ws) return;
           const idx = ws.accounts.findIndex((a) => a.id === accountId);
           if (idx >= 0) {
+            const nextName =
+              identity.displayName && !/^facebook$/i.test(identity.displayName.trim())
+                ? identity.displayName
+                : ws.accounts[idx].displayName;
             ws.accounts[idx] = {
               ...ws.accounts[idx],
-              displayName: identity.displayName || ws.accounts[idx].displayName,
-              facebookUid: identity.facebookUid ?? ws.accounts[idx].facebookUid,
+              displayName: nextName,
+              facebookUid: resolvedUid ?? ws.accounts[idx].facebookUid,
               avatarUrl: identity.avatarUrl ?? ws.accounts[idx].avatarUrl,
               status: 'UNVERIFIED',
               lastConnectedAt: new Date().toISOString(),
@@ -261,6 +391,7 @@ export class DesktopBrowserRunner {
             this.onEvent({ type: 'workspace-sync', accounts: ws.accounts });
           }
         });
+        return merged;
       }
       return identity;
     } catch {
@@ -271,13 +402,32 @@ export class DesktopBrowserRunner {
   async syncProfileFromBrowser(accountId: string): Promise<IdentityPageResult | null> {
     this.activeAccountId = accountId;
     const ctx = await this.getOrLaunchContext(accountId);
+    const cookieUid = await this.readCookiesUid(ctx);
+    if (!cookieUid) {
+      this.emitRunnerStatus();
+      return null;
+    }
+    await this.persistAuthCookies(ctx, accountId);
+    const targetUrl = `https://www.facebook.com/profile.php?id=${cookieUid}`;
     const page = await ctx.newPage();
     try {
-      await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await page.waitForTimeout(1800);
-      const identity = await this.tryReadIdentity(page, accountId);
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      let best: IdentityPageResult | null = null;
+      for (let i = 0; i < 16; i++) {
+        await page.waitForTimeout(500);
+        const cur = await page.evaluate(readFacebookIdentityInPage).catch(() => null);
+        if (cur) {
+          best = { ...cur, facebookUid: cur.facebookUid ?? cookieUid };
+          if (!/^facebook #\d+$/i.test(cur.displayName) && !/^facebook$/i.test(cur.displayName)) {
+            break;
+          }
+        }
+      }
+      if (best) {
+        await this.tryReadIdentity(page, accountId, cookieUid);
+      }
       this.emitRunnerStatus();
-      return identity;
+      return best;
     } finally {
       await page.close().catch(() => {});
     }
@@ -293,6 +443,7 @@ export class DesktopBrowserRunner {
       if (/login|checkpoint/i.test(page.url())) {
         throw new Error('Hồ sơ này chưa đăng nhập Facebook. Hãy bấm "Mở trình duyệt FB" để đăng nhập trước.');
       }
+      await this.persistAuthCookies(ctx, accountId);
       const res = await page.evaluate(readFacebookGroupsInPage);
       const profile = accountId ? await this.tryReadIdentity(page, accountId) : null;
       this.lastSyncMeta = { syncedAt: new Date().toISOString(), readCount: res.groups.length, lastError: null };
@@ -636,6 +787,7 @@ export class DesktopBrowserRunner {
       page = await ctx.newPage();
       await page.goto(groupUrl, { waitUntil: 'domcontentloaded', timeout: 35000 });
       await page.waitForTimeout(1200);
+      await this.persistAuthCookies(ctx, taskAccountId);
       if (attempt.cancelled) throw Error('CANCELLED');
 
       const expectedPath = new URL(groupUrl).pathname.replace(/\/$/, '');
@@ -833,7 +985,8 @@ export class DesktopBrowserRunner {
       clearInterval(this.scheduleTimer);
       this.scheduleTimer = null;
     }
-    for (const ctx of this.contexts.values()) {
+    for (const [key, ctx] of this.contexts.entries()) {
+      await this.persistAuthCookies(ctx, key === '__default__' ? null : key);
       await ctx.close().catch(() => {});
     }
     this.contexts.clear();

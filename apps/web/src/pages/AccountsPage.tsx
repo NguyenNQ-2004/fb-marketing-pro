@@ -89,6 +89,9 @@ export const AccountsPage: React.FC = () => {
   const [proxyDrafts, setProxyDrafts] = useState<Record<string, string>>({});
   const [proxyBusyId, setProxyBusyId] = useState<string | null>(null);
   const [openingBrowserId, setOpeningBrowserId] = useState<string | null>(null);
+  const [cookieOpenId, setCookieOpenId] = useState<string | null>(null);
+  const [cookieInput, setCookieInput] = useState('');
+  const [cookieBusy, setCookieBusy] = useState(false);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -155,11 +158,34 @@ export const AccountsPage: React.FC = () => {
         addToast(
           'info',
           `Đã mở cửa sổ Chrome cho ${acc.displayName}`,
-          'Hãy đăng nhập Facebook trên cửa sổ đó (chỉ cần làm 1 lần đầu).'
+          'Hãy đăng nhập Facebook trên cửa sổ đó (app sẽ tự lưu cookie & nhận tên nick).'
         );
       }
     } finally {
       setOpeningBrowserId(null);
+    }
+  };
+
+  const handleImportCookie = async (accountId: string) => {
+    const desktop = getDesktopBridge();
+    if (!desktop || cookieBusy) return;
+    setCookieBusy(true);
+    try {
+      const res = await desktop.importAccountCookies(accountId, cookieInput);
+      if (!res.ok) {
+        addToast('error', 'Không thể nạp Cookie', res.error);
+        return;
+      }
+      await retryConnection();
+      addToast(
+        'success',
+        'Đã nạp Cookie Facebook',
+        res.profile ? `Đã nhận hồ sơ: ${res.profile.displayName}` : 'Cookie đã được lưu vào hồ sơ trình duyệt.'
+      );
+      setCookieOpenId(null);
+      setCookieInput('');
+    } finally {
+      setCookieBusy(false);
     }
   };
 
@@ -412,15 +438,28 @@ export const AccountsPage: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {IS_DESKTOP_APP && (
-                      <button
-                        type="button"
-                        disabled={openingBrowserId === acc.id}
-                        onClick={() => void handleOpenProfileBrowser(acc)}
-                        className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">open_in_browser</span>
-                        {openingBrowserId === acc.id ? 'Đang mở...' : 'Mở trình duyệt FB'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={openingBrowserId === acc.id}
+                          onClick={() => void handleOpenProfileBrowser(acc)}
+                          className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">open_in_browser</span>
+                          {openingBrowserId === acc.id ? 'Đang mở...' : 'Mở trình duyệt FB'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCookieOpenId((prev) => (prev === acc.id ? null : acc.id));
+                            setCookieInput('');
+                          }}
+                          className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">cookie</span>
+                          Nạp Cookie
+                        </button>
+                      </>
                     )}
                     {acc.status !== 'DISCONNECTED' && (
                       <button
@@ -498,6 +537,36 @@ export const AccountsPage: React.FC = () => {
                         IP: {accountConfigs[acc.id].lastTestedIp}
                       </span>
                     )}
+                  </div>
+                )}
+                {IS_DESKTOP_APP && cookieOpenId === acc.id && (
+                  <div className="px-4 pb-3.5 pt-2 bg-amber-50/60 border-t border-amber-100 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-amber-900">
+                      Dán Cookie FB (c_user=...; xs=... hoặc JSON):
+                    </span>
+                    <input
+                      type="text"
+                      value={cookieInput}
+                      onChange={(e) => setCookieInput(e.target.value)}
+                      placeholder="c_user=...; xs=...; datr=..."
+                      className="flex-1 min-w-[240px] h-8 px-2.5 rounded-lg border border-amber-200 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+                    />
+                    <button
+                      type="button"
+                      disabled={cookieBusy || !cookieInput.trim()}
+                      onClick={() => void handleImportCookie(acc.id)}
+                      className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold"
+                    >
+                      {cookieBusy ? 'Đang nạp...' : 'Lưu & Nhận nick'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={cookieBusy}
+                      onClick={() => { setCookieOpenId(null); setCookieInput(''); }}
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-semibold"
+                    >
+                      Đóng
+                    </button>
                   </div>
                 )}
                 </div>
@@ -706,7 +775,21 @@ export const AccountsPage: React.FC = () => {
         </div>
       </section>
 
-      <ConnectAccountModal open={connectModalOpen} onClose={() => setConnectModalOpen(false)} />
+      <ConnectAccountModal
+        open={connectModalOpen}
+        onClose={() => setConnectModalOpen(false)}
+        onDesktopProfileCreated={async () => {
+          const desktop = getDesktopBridge();
+          if (!desktop) return;
+          const cfgs = await desktop.getAccountConfigs();
+          setAccountConfigs(cfgs);
+          const drafts: Record<string, string> = {};
+          for (const [accId, cfg] of Object.entries(cfgs)) {
+            drafts[accId] = cfg.proxyUrl ?? '';
+          }
+          setProxyDrafts(drafts);
+        }}
+      />
       <ExtensionGuideModal open={guideModalOpen} onClose={() => setGuideModalOpen(false)} />
 
       <ConfirmDialog

@@ -27,6 +27,12 @@ export interface ComposerRunArgs {
 
 export async function readFacebookIdentityInPage(): Promise<IdentityPageResult | null> {
   const PLACEHOLDER_NAMES = new Set([
+    'facebook',
+    'facebook lite',
+    'log in',
+    'đăng nhập',
+    'sign up',
+    'đăng ký',
     'tất cả',
     'all',
     'trang cá nhân',
@@ -51,6 +57,12 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
     'about',
     'bảng feed',
     'feeds',
+    'watch',
+    'marketplace',
+    'gaming',
+    'reels',
+    'saved',
+    'đã lưu',
   ]);
 
   const isPlaceholder = (name: string) => {

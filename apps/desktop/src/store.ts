@@ -145,6 +145,32 @@ export class DesktopStore {
     return dir;
   }
 
+  getCookiesPath(accountId: string): string {
+    const safeId = accountId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return path.join(this.profilesDir, `${safeId}-cookies.json`);
+  }
+
+  loadAccountCookies(accountId: string): any[] {
+    return readJsonOrNull<any[]>(this.getCookiesPath(accountId)) ?? [];
+  }
+
+  saveAccountCookies(accountId: string, cookies: any[]): void {
+    const fallbackExpiry = Math.floor(Date.now() / 1000) + 90 * 86400;
+    const normalized = cookies
+      .filter((c) => c && typeof c.name === 'string' && typeof c.value === 'string')
+      .map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: typeof c.domain === 'string' && c.domain ? c.domain : '.facebook.com',
+        path: typeof c.path === 'string' && c.path ? c.path : '/',
+        expires: typeof c.expires === 'number' && c.expires > 0 ? c.expires : fallbackExpiry,
+        httpOnly: Boolean(c.httpOnly),
+        secure: c.secure !== false,
+        sameSite: c.sameSite === 'Strict' || c.sameSite === 'Lax' || c.sameSite === 'None' ? c.sameSite : 'None',
+      }));
+    atomicWriteJson(this.getCookiesPath(accountId), normalized);
+  }
+
   getRunnerSettings(): DesktopRunnerSettings {
     const raw = readJsonOrNull<Partial<DesktopRunnerSettings>>(this.runnerSettingsPath);
     const delay = Number(raw?.postDelayMinutes);

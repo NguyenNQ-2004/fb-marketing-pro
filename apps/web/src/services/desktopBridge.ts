@@ -39,6 +39,10 @@ export interface FbDesktopApi {
   setAccountProxy: (accountId: string, proxyUrl: string | null) => Promise<{ ok: boolean; error?: string }>;
   testAccountProxy: (accountId: string, proxyUrl?: string | null) => Promise<{ ok: boolean; ip?: string; error?: string }>;
   openProfileBrowser: (accountId: string) => Promise<{ ok: boolean; profile?: BrowserFacebookProfile | null; error?: string }>;
+  importAccountCookies: (
+    accountId: string,
+    cookieText: string
+  ) => Promise<{ ok: boolean; profile?: BrowserFacebookProfile | null; error?: string }>;
   syncProfileFromBrowser: (accountId: string) => Promise<BrowserFacebookProfile | null>;
   scanGroupsForAccount: (
     accountId: string | null
