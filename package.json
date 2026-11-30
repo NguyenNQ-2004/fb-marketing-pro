@@ -1,6 +1,7 @@
 {
   "name": "fb-marketing-pro",
   "private": true,
+  "type": "module",
   "packageManager": "bun@1.4.5",
   "engines": {
     "node": ">=22.12.0",
@@ -8,14 +9,19 @@
   },
   "workspaces": [
     "apps/web",
-    "packages/database"
+    "packages/database",
+    "apps/api",
+    "packages/shared",
+    "apps/worker",
+    "apps/extension",
+    "apps/desktop"
   ],
   "scripts": {
     "dev:web": "bun run --cwd apps/web dev",
     "build:web": "bun run --cwd apps/web build",
     "typecheck:web": "bun run --cwd apps/web typecheck",
     "test:web": "bun run --cwd apps/web test",
-    "db:up": "docker compose up -d --wait",
+    "db:up": "docker compose up -d --wait postgres postgres-test",
     "db:down": "docker compose down",
     "db:validate": "bun run --cwd packages/database validate",
     "db:generate": "bun run --cwd packages/database generate",
@@ -26,6 +32,24 @@
     "db:studio": "bun run packages/database/scripts/migrate.ts studio",
     "db:test": "bun run --cwd packages/database test",
     "typecheck:database": "bun run --cwd packages/database typecheck",
-    "db:drift": "bun run --cwd packages/database drift"
+    "db:drift": "bun run --cwd packages/database drift",
+    "dev:api": "bun run --cwd apps/api dev",
+    "build:api": "bun run --cwd apps/api build",
+    "typecheck:api": "bun run --cwd apps/api typecheck",
+    "test:api": "bun run --cwd apps/api test",
+    "dev": "docker compose --profile app up",
+    "dev:worker": "bun run --cwd apps/worker dev",
+    "dev:extension": "bun run --cwd apps/extension dev",
+    "build:worker": "bun run --cwd apps/worker build",
+    "build:extension": "bun run --cwd apps/extension build",
+    "build:desktop": "bun run --cwd apps/desktop build",
+    "dist:desktop": "bun run --cwd apps/desktop dist:win",
+    "build": "bun run build:api && bun run build:worker && bun run build:web && bun run build:extension",
+    "test:all": "bun run test:web && bun run db:test && bun run test:api",
+    "admin:bootstrap": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/bootstrap-admin.ts",
+    "media:cleanup": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/cleanup-media.ts",
+    "setup:supabase": "node scripts/configure-supabase.mjs",
+    "supabase:secrets-file": "node scripts/prepare-supabase-secrets.mjs",
+    "supabase:cron": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/configure-supabase-cron.ts"
   }
 }

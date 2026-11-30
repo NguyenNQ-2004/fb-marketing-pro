@@ -19,6 +19,7 @@ enum AuthChallengePurpose {
   EMAIL_VERIFICATION
   PASSWORD_RESET
   DEVICE_PAIRING
+  META_OAUTH_STATE
 }
 enum FacebookConnectionType {
   META_OAUTH
@@ -129,12 +130,14 @@ model User {
 model AuthSession {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId String @map("user_id") @db.Uuid
+  familyId String @default(dbgenerated("gen_random_uuid()")) @map("family_id") @db.Uuid
   refreshTokenHash String @unique @map("refresh_token_hash")
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   @@index([userId, expiresAt])
+  @@index([userId, familyId])
   @@map("auth_sessions")
 }
 
@@ -165,6 +168,7 @@ model FacebookAccount {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   pages FacebookPage[]
+  groups FacebookGroup[]
   tasks PublishingTask[]
   @@unique([id, userId])
   @@index([userId, status])
@@ -196,6 +200,7 @@ model FacebookPage {
 model FacebookGroup {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId String @map("user_id") @db.Uuid
+  facebookAccountId String? @map("facebook_account_id") @db.Uuid
   groupUid String? @map("group_uid")
   groupName String @map("group_name")
   groupUrl String @map("group_url")
@@ -207,11 +212,13 @@ model FacebookGroup {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  account FacebookAccount? @relation(fields: [facebookAccountId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
   collectionItems GroupCollectionItem[]
   taskItems PublishingTaskItem[]
   @@unique([id, userId])
-  @@unique([userId, groupUid])
-  @@unique([userId, groupUrl])
+  @@unique([userId, facebookAccountId, groupUid])
+  @@unique([userId, facebookAccountId, groupUrl])
+  @@index([facebookAccountId, userId])
   @@index([userId, groupName])
   @@map("groups")
 }
@@ -333,6 +340,9 @@ model PublishingTaskItem {
   errorCode String? @map("error_code")
   errorMessage String? @map("error_message")
   attemptCount Int @default(0) @map("attempt_count")
+  leaseOwner String? @map("lease_owner")
+  leaseExpiresAt DateTime? @map("lease_expires_at") @db.Timestamptz(3)
+  leaseHeartbeatAt DateTime? @map("lease_heartbeat_at") @db.Timestamptz(3)
   startedAt DateTime? @map("started_at") @db.Timestamptz(3)
   finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -369,6 +379,7 @@ model ExtensionDevice {
   deviceName String @map("device_name")
   extensionVersion String @map("extension_version")
   deviceTokenHash String @unique @map("device_token_hash")
+  tokenExpiresAt DateTime @default(dbgenerated("(now() + interval '30 days')")) @map("token_expires_at") @db.Timestamptz(3)
   lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz(3)
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -445,4 +456,13 @@ model AuditLog {
   actor User? @relation(fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   @@index([actorUserId, createdAt])
   @@map("audit_logs")
+}
+
+// Server-only operational table; never projected into frontend DTOs.
+model ApiRateLimit {
+  key String @id
+  hits Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  @@index([expiresAt])
+  @@map("api_rate_limits")
 }

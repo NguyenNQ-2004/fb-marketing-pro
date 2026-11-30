@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { apiClient } from '../services/apiClient';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { DEMO_ACCOUNTS } from '../data/mockData';
@@ -22,26 +23,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
-  const [resetToken, setResetToken] = useState(searchParams.get('token') ?? '');
+  const [resetToken, setResetToken] = useState(new URLSearchParams(location.hash.slice(1)).get('token') ?? searchParams.get('token') ?? '');
   const [error, setError] = useState<string | null>(null);
   const [forgotTokenPreview, setForgotTokenPreview] = useState<string | null>(null);
 
-  const handleLogin = (e: React.FormEvent) => {
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = login({ email, password, rememberMe });
+    const res = await login({ email, password, rememberMe });
     if (!res.ok || !res.data) {
       setError(res.error ?? 'Đăng nhập thất bại.');
       return;
     }
-    addToast('success', 'Đăng nhập thành công (DEMO)', `Xin chào ${res.data.displayName}.`);
+    addToast('success', IS_DEMO_MODE ? 'Đăng nhập thành công (DEMO)' : 'Đăng nhập thành công', `Xin chào ${res.data.displayName}.`);
     navigate(res.data.role === 'ADMIN' ? '/admin' : '/post', { replace: true });
   };
 
-  const handleQuickDemoLogin = (userId: string) => {
+  const handleQuickDemoLogin = async (userId: string) => {
     if (!IS_DEMO_MODE) return;
     setError(null);
-    const res = loginAsDemoUser(userId);
+    const res = await loginAsDemoUser(userId);
     if (!res.ok || !res.data) {
       setError(res.error ?? 'Không thể đăng nhập tài khoản DEMO.');
       return;
@@ -54,46 +56,46 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
     navigate(res.data.role === 'ADMIN' ? '/admin' : '/post', { replace: true });
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (password !== confirmPassword) {
       setError('Mật khẩu xác nhận không khớp.');
       return;
     }
-    const res = register({ displayName, email, password });
+    const res = await register({ displayName, email, password });
     if (!res.ok || !res.data) {
       setError(res.error ?? 'Đăng ký thất bại.');
       return;
     }
     addToast(
       'success',
-      'Tạo tài khoản DEMO thành công',
-      'Tài khoản mới được cấp dùng thử 7 ngày gói Cơ Bản trong môi trường DEMO.'
+      IS_DEMO_MODE ? 'Tạo tài khoản DEMO thành công' : 'Đã tạo tài khoản',
+      IS_DEMO_MODE ? 'Tài khoản mới được cấp dùng thử 7 ngày gói Cơ Bản trong môi trường DEMO.' : 'Tài khoản đã được tạo và sẵn sàng sử dụng miễn phí.'
     );
     navigate('/post', { replace: true });
   };
 
-  const handleForgot = (e: React.FormEvent) => {
+  const handleForgot = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const res = forgotPassword({ email });
+    const res = await forgotPassword({ email });
     if (!res.ok || !res.data) {
       setError(res.error ?? 'Không thể tạo yêu cầu khôi phục.');
       return;
     }
     setForgotTokenPreview(res.data.resetTokenPreview);
-    addToast('info', 'Đã tạo mã khôi phục DEMO', 'Không có email thật được gửi ở chế độ prototype.');
+    addToast('info', IS_DEMO_MODE ? 'Đã tạo mã khôi phục DEMO' : 'Đã nhận yêu cầu khôi phục', IS_DEMO_MODE ? 'Không có email thật được gửi ở chế độ prototype.' : 'Nếu tài khoản hợp lệ, hướng dẫn sẽ được gửi qua dịch vụ email đã cấu hình.');
   };
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (password !== confirmPassword) {
       setError('Mật khẩu xác nhận không khớp.');
       return;
     }
-    const res = resetPassword({ token: resetToken, newPassword: password });
+    const res = await resetPassword({ token: resetToken, newPassword: password });
     if (!res.ok) {
       setError(res.error ?? 'Không thể đặt lại mật khẩu.');
       return;
@@ -114,9 +116,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-lg tracking-tight">FB POST PRO</span>
-                <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider border border-amber-400/30">
-                  Frontend Prototype
-                </span>
+                {IS_DEMO_MODE && (
+                  <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold uppercase tracking-wider border border-amber-400/30">
+                    DEMO
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400">Quản lý nội dung, nhóm &amp; lịch đăng Facebook</p>
             </div>
@@ -166,9 +170,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
           </div>
         </div>
 
-        <div className="relative z-10 mt-10 pt-5 border-t border-white/10 text-[11px] text-slate-400">
-          Môi trường DEMO cục bộ: Dữ liệu phiên và xác thực được mô phỏng trên trình duyệt, chưa kết
-          nối máy chủ backend thực tế. Không nhập mật khẩu hoặc thông tin đăng nhập Meta/Facebook thật tại đây.
+          <div className="relative z-10 mt-10 pt-5 border-t border-white/10 text-[11px] text-slate-400">
+            {IS_DEMO_MODE ? 'Môi trường DEMO cục bộ: xác thực mô phỏng trên trình duyệt. Không nhập mật khẩu thật.' : 'Đăng nhập tài khoản FB POST PRO. Không nhập mật khẩu Facebook hoặc cookie tại đây.'}
         </div>
       </div>
 
@@ -185,10 +188,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
                 {mode === 'reset-password' && 'Đặt lại mật khẩu mới'}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                {mode === 'login' && 'Nhập thông tin tài khoản hoặc chọn tài khoản DEMO bên dưới.'}
-                {mode === 'register' && 'Tạo tài khoản khách hàng mới trong môi trường DEMO.'}
+                {mode === 'login' && (IS_DEMO_MODE ? 'Nhập thông tin tài khoản hoặc chọn tài khoản DEMO bên dưới.' : 'Nhập thông tin tài khoản FB POST PRO.')}
+                {mode === 'register' && (IS_DEMO_MODE ? 'Tạo tài khoản khách hàng mới trong môi trường DEMO.' : 'Tạo tài khoản khách hàng mới.')}
                 {mode === 'forgot-password' &&
-                  'Nhập email đã đăng ký để nhận mã khôi phục mô phỏng.'}
+                  (IS_DEMO_MODE ? 'Nhập email đã đăng ký để nhận mã khôi phục mô phỏng.' : 'Nhập email đã đăng ký để yêu cầu khôi phục mật khẩu.')}
                 {mode === 'reset-password' && 'Nhập mã khôi phục và mật khẩu mới (tối thiểu 8 ký tự).'}
               </p>
             </div>
@@ -351,7 +354,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
                   type="submit"
                   className="w-full h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
                 >
-                  Tạo tài khoản (DEMO)
+                  {IS_DEMO_MODE ? 'Tạo tài khoản (DEMO)' : 'Tạo tài khoản'}
                 </button>
                 <p className="text-center text-xs text-slate-500 pt-1">
                   Đã có tài khoản?{' '}
@@ -375,7 +378,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
-                    placeholder="customer@demo.fbpostpro.local"
+                    placeholder={IS_DEMO_MODE ? 'customer@demo.fbpostpro.local' : 'name@company.com'}
                     className="w-full h-10 px-3.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
                   />
                 </div>
@@ -383,7 +386,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
                   type="submit"
                   className="w-full h-10 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
                 >
-                  Tạo mã khôi phục (Mô phỏng)
+                  {IS_DEMO_MODE ? 'Tạo mã khôi phục (Mô phỏng)' : 'Gửi yêu cầu khôi phục'}
                 </button>
 
                 {forgotTokenPreview && (
@@ -425,7 +428,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
                     value={resetToken}
                     onChange={(e) => setResetToken(e.target.value)}
                     required
-                    placeholder="demo-reset-..."
+                    placeholder={IS_DEMO_MODE ? 'demo-reset-...' : 'Nhập mã khôi phục'}
                     className="w-full h-10 px-3.5 rounded-lg border border-slate-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
                   />
                 </div>

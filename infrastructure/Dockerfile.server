@@ -1,0 +1,28 @@
+FROM node:24-bookworm-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+FROM base AS dependencies
+RUN npm install --global bun@1.4.5
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/worker/package.json apps/worker/package.json
+COPY apps/extension/package.json apps/extension/package.json
+COPY packages/database/package.json packages/database/package.json
+COPY packages/shared/package.json packages/shared/package.json
+RUN bun install --frozen-lockfile
+FROM dependencies AS compile
+COPY . .
+RUN bun run db:generate
+ARG SERVICE=api
+RUN bun run build:${SERVICE}
+FROM base AS runtime
+ENV NODE_ENV=production API_HOST=0.0.0.0 API_PORT=4000
+WORKDIR /app
+COPY --from=compile --chown=node:node /app /app
+USER node
+ARG SERVICE=api
+ENV SERVICE=${SERVICE}
+WORKDIR /app/apps/${SERVICE}
+EXPOSE 4000
+CMD ["node", "--import", "tsx", "dist/server.js"]

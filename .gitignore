@@ -13,3 +13,17 @@ test-results/
 Thumbs.db
 packages/database/src/generated/
 *.dump
+infrastructure/certs/
+*.pem
+*.key
+supabase/.temp/
+supabase/.branches/
+.vercel
+.env*
+!.env.example
+/FB-POST-PRO-Extension-*/
+/FB-POST-PRO-Extension-*.zip
+!apps/web/public/downloads/FB-POST-PRO-Extension-*.zip
+apps/desktop/web-dist/
+apps/desktop/release/
+

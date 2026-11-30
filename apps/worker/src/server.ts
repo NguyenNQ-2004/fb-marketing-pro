@@ -1,0 +1,13 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, writeFileSync } from 'node:fs';
+import { loadEnvFile } from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getDatabase, disconnectDatabase } from '@fb-marketing-pro/database';
+import { runWorkerCycle } from './cycle.ts';
+const env=fileURLToPath(new URL('../../../.env',import.meta.url));if(existsSync(env))loadEnvFile(env);
+const db=getDatabase(),workerId=randomUUID();let stopping=false;
+const pollMs=Math.max(1000,Number(process.env.WORKER_POLL_MS??3000));
+process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
+await db.$connect();while(!stopping){try{await runWorkerCycle(db);writeFileSync(process.env.WORKER_HEARTBEAT_FILE||join(tmpdir(),'fb-worker-heartbeat'),new Date().toISOString());}catch{process.stderr.write(JSON.stringify({event:'worker_cycle_failed',workerId})+'\n');}await new Promise(r=>setTimeout(r,pollMs));}await disconnectDatabase();

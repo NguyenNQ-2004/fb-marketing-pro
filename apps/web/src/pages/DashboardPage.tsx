@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { TaskDrawer } from '../components/TaskDrawer';
 import { useApp } from '../state/AppContext';
-import type { TaskStatus } from '../types/domain';
+import type { PublishingTask, TaskStatus } from '../types/domain';
 import {
   buildCalendarMonthGrid,
   formatVietnamDateTime,
@@ -33,7 +34,7 @@ const WEEKDAYS_VI = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const PAGE_SIZE = 6;
 
 export const DashboardPage: React.FC = () => {
-  const { tasks, accounts } = useApp();
+  const { tasks, accounts, deleteTask, deleteTasks, addToast } = useApp();
 
   const [dateFilter, setDateFilter] = useState<'today' | '7d' | '30d' | 'all'>('all');
   const [accountFilter, setAccountFilter] = useState<string>('ALL');
@@ -42,6 +43,18 @@ export const DashboardPage: React.FC = () => {
   const [selectedCalendarDateKey, setSelectedCalendarDateKey] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [deletingTaskTarget, setDeletingTaskTarget] = useState<PublishingTask | null>(null);
+  const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false);
+
+  const deletableInactiveIds = useMemo(
+    () =>
+      tasks
+        .filter((t) =>
+          ['CANCELLED', 'COMPLETED', 'FAILED', 'PARTIAL_FAILED', 'NEEDS_REVIEW'].includes(t.status)
+        )
+        .map((t) => t.id),
+    [tasks]
+  );
 
   // Real dynamic current month/year for calendar (never hardcoded 2024)
   const [calendarCursor, setCalendarCursor] = useState(() => {
@@ -278,6 +291,17 @@ export const DashboardPage: React.FC = () => {
                   </option>
                 ))}
               </select>
+
+              {deletableInactiveIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCleanupConfirmOpen(true)}
+                  className="h-9 px-3 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 ml-auto"
+                >
+                  <span className="material-symbols-outlined text-[16px]">delete_sweep</span>
+                  Dọn tác vụ cũ ({deletableInactiveIds.length})
+                </button>
+              )}
             </div>
 
             {/* Active Calendar Day Pill */}
@@ -417,13 +441,32 @@ export const DashboardPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setActiveTaskId(task.id)}
-                        className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-semibold transition-colors"
-                      >
-                        Chi tiết
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTaskId(task.id)}
+                          className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 text-slate-700 text-xs font-semibold transition-colors"
+                        >
+                          Chi tiết
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            task.status === 'RUNNING' ||
+                            task.items.some((i) => i.status === 'PROCESSING')
+                          }
+                          title={
+                            task.status === 'RUNNING'
+                              ? 'Tạm dừng hoặc hủy tác vụ đang chạy trước khi xóa'
+                              : 'Xóa tác vụ này khỏi danh sách'
+                          }
+                          onClick={() => setDeletingTaskTarget(task)}
+                          className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 disabled:opacity-35 disabled:cursor-not-allowed text-slate-400 inline-flex items-center justify-center transition-colors"
+                          aria-label="Xóa tác vụ"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">delete</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -607,6 +650,50 @@ export const DashboardPage: React.FC = () => {
 
       {/* Live Reactive Task Drawer */}
       <TaskDrawer taskId={activeTaskId} onClose={() => setActiveTaskId(null)} />
+
+      <ConfirmDialog
+        open={Boolean(deletingTaskTarget)}
+        title="Xóa tác vụ khỏi danh sách?"
+        description={`Tác vụ "${
+          deletingTaskTarget?.items[0]?.contentSnapshot?.slice(0, 60) ||
+          deletingTaskTarget?.items[0]?.destinationNameSnapshot ||
+          ''
+        }" (${deletingTaskTarget?.items.length ?? 0} mục) sẽ bị xóa vĩnh viễn khỏi lịch sử tác vụ.`}
+        confirmLabel="Xóa tác vụ"
+        onCancel={() => setDeletingTaskTarget(null)}
+        onConfirm={async () => {
+          if (deletingTaskTarget) {
+            const res = await deleteTask(deletingTaskTarget.id);
+            if (!res.ok) {
+              addToast('error', 'Không thể xóa tác vụ', res.error);
+            } else {
+              if (activeTaskId === deletingTaskTarget.id) setActiveTaskId(null);
+              addToast('success', 'Đã xóa tác vụ');
+            }
+          }
+          setDeletingTaskTarget(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={cleanupConfirmOpen}
+        title={`Dọn ${deletableInactiveIds.length} tác vụ đã kết thúc / đã hủy?`}
+        description="Hệ thống sẽ xóa toàn bộ các tác vụ đã hủy, đã hoàn thành, lỗi hoặc đang chờ kiểm tra cũ (giữ nguyên các tác vụ đang chạy, chờ chạy hoặc đang lên lịch)."
+        confirmLabel={`Xóa ${deletableInactiveIds.length} tác vụ`}
+        onCancel={() => setCleanupConfirmOpen(false)}
+        onConfirm={async () => {
+          const res = await deleteTasks(deletableInactiveIds);
+          if (!res.ok) {
+            addToast('error', 'Không thể dọn tác vụ cũ', res.error);
+          } else {
+            addToast(
+              'success',
+              `Đã xóa ${res.data?.deletedIds.length ?? deletableInactiveIds.length} tác vụ cũ`
+            );
+          }
+          setCleanupConfirmOpen(false);
+        }}
+      />
     </div>
   );
 };

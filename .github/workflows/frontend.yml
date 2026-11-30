@@ -1,9 +1,6 @@
-name: Frontend and Database
+name: Frontend Database and API
 on:
-  push:
-    branches: [main, feature/import-frontend-v3, feature/phase-02-database-foundation]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -27,7 +24,7 @@ jobs:
             cat /tmp/production-guard.log
             exit 1
           fi
-          grep -F 'Backend authentication is not implemented' /tmp/production-guard.log
+          grep -F 'Explicit DEMO or configured real API mode is required' /tmp/production-guard.log
       - run: bun run build:web
         env:
           VITE_DEMO_MODE: 'true'
@@ -69,3 +66,12 @@ jobs:
       - run: bun run db:seed
       - run: bun run db:test
       - run: bun run db:drift
+      - run: bun run typecheck:api
+      - run: bun run test:api
+      - run: bun run build:api
+      - run: bun run build:worker
+      - run: bun run build:extension
+      - run: bun run build:web
+        env:
+          VITE_DEMO_MODE: 'false'
+          VITE_API_BASE_URL: '/api'

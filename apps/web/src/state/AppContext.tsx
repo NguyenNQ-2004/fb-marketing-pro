@@ -6,7 +6,10 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { mockAppService } from '../services/mockService';
+import { appService as mockAppService } from '../services/appService';
+import { apiAppService } from '../services/apiService';
+import { IS_DEMO_MODE, IS_DESKTOP_APP } from '../config/demoConfig';
+import { FREE_ACCESS_LIMITS } from '@fb-marketing-pro/shared';
 import type {
   AdminConfirmPaymentRequest,
   AdminUpdateUserRequest,
@@ -54,6 +57,13 @@ import {
 } from '../utils/formatters';
 
 interface AppContextValue {
+  freeAccess: boolean;
+  workspaceLoaded: boolean;
+  connectionLoading: boolean;
+  connectionError: string | null;
+  networkPending: boolean;
+  adminStats: any;
+  retryConnection: () => Promise<void>;
   // Session & schema migration status
   currentUser: User | null;
   schemaMigrationNotice: string | null;
@@ -89,64 +99,67 @@ interface AppContextValue {
   addToast: (type: ToastType, title: string, description?: string) => void;
   dismissToast: (id: string) => void;
   // Auth actions
-  login: (req: LoginRequest) => ServiceResult<User>;
-  loginAsDemoUser: (userId: string) => ServiceResult<User>;
-  register: (req: RegisterRequest) => ServiceResult<User>;
-  forgotPassword: (req: ForgotPasswordRequest) => ServiceResult<{ resetTokenPreview: string }>;
-  resetPassword: (req: ResetPasswordRequest) => ServiceResult<{ message: string }>;
-  changePassword: (req: ChangePasswordRequest) => ServiceResult<{ message: string }>;
-  logout: () => void;
+  login: (req: LoginRequest) => Promise<ServiceResult<User>>;
+  loginAsDemoUser: (userId: string) => Promise<ServiceResult<User>>;
+  register: (req: RegisterRequest) => Promise<ServiceResult<User>>;
+  forgotPassword: (req: ForgotPasswordRequest) => Promise<ServiceResult<{ resetTokenPreview: string }>>;
+  resetPassword: (req: ResetPasswordRequest) => Promise<ServiceResult<{ message: string }>>;
+  changePassword: (req: ChangePasswordRequest) => Promise<ServiceResult<{ message: string }>>;
+  logout: () => Promise<void>;
   resetDemoData: () => void;
   // Post actions
   updateDraftSlot: (
     slotNumber: number,
     patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
-  ) => ServiceResult<Post>;
-  resetDraftSlot: (slotNumber: number) => ServiceResult<Post>;
-  savePostTemplate: (req: SavePostTemplateRequest) => ServiceResult<Post>;
-  deleteSavedPost: (postId: string) => ServiceResult<void>;
+  ) => Promise<ServiceResult<Post>>;
+  resetDraftSlot: (slotNumber: number) => Promise<ServiceResult<Post>>;
+  savePostTemplate: (req: SavePostTemplateRequest) => Promise<ServiceResult<Post>>;
+  deleteSavedPost: (postId: string) => Promise<ServiceResult<void>>;
   // Group & Collection actions
-  createGroup: (req: UpsertGroupRequest) => ServiceResult<FacebookGroup>;
-  updateGroup: (groupId: string, req: UpsertGroupRequest) => ServiceResult<FacebookGroup>;
-  deleteGroup: (groupId: string) => ServiceResult<void>;
+  createGroup: (req: UpsertGroupRequest) => Promise<ServiceResult<FacebookGroup>>;
+  updateGroup: (groupId: string, req: UpsertGroupRequest) => Promise<ServiceResult<FacebookGroup>>;
+  deleteGroup: (groupId: string) => Promise<ServiceResult<void>>;
   importGroups: (
     rows: UpsertGroupRequest[]
-  ) => ServiceResult<{ inserted: FacebookGroup[]; skippedCount: number }>;
-  createCollection: (name: string, groupIds: string[]) => ServiceResult<GroupCollection>;
-  renameCollection: (collectionId: string, name: string) => ServiceResult<GroupCollection>;
-  setCollectionGroups: (collectionId: string, groupIds: string[]) => ServiceResult<void>;
-  deleteCollection: (collectionId: string) => ServiceResult<void>;
+  ) => Promise<ServiceResult<{ inserted: FacebookGroup[]; skippedCount: number }>>;
+  createCollection: (name: string, groupIds: string[]) => Promise<ServiceResult<GroupCollection>>;
+  renameCollection: (collectionId: string, name: string) => Promise<ServiceResult<GroupCollection>>;
+  setCollectionGroups: (collectionId: string, groupIds: string[]) => Promise<ServiceResult<void>>;
+  deleteCollection: (collectionId: string) => Promise<ServiceResult<void>>;
   // Task actions
-  createTask: (req: CreatePublishingTaskRequest) => ServiceResult<PublishingTask>;
-  rescheduleTask: (req: RescheduleTaskRequest) => ServiceResult<PublishingTask>;
-  triggerDueScheduledTaskDemo: (taskId: string) => ServiceResult<PublishingTask>;
-  pauseTask: (taskId: string) => ServiceResult<PublishingTask>;
-  resumeTask: (taskId: string) => ServiceResult<PublishingTask>;
-  cancelTask: (taskId: string) => ServiceResult<PublishingTask>;
-  confirmTaskItem: (req: ConfirmTaskItemRequest) => ServiceResult<PublishingTask>;
-  retryTaskItem: (taskId: string, itemId: string) => ServiceResult<PublishingTask>;
-  retryFailedItems: (taskId: string) => ServiceResult<PublishingTask>;
+  createTask: (req: CreatePublishingTaskRequest) => Promise<ServiceResult<PublishingTask>>;
+  rescheduleTask: (req: RescheduleTaskRequest) => Promise<ServiceResult<PublishingTask>>;
+  triggerDueScheduledTaskDemo: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  pauseTask: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  resumeTask: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  cancelTask: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  confirmTaskItem: (req: ConfirmTaskItemRequest) => Promise<ServiceResult<PublishingTask>>;
+  retryTaskItem: (taskId: string, itemId: string) => Promise<ServiceResult<PublishingTask>>;
+  retryFailedItems: (taskId: string) => Promise<ServiceResult<PublishingTask>>;
+  deleteTask: (taskId: string) => Promise<ServiceResult<{ deletedIds: string[] }>>;
+  deleteTasks: (taskIds: string[]) => Promise<ServiceResult<{ deletedIds: string[] }>>;
   // Account & Device actions
-  createManualProfile: (req: CreateManualProfileRequest) => ServiceResult<FacebookAccount>;
+  createManualProfile: (req: CreateManualProfileRequest) => Promise<ServiceResult<FacebookAccount>>;
   simulateDemoOAuthConnect: (
     displayName: string
-  ) => ServiceResult<{ account: FacebookAccount; pages: FacebookPage[] }>;
-  refreshAccountStatus: (accountId: string) => ServiceResult<FacebookAccount>;
-  disconnectAccount: (accountId: string) => ServiceResult<FacebookAccount>;
-  syncPages: (accountId: string) => ServiceResult<{ pages: FacebookPage[]; message: string }>;
-  connectExtensionDevice: (deviceName: string) => ServiceResult<ExtensionDevice>;
-  checkDeviceConnection: (deviceId: string) => ServiceResult<ExtensionDevice>;
-  revokeDevice: (deviceId: string) => ServiceResult<ExtensionDevice>;
+  ) => Promise<ServiceResult<{ account: FacebookAccount; pages: FacebookPage[] }>>;
+  refreshAccountStatus: (accountId: string) => Promise<ServiceResult<FacebookAccount>>;
+  disconnectAccount: (accountId: string) => Promise<ServiceResult<FacebookAccount>>;
+  deleteAccount: (accountId: string) => Promise<ServiceResult<{ deleted: boolean; id: string }>>;
+  syncPages: (accountId: string) => Promise<ServiceResult<{ pages: FacebookPage[]; message: string }>>;
+  connectExtensionDevice: (deviceName: string) => Promise<ServiceResult<ExtensionDevice>>;
+  checkDeviceConnection: (deviceId: string) => Promise<ServiceResult<ExtensionDevice>>;
+  revokeDevice: (deviceId: string) => Promise<ServiceResult<ExtensionDevice>>;
   // Billing actions
-  createPaymentOrder: (req: CreatePaymentOrderRequest) => ServiceResult<PaymentOrder>;
-  checkOrderStatus: (orderId: string) => ServiceResult<PaymentOrder>;
-  cancelPaymentOrder: (orderId: string) => ServiceResult<PaymentOrder>;
+  createPaymentOrder: (req: CreatePaymentOrderRequest) => Promise<ServiceResult<PaymentOrder>>;
+  checkOrderStatus: (orderId: string) => Promise<ServiceResult<PaymentOrder>>;
+  cancelPaymentOrder: (orderId: string) => Promise<ServiceResult<PaymentOrder>>;
   // Admin actions
-  adminUpdateUser: (req: AdminUpdateUserRequest) => ServiceResult<User>;
-  adminUpsertPlan: (req: UpsertPlanRequest) => ServiceResult<Plan>;
+  adminUpdateUser: (req: AdminUpdateUserRequest) => Promise<ServiceResult<User>>;
+  adminUpsertPlan: (req: UpsertPlanRequest) => Promise<ServiceResult<Plan>>;
   adminConfirmPaymentDemo: (
     req: AdminConfirmPaymentRequest
-  ) => ServiceResult<{ order: PaymentOrder; subscription: Subscription }>;
+  ) => Promise<ServiceResult<{ order: PaymentOrder; subscription: Subscription }>>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -159,6 +172,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mockAppService.getStoreSnapshot
   );
   const { db, currentUserId, schemaMigrationNotice } = storeSnapshot;
+  const network = storeSnapshot as typeof storeSnapshot & { freeAccess?: boolean; workspaceLoaded?: boolean; loading?: boolean; error?: string | null; pending?: number; adminStats?: any };
+  const freeAccess = !IS_DEMO_MODE && network.freeAccess === true;
+  const workspaceLoaded = IS_DEMO_MODE ? true : Boolean(network.workspaceLoaded);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -260,14 +276,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const usageSummary = useMemo(
     () =>
-      computeSubscriptionUsage({
+      ({ ...computeSubscriptionUsage({
         subscription,
         plan: currentPlan,
         accounts,
         groups,
         tasks,
-      }),
-    [subscription, currentPlan, accounts, groups, tasks]
+      }), ...(freeAccess ? { isActive: true, accountsLimit: FREE_ACCESS_LIMITS.maxFacebookAccounts,
+        groupsLimit: FREE_ACCESS_LIMITS.maxSavedGroups, scheduledTasksLimit: FREE_ACCESS_LIMITS.maxScheduledTasks } : {}) }),
+    [subscription, currentPlan, accounts, groups, tasks, freeAccess]
   );
 
   const isAdmin = currentUser?.role === 'ADMIN';
@@ -281,42 +298,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Auth actions
-  const login = useCallback((req: LoginRequest): ServiceResult<User> => {
-    const res = mockAppService.login(req);
+  const login = useCallback(async (req: LoginRequest): Promise<ServiceResult<User>> => {
+    const res = await mockAppService.login(req);
     if (!res.ok || !res.data) return { ok: false, error: res.error, code: res.code };
     return { ok: true, data: res.data.user };
   }, []);
 
-  const loginAsDemoUser = useCallback((targetUserId: string): ServiceResult<User> => {
-    const res = mockAppService.loginAsDemoUser(targetUserId);
+  const loginAsDemoUser = useCallback(async (targetUserId: string): Promise<ServiceResult<User>> => {
+    const res = await mockAppService.loginAsDemoUser(targetUserId);
     if (!res.ok || !res.data) return { ok: false, error: res.error, code: res.code };
     return { ok: true, data: res.data.user };
   }, []);
 
-  const register = useCallback((req: RegisterRequest): ServiceResult<User> => {
-    const res = mockAppService.register(req);
+  const register = useCallback(async (req: RegisterRequest): Promise<ServiceResult<User>> => {
+    const res = await mockAppService.register(req);
     if (!res.ok || !res.data) return { ok: false, error: res.error, code: res.code };
     return { ok: true, data: res.data.user };
   }, []);
 
-  const forgotPassword = useCallback((req: ForgotPasswordRequest) => {
-    return mockAppService.forgotPassword(req);
+  const forgotPassword = useCallback(async (req: ForgotPasswordRequest) => {
+    return await mockAppService.forgotPassword(req);
   }, []);
 
-  const resetPassword = useCallback((req: ResetPasswordRequest) => {
-    return mockAppService.resetPassword(req);
+  const resetPassword = useCallback(async (req: ResetPasswordRequest) => {
+    return await mockAppService.resetPassword(req);
   }, []);
 
   const changePassword = useCallback(
-    (req: ChangePasswordRequest) => {
+    async (req: ChangePasswordRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.changePassword(userId, req);
+      return await mockAppService.changePassword(userId, req);
     },
     [userId]
   );
 
-  const logout = useCallback(() => {
-    mockAppService.logout();
+  const logout = useCallback(async () => {
+    await mockAppService.logout();
   }, []);
 
   const resetDemoData = useCallback(() => {
@@ -326,294 +343,328 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Post actions
   const updateDraftSlot = useCallback(
-    (
+    async (
       slotNumber: number,
       patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
     ) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.updateDraftSlot(userId, slotNumber, patch);
+      return await mockAppService.updateDraftSlot(userId, slotNumber, patch);
     },
     [userId]
   );
 
   const resetDraftSlot = useCallback(
-    (slotNumber: number) => {
+    async (slotNumber: number) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.resetDraftSlot(userId, slotNumber);
+      return await mockAppService.resetDraftSlot(userId, slotNumber);
     },
     [userId]
   );
 
   const savePostTemplate = useCallback(
-    (req: SavePostTemplateRequest) => {
+    async (req: SavePostTemplateRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.savePostTemplate(userId, req);
+      return await mockAppService.savePostTemplate(userId, req);
     },
     [userId]
   );
 
   const deleteSavedPost = useCallback(
-    (postId: string) => {
+    async (postId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.deleteSavedPost(userId, postId);
+      return await mockAppService.deleteSavedPost(userId, postId);
     },
     [userId]
   );
 
   // Group & Collection actions
   const createGroup = useCallback(
-    (req: UpsertGroupRequest) => {
+    async (req: UpsertGroupRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createGroup(userId, req);
+      return await mockAppService.createGroup(userId, req);
     },
     [userId]
   );
 
   const updateGroup = useCallback(
-    (groupId: string, req: UpsertGroupRequest) => {
+    async (groupId: string, req: UpsertGroupRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.updateGroup(userId, groupId, req);
+      return await mockAppService.updateGroup(userId, groupId, req);
     },
     [userId]
   );
 
   const deleteGroup = useCallback(
-    (groupId: string) => {
+    async (groupId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.deleteGroup(userId, groupId);
+      return await mockAppService.deleteGroup(userId, groupId);
     },
     [userId]
   );
 
   const importGroups = useCallback(
-    (rows: UpsertGroupRequest[]) => {
+    async (rows: UpsertGroupRequest[]) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.importGroups(userId, rows);
+      return await mockAppService.importGroups(userId, rows);
     },
     [userId]
   );
 
   const createCollection = useCallback(
-    (name: string, groupIds: string[]) => {
+    async (name: string, groupIds: string[]) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createCollection(userId, name, groupIds);
+      return await mockAppService.createCollection(userId, name, groupIds);
     },
     [userId]
   );
 
   const renameCollection = useCallback(
-    (collectionId: string, name: string) => {
+    async (collectionId: string, name: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.renameCollection(userId, collectionId, name);
+      return await mockAppService.renameCollection(userId, collectionId, name);
     },
     [userId]
   );
 
   const setCollectionGroups = useCallback(
-    (collectionId: string, groupIds: string[]) => {
+    async (collectionId: string, groupIds: string[]) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.setCollectionGroups(userId, collectionId, groupIds);
+      return await mockAppService.setCollectionGroups(userId, collectionId, groupIds);
     },
     [userId]
   );
 
   const deleteCollection = useCallback(
-    (collectionId: string) => {
+    async (collectionId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.deleteCollection(userId, collectionId);
+      return await mockAppService.deleteCollection(userId, collectionId);
     },
     [userId]
   );
 
   // Task actions
   const createTask = useCallback(
-    (req: CreatePublishingTaskRequest) => {
+    async (req: CreatePublishingTaskRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createTask(userId, req);
+      return await mockAppService.createTask(userId, req);
     },
     [userId]
   );
 
   const rescheduleTask = useCallback(
-    (req: RescheduleTaskRequest) => {
+    async (req: RescheduleTaskRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.rescheduleTask(userId, req);
+      return await mockAppService.rescheduleTask(userId, req);
     },
     [userId]
   );
 
   const triggerDueScheduledTaskDemo = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.triggerDueScheduledTaskDemo(userId, taskId);
+      return await mockAppService.triggerDueScheduledTaskDemo(userId, taskId);
     },
     [userId]
   );
 
   const pauseTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.pauseTask(userId, taskId);
+      return await mockAppService.pauseTask(userId, taskId);
     },
     [userId]
   );
 
   const resumeTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.resumeTask(userId, taskId);
+      return await mockAppService.resumeTask(userId, taskId);
     },
     [userId]
   );
 
   const cancelTask = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.cancelTask(userId, taskId);
+      return await mockAppService.cancelTask(userId, taskId);
     },
     [userId]
   );
 
   const confirmTaskItem = useCallback(
-    (req: ConfirmTaskItemRequest) => {
+    async (req: ConfirmTaskItemRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.confirmTaskItem(userId, req);
+      return await mockAppService.confirmTaskItem(userId, req);
     },
     [userId]
   );
 
   const retryTaskItem = useCallback(
-    (taskId: string, itemId: string) => {
+    async (taskId: string, itemId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.retryTaskItem(userId, taskId, itemId);
+      return await mockAppService.retryTaskItem(userId, taskId, itemId);
     },
     [userId]
   );
 
   const retryFailedItems = useCallback(
-    (taskId: string) => {
+    async (taskId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.retryFailedItems(userId, taskId);
+      return await mockAppService.retryFailedItems(userId, taskId);
     },
     [userId]
   );
 
+  const deleteTasks = useCallback(
+    async (taskIds: string[]) => {
+      if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
+      return await mockAppService.deleteTasks(userId, taskIds);
+    },
+    [userId]
+  );
+
+  const deleteTask = useCallback(
+    async (taskId: string) => deleteTasks([taskId]),
+    [deleteTasks]
+  );
+
   // Account & Device actions
   const createManualProfile = useCallback(
-    (req: CreateManualProfileRequest) => {
+    async (req: CreateManualProfileRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createManualProfile(userId, req);
+      return await mockAppService.createManualProfile(userId, req);
     },
     [userId]
   );
 
   const simulateDemoOAuthConnect = useCallback(
-    (displayName: string) => {
+    async (displayName: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.simulateDemoOAuthConnect(userId, displayName);
+      return await mockAppService.simulateDemoOAuthConnect(userId, displayName);
     },
     [userId]
   );
 
   const refreshAccountStatus = useCallback(
-    (accountId: string) => {
+    async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.refreshAccountStatus(userId, accountId);
+      return await mockAppService.refreshAccountStatus(userId, accountId);
     },
     [userId]
   );
 
   const disconnectAccount = useCallback(
-    (accountId: string) => {
+    async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.disconnectAccount(userId, accountId);
+      return await mockAppService.disconnectAccount(userId, accountId);
+    },
+    [userId]
+  );
+
+  const deleteAccount = useCallback(
+    async (accountId: string) => {
+      if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
+      return await mockAppService.deleteAccount(userId, accountId);
     },
     [userId]
   );
 
   const syncPages = useCallback(
-    (accountId: string) => {
+    async (accountId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.syncPages(userId, accountId);
+      return await mockAppService.syncPages(userId, accountId);
     },
     [userId]
   );
 
   const connectExtensionDevice = useCallback(
-    (deviceName: string) => {
+    async (deviceName: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.connectExtensionDevice(userId, deviceName);
+      return await mockAppService.connectExtensionDevice(userId, deviceName);
     },
     [userId]
   );
 
   const checkDeviceConnection = useCallback(
-    (deviceId: string) => {
+    async (deviceId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.checkDeviceConnection(userId, deviceId);
+      return await mockAppService.checkDeviceConnection(userId, deviceId);
     },
     [userId]
   );
 
   const revokeDevice = useCallback(
-    (deviceId: string) => {
+    async (deviceId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.revokeDevice(userId, deviceId);
+      return await mockAppService.revokeDevice(userId, deviceId);
     },
     [userId]
   );
 
   // Billing actions
   const createPaymentOrder = useCallback(
-    (req: CreatePaymentOrderRequest) => {
+    async (req: CreatePaymentOrderRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.createPaymentOrder(userId, req);
+      return await mockAppService.createPaymentOrder(userId, req);
     },
     [userId]
   );
 
   const checkOrderStatus = useCallback(
-    (orderId: string) => {
+    async (orderId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.checkOrderStatus(userId, orderId);
+      return await mockAppService.checkOrderStatus(userId, orderId);
     },
     [userId]
   );
 
   const cancelPaymentOrder = useCallback(
-    (orderId: string) => {
+    async (orderId: string) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.cancelPaymentOrder(userId, orderId);
+      return await mockAppService.cancelPaymentOrder(userId, orderId);
     },
     [userId]
   );
 
   // Admin actions
   const adminUpdateUser = useCallback(
-    (req: AdminUpdateUserRequest) => {
+    async (req: AdminUpdateUserRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.updateUser(userId, req);
+      return await mockAppService.updateUser(userId, req);
     },
     [userId]
   );
 
   const adminUpsertPlan = useCallback(
-    (req: UpsertPlanRequest) => {
+    async (req: UpsertPlanRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.upsertPlan(userId, req);
+      return await mockAppService.upsertPlan(userId, req);
     },
     [userId]
   );
 
   const adminConfirmPaymentDemo = useCallback(
-    (req: AdminConfirmPaymentRequest) => {
+    async (req: AdminConfirmPaymentRequest) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
-      return mockAppService.confirmPaymentOrderDemo(userId, req);
+      return await mockAppService.confirmPaymentOrderDemo(userId, req);
     },
     [userId]
   );
 
   const value: AppContextValue = {
+    connectionLoading: !IS_DEMO_MODE && Boolean(network.loading),
+    workspaceLoaded,
+    connectionError: !IS_DEMO_MODE ? network.error ?? null : null,
+    networkPending: !IS_DEMO_MODE && Boolean(network.pending),
+    adminStats: network.adminStats,
+    retryConnection: async () => {
+      if (IS_DESKTOP_APP) {
+        await (mockAppService as unknown as { initializeDesktop?: () => Promise<void> }).initializeDesktop?.();
+        return;
+      }
+      await apiAppService.flushDrafts();
+      await apiAppService.reload();
+    },
     currentUser,
     schemaMigrationNotice,
     dismissSchemaMigrationNotice,
@@ -632,6 +683,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     subscription,
     currentPlan,
     usageSummary,
+    freeAccess,
     allUsers: isAdmin ? db.users : [],
     allSubscriptions: isAdmin ? db.subscriptions : [],
     allOrders: isAdmin ? db.orders : [],
@@ -672,10 +724,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     confirmTaskItem,
     retryTaskItem,
     retryFailedItems,
+    deleteTask,
+    deleteTasks,
     createManualProfile,
     simulateDemoOAuthConnect,
     refreshAccountStatus,
     disconnectAccount,
+    deleteAccount,
     syncPages,
     connectExtensionDevice,
     checkDeviceConnection,

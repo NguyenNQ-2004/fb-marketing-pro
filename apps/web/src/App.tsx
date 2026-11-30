@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { LayoutShell } from './components/LayoutShell';
 import { ToastContainer } from './components/ToastContainer';
 import { AccountsPage } from './pages/AccountsPage';
@@ -9,13 +9,31 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ExtensionPopupPage } from './pages/ExtensionPopupPage';
 import { PostComposerPage } from './pages/PostComposerPage';
 import { PricingPage } from './pages/PricingPage';
-import { IS_DEV_OR_DEMO } from './config/demoConfig';
+import { IS_DESKTOP_APP, IS_DEV_OR_DEMO, IS_DEMO_MODE } from './config/demoConfig';
+import { apiClient } from './services/apiClient';
 import { AppProvider, useApp } from './state/AppContext';
+import { AuthModalProvider, useAuthModal } from './state/AuthModalContext';
+import { useExtensionAutoConnect } from './services/useExtensionAutoConnect';
+
+const RequireAuthRedirect: React.FC<{ reason: string; redirectTo?: string }> = ({
+  reason,
+  redirectTo,
+}) => {
+  const { openAuthModal } = useAuthModal();
+  const location = useLocation();
+  const target = redirectTo ?? location.pathname;
+
+  React.useEffect(() => {
+    openAuthModal({ mode: 'login', redirectTo: target, reason });
+  }, [openAuthModal, reason, target]);
+
+  return <Navigate to="/" replace />;
+};
 
 const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useApp();
   if (!currentUser) {
-    return <Navigate to="/login" replace />;
+    return <RequireAuthRedirect reason="Đăng nhập để sử dụng đầy đủ công cụ FB POST PRO." />;
   }
   return <LayoutShell>{children}</LayoutShell>;
 };
@@ -23,7 +41,7 @@ const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 const AdminGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useApp();
   if (!currentUser) {
-    return <Navigate to="/login" replace />;
+    return <RequireAuthRedirect reason="Đăng nhập tài khoản Quản trị viên để tiếp tục." />;
   }
   if (currentUser.role !== 'ADMIN') {
     return (
@@ -67,15 +85,29 @@ const GuestOnly: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 const AppRoutes: React.FC = () => {
   const {
+    connectionLoading, connectionError, networkPending, retryConnection,
     currentUser,
     toasts,
     dismissToast,
     schemaMigrationNotice,
-    dismissSchemaMigrationNotice,
+    dismissSchemaMigrationNotice, addToast,
   } = useApp();
+
+  useExtensionAutoConnect(currentUser, connectionLoading);
+  React.useEffect(() => {
+    const token = new URLSearchParams(location.hash.slice(1)).get('verify');
+    if (!IS_DEMO_MODE && token) {
+      history.replaceState(null, '', location.pathname + location.search);
+      void apiClient.request('/auth/verify-email', 'POST', { token }).then(() => addToast('success', 'Email đã được xác minh')).catch(error => addToast('error', 'Không thể xác minh email', error.message));
+    }
+  }, []);
+
+  if (connectionLoading) return <div role="status" className="p-8 text-center text-slate-600">Đang kết nối...</div>;
 
   return (
     <>
+      {connectionError && <div role="alert" className="bg-amber-50 p-3 text-sm text-amber-900">{connectionError} <button type="button" onClick={() => void retryConnection().catch(() => {})}>Thử lại</button></div>}
+      {networkPending && <div role="status" className="fixed bottom-3 right-3 z-50 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white">Đang lưu...</div>}
       {schemaMigrationNotice && (
         <div
           role="status"
@@ -99,11 +131,16 @@ const AppRoutes: React.FC = () => {
         </div>
       )}
 
-      <Routes>
-        {/* Root redirect */}
+      <div inert={networkPending || undefined}><Routes>
+        <Route path="/extension-connect" element={<div className="p-8 text-center space-y-4"><h1 className="font-bold">Kết nối FB POST PRO Companion</h1><p>{currentUser ? 'Đang tự kết nối extension với tài khoản web của bạn…' : 'Đăng nhập web rồi mở lại extension để tự kết nối.'}</p><Link to={currentUser ? '/accounts' : '/login'} className="text-blue-600">{currentUser ? 'Về Tài khoản' : 'Đăng nhập FB POST PRO'}</Link></div>} />
+        {/* Main Composer Screen (public showcase; login modal opens when using tools) */}
         <Route
           path="/"
-          element={<Navigate to={currentUser ? '/post' : '/login'} replace />}
+          element={
+            <LayoutShell>
+              <PostComposerPage />
+            </LayoutShell>
+          }
         />
 
         {/* Public Auth Routes */}
@@ -140,13 +177,13 @@ const AppRoutes: React.FC = () => {
           }
         />
 
-        {/* Authenticated Customer/Admin Routes */}
+        {/* Public & Authenticated Tool Routes */}
         <Route
           path="/post"
           element={
-            <AuthGuard>
+            <LayoutShell>
               <PostComposerPage />
-            </AuthGuard>
+            </LayoutShell>
           }
         />
         <Route
@@ -197,11 +234,8 @@ const AppRoutes: React.FC = () => {
         />
 
         {/* Catch-all fallback */}
-        <Route
-          path="*"
-          element={<Navigate to={currentUser ? '/post' : '/login'} replace />}
-        />
-      </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes></div>
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>
@@ -209,11 +243,14 @@ const AppRoutes: React.FC = () => {
 };
 
 export default function App() {
+  const Router = IS_DESKTOP_APP ? HashRouter : BrowserRouter;
   return (
-    <BrowserRouter>
+    <Router>
       <AppProvider>
-        <AppRoutes />
+        <AuthModalProvider>
+          <AppRoutes />
+        </AuthModalProvider>
       </AppProvider>
-    </BrowserRouter>
+    </Router>
   );
 }

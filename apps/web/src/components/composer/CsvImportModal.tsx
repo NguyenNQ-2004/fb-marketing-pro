@@ -10,6 +10,7 @@ import {
 interface CsvImportModalProps {
   open: boolean;
   existingGroups: FacebookGroup[];
+  selectedAccountId?: string | null;
   onClose: () => void;
   onConfirmImport: (rows: UpsertGroupRequest[]) => void;
 }
@@ -17,6 +18,7 @@ interface CsvImportModalProps {
 export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   open,
   existingGroups,
+  selectedAccountId,
   onClose,
   onConfirmImport,
 }) => {
@@ -46,7 +48,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      const parsed = parseGroupsCsv(text, existingGroups);
+      const parsed = parseGroupsCsv(text, existingGroups, selectedAccountId);
       setPreview(parsed);
     };
     reader.readAsText(file, 'UTF-8');
@@ -66,7 +68,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!preview || !preview.validHeader) return;
     const validRows: UpsertGroupRequest[] = preview.rows
       .filter((r) => r.status === 'VALID')
@@ -77,9 +79,10 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
         memberCount: r.memberCount,
         requiresApproval: r.requiresApproval,
         notes: r.notes,
+        facebookAccountId: selectedAccountId ?? null,
       }));
     if (validRows.length === 0) return;
-    onConfirmImport(validRows);
+    await onConfirmImport(validRows);
     onClose();
   };
 

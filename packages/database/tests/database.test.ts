@@ -141,10 +141,10 @@ test('DB-25: implemented scoped Prisma query returns only requested user posts/m
     assert(!posts.some(p=>p.userId===(owner===a?b:a)));
   }
 });
-test('DB-26: migrations applied and exactly 19 application tables exist', async () => {
+test('DB-26: migrations applied and 19 business tables plus one operational table exist', async () => {
   const rows=(await pool.query('SELECT migration_name,finished_at FROM _prisma_migrations WHERE rolled_back_at IS NULL')).rows;
-  assert.equal(rows.length,2);assert(rows.every(r=>r.finished_at));
-  assert.equal((await pool.query("SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name <> '_prisma_migrations'")).rows[0].n,19);
+  assert.deepEqual(rows.map(r=>r.migration_name).sort(),['202611270001_initial','202611270002_integrity','202611270003_session_family','202611270004_queue_lease','202611270005_integrations','20261127120000_006_edge_rate_limits','202611280001_server_only_rls','202611280002_group_profile','202611300001_user_delete_cleanup']);assert(rows.every(r=>r.finished_at));
+  assert.equal((await pool.query("SELECT count(*)::int n FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name <> '_prisma_migrations'")).rows[0].n,20);
 });
 test('DB-27: every custom CHECK, partial index and trigger exists', async () => {
   const sql=readFileSync(new URL('../prisma/migrations/202611270002_integrity/migration.sql',import.meta.url),'utf8');

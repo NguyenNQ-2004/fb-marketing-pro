@@ -14,8 +14,18 @@ const isDevEnv =
     ? Boolean(import.meta.env.DEV)
     : true;
 
-// Enabled by default in prototype/dev unless explicitly disabled with VITE_DEMO_MODE=false
-export const IS_DEMO_MODE: boolean = rawDemoFlag !== 'false';
+const rawDesktopFlag =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_DESKTOP_MODE
+    : undefined;
+
+export const IS_DESKTOP_APP: boolean =
+  rawDesktopFlag === 'true' ||
+  (typeof window !== 'undefined' &&
+    Boolean((window as unknown as { fbDesktop?: { isDesktop?: boolean } }).fbDesktop?.isDesktop));
+
+// Enabled by default in prototype/dev unless explicitly disabled with VITE_DEMO_MODE=false or running inside Desktop App
+export const IS_DEMO_MODE: boolean = !IS_DESKTOP_APP && rawDemoFlag !== 'false';
 export const IS_DEV_OR_DEMO: boolean = isDevEnv || IS_DEMO_MODE;
 
 export const DEMO_SCHEMA_VERSION = 3;

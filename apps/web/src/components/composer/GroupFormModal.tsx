@@ -2,27 +2,35 @@ import React, { useEffect, useState } from 'react';
 import type { UpsertGroupRequest } from '../../types/api';
 import type { FacebookGroup } from '../../types/domain';
 import { extractNumericGroupUid, normalizeFacebookGroupUrl } from '../../utils/validation';
+import { IS_DEMO_MODE } from '../../config/demoConfig';
+import { useApp } from '../../state/AppContext';
+import { readGroupsFromBrowser } from '../../services/extensionBridge';
 
 interface GroupFormModalProps {
   open: boolean;
   editingGroup: FacebookGroup | null;
+  selectedAccountId?: string | null;
   onClose: () => void;
-  onSubmit: (req: UpsertGroupRequest, editingId?: string) => { ok: boolean; error?: string };
+  onSubmit: (req: UpsertGroupRequest, editingId?: string) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 export const GroupFormModal: React.FC<GroupFormModalProps> = ({
   open,
   editingGroup,
+  selectedAccountId,
   onClose,
   onSubmit,
 }) => {
   const [groupName, setGroupName] = useState('');
   const [groupUrl, setGroupUrl] = useState('');
   const [groupUid, setGroupUid] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [memberCount, setMemberCount] = useState('');
   const [requiresApproval, setRequiresApproval] = useState<'unknown' | 'yes' | 'no'>('unknown');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { currentUser } = useApp();
 
   useEffect(() => {
     if (!open) return;
@@ -31,6 +39,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       setGroupName(editingGroup.groupName);
       setGroupUrl(editingGroup.groupUrl);
       setGroupUid(editingGroup.groupUid ?? '');
+      setAvatarUrl(editingGroup.avatarUrl ?? null);
       setMemberCount(editingGroup.memberCount !== null ? String(editingGroup.memberCount) : '');
       setRequiresApproval(
         editingGroup.requiresApproval === null
@@ -45,6 +54,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       setGroupName('');
       setGroupUrl('');
       setGroupUid('');
+      setAvatarUrl(null);
       setMemberCount('');
       setRequiresApproval('unknown');
       setNotes('');
@@ -54,21 +64,31 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+  }, [open, onClose, busy]);
 
   if (!open) return null;
 
   const detectedUid = extractNumericGroupUid(groupUrl);
+  const readName = async () => {
+    if (!currentUser) throw Error('Hãy đăng nhập tài khoản web trước.');
+    const [group] = await readGroupsFromBrowser(currentUser.id, 'resolve-group', groupUrl);
+    if (!group) throw Error('Không đọc được tên nhóm.');
+    setGroupName(group.groupName);
+    setGroupUrl(group.groupUrl);
+    setGroupUid(group.groupUid ?? '');
+    if (group.avatarUrl) setAvatarUrl(group.avatarUrl);
+    return group;
+  };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!groupName.trim()) {
+    if (IS_DEMO_MODE && !groupName.trim()) {
       setError('Vui lòng nhập tên nhóm Facebook.');
       return;
     }
@@ -88,15 +108,20 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       parsedMembers = Number.parseInt(cleaned, 10);
     }
 
-    const res = onSubmit(
+    setBusy(true);
+    try {
+    const detected = !IS_DEMO_MODE && !groupName.trim() ? await readName() : null;
+    const res = await onSubmit(
       {
-        groupName: groupName.trim(),
-        groupUrl: normalized,
-        groupUid: groupUid.trim() || detectedUid || null,
+        groupName: detected?.groupName ?? groupName.trim(),
+        groupUrl: detected?.groupUrl ?? normalized,
+        groupUid: detected?.groupUid ?? (groupUid.trim() || detectedUid || null),
+        avatarUrl: detected?.avatarUrl ?? avatarUrl ?? null,
         memberCount: parsedMembers,
         requiresApproval:
           requiresApproval === 'unknown' ? null : requiresApproval === 'yes',
         notes: notes.trim() || null,
+        facebookAccountId: editingGroup ? editingGroup.facebookAccountId ?? null : selectedAccountId ?? null,
       },
       editingGroup?.id
     );
@@ -106,6 +131,8 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       return;
     }
     onClose();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không đọc được tên nhóm.'); }
+    finally { setBusy(false); }
   };
 
   return (
@@ -114,7 +141,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="group-form-title"
-      onClick={onClose}
+      onClick={() => { if (!busy) onClose(); }}
     >
       <div
         className="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden"
@@ -132,6 +159,7 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={busy}
             aria-label="Đóng"
             className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-200/70"
           >
@@ -148,14 +176,16 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Tên nhóm Facebook <span className="text-rose-600">*</span>
+              {IS_DEMO_MODE ? 'Tên nhóm Facebook' : 'Tên nhóm (tự đọc từ Facebook)'}
             </label>
             <input
               type="text"
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}
-              required
-              placeholder="Ví dụ: Cộng đồng Marketing Việt Nam"
+              required={IS_DEMO_MODE}
+              readOnly={!IS_DEMO_MODE}
+              disabled={busy}
+              placeholder={IS_DEMO_MODE ? 'Ví dụ: Cộng đồng Marketing Việt Nam' : 'Tự điền sau khi đọc link nhóm'}
               className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
             />
           </div>
@@ -167,11 +197,13 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
             <input
               type="text"
               value={groupUrl}
-              onChange={(e) => setGroupUrl(e.target.value)}
+              onChange={(e) => { setGroupUrl(e.target.value); if (!IS_DEMO_MODE) { setGroupName(''); setGroupUid(''); } }}
+              disabled={busy}
               required
               placeholder="https://www.facebook.com/groups/tennhom-hoac-id"
               className="w-full h-10 px-3 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
             />
+            {!IS_DEMO_MODE && <button type="button" disabled={busy || !normalizeFacebookGroupUrl(groupUrl)} className="mt-2 text-xs font-semibold text-blue-600 disabled:opacity-50" onClick={async () => { setBusy(true); setError(null); try { await readName(); } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); } }}>{busy ? 'Đang đọc Facebook…' : 'Lấy tên nhóm từ link'}</button>}
             {detectedUid && (
               <p className="text-[11px] text-emerald-700 mt-1">
                 Đã nhận diện UID số từ URL: <span className="font-mono font-semibold">{detectedUid}</span>
@@ -240,12 +272,14 @@ export const GroupFormModal: React.FC<GroupFormModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              disabled={busy}
               className="h-9 px-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
             >
               Hủy
             </button>
             <button
               type="submit"
+              disabled={busy}
               className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
             >
               {editingGroup ? 'Lưu thay đổi' : 'Thêm nhóm'}

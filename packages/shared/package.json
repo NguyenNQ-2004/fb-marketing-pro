@@ -1,0 +1,4 @@
+{
+  "name": "@fb-marketing-pro/shared", "private": true, "version": "0.0.0", "type": "module",
+  "exports": { ".": "./src/index.ts", "./types/*": "./src/types/*.ts", "./utils/*": "./src/utils/*.ts" }
+}

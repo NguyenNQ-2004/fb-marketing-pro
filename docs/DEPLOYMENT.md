@@ -1,0 +1,53 @@
+# Deployment and operator runbook
+
+IMPLEMENTED_NOT_TESTED. Commands are instructions for a later authorized operator; no build, migration, deployment, provisioning or acceptance check was performed in this delivery.
+
+## VPS, domain and HTTPS
+
+Use an owned Linux VPS with Docker Engine/Compose, SSH keys, restricted operator access and persistent disk. Point the chosen domain's A/AAAA records to that host. Open only SSH as required and HTTP/HTTPS. Do not publish PostgreSQL or the MinIO console to the Internet. The production Compose template publishes only Nginx 80/443; DB is on an internal network. API/worker additionally need egress for SMTP/Meta/S3.
+
+Copy infrastructure/compose.production.yml and nginx configs to an operator directory, with .env.production alongside the Compose file. Replace app.example.invalid in nginx/https.conf. Obtain certificates using the operator's ACME client with HTTP challenge or DNS validation; mount fullchain.pem/privkey.pem under certs read-only. Keep certificate renewal on the host and reload Nginx after renewal. The mounted ACME webroot supports HTTP challenge. Never commit keys or certificates.
+
+Start the server-only environment from infrastructure/production.env.example, replacing every placeholder in the private .env.production copy. Frontend and extension clients use the public HTTPS API, never PostgreSQL credentials. All users share the server database while API ownership checks isolate each user's records. One PostgreSQL volume on the server is persistent storage; it is not a backup and must be backed up independently.
+
+### Moving the current local database
+
+The currently running development database is fb_post_pro_dev on 127.0.0.1:55432, stored in a temporary local directory. A target server and access details are required before transferring anything. Choose explicitly whether to migrate these development records or start a clean production database; do not silently publish demo accounts or assume their passwords/privileges are appropriate for external users.
+
+For an approved data transfer: keep the local DB intact, briefly stop writes for a consistent cutover, export a PostgreSQL custom-format dump outside Git, transfer it through the configured secure channel, and restore into a new empty target. Do not overwrite an existing server database. Preserve the source credential encryption key securely if encrypted grants exist; copy referenced object-storage data separately. Treat old sessions/device credentials as migration-sensitive and reconcile or revoke them as part of the approved cutover. Only switch the application/extension API URLs and domain after target migration and release verification. No dump, transfer, restore, server deployment or production data change has yet been performed by this runbook.
+
+Build immutable release images later using infrastructure/Dockerfile.server with SERVICE=api and SERVICE=worker, and infrastructure/Dockerfile.web. The web image uses VITE_DEMO_MODE=false and VITE_API_BASE_URL=/api. Record image digests and prior release identifiers. Set API_IMAGE, WORKER_IMAGE and WEB_IMAGE to those release tags/digests. Build commands intentionally remain unexecuted.
+
+Production environment: NODE_ENV=production, API_HOST=0.0.0.0, API_PORT=4000, TRUST_PROXY_HOPS=1, APP_ORIGIN=https://the-chosen-domain, COOKIE_SECURE=true, strong unique JWT_SECRET, separate 32-byte base64 CREDENTIAL_ENCRYPTION_KEY, DATABASE_URL using internal postgres hostname, and authenticated TLS SMTP. Restrict the API network so clients cannot bypass the single trusted proxy. X-Forwarded-For is replaced by Nginx. Use one API replica while rate limits are process-local. Empty/unconfigured external credentials fail closed in the relevant adapter.
+
+No migrations, seeds, Admin creation or bucket creation execute automatically on container startup. Production DB wrappers intentionally reject non-local URLs. For a separately authorized release, take backups, use a dedicated migration identity, review SQL 003–005 (no reset/drop), then run the installed Prisma CLI explicitly inside an operator environment from packages/database: `prisma migrate deploy`. The image retains Prisma and source packages for this manual command. Do not use db push, migrate reset, the local seed or test scripts against production. Check the chosen image's CLI entry point in its release instructions before executing it.
+
+After migration approval, start database, API, worker, web and Nginx with the production Compose file and explicit --env-file .env.production. Health probes are runtime readiness/liveness configuration, not evidence of tests. API ready checks DB reachability; worker updates a local heartbeat file after cycles. Docker's healthy status cannot establish provider readiness or business correctness.
+
+## Storage and mail
+
+For development, choose an approved immutable MINIO_IMAGE (vendor tag or digest), set root credentials and start the object-storage app-profile service. Its API/console bind only to loopback and data persists in media_dev. Create a private bucket and restricted service account with list/get/put/delete only for that bucket. Use service credentials for S3_ACCESS_KEY/S3_SECRET_KEY; keep root credentials for administration. Do not enable anonymous access. Bucket setup is explicit via the MinIO administration UI/CLI, never an automatic public policy.
+
+For production, operate a private S3-compatible service separately with TLS and backups. Set S3_BUCKET, S3_REGION, S3_ENDPOINT and S3_FORCE_PATH_STYLE as required. S3_SIGNING_ENDPOINT is optional when the internal upload endpoint differs from the browser-accessible endpoint. Both endpoint forms must address the same objects and support the same signing region/host. Signed read URLs expire after five minutes and act as bearer capabilities; do not log/share them. Meta must be able to fetch these URLs during Page publication; localhost cannot serve production Meta attachments. Configure bucket CORS for the chosen app origin if browser delivery requires it.
+
+Set MEDIA_MAX_BYTES to a technical limit and align Nginx client_max_body_size (currently 101m for a 100 MiB upload). Commercial per-plan storage policies are open decisions. `bun run media:cleanup` reports DB orphan candidates older than MEDIA_ORPHAN_GRACE_HOURS (48h default, minimum 24). Deletion requires both --apply and ALLOW_ORPHAN_MEDIA_DELETE=true. It rechecks all post/task references under row lock and never deletes referenced media. Object deletion precedes metadata commit: a database failure after storage deletion may leave an unreferenced metadata row, and a later run reconciles it. It does not scan/delete unknown bucket keys. Never run cleanup automatically before operator review.
+
+SMTP requires host/port/user/password, SMTP_SECURE=true and EMAIL_FROM; use an approved TLS submission endpoint. Capture mode is development-only, bounded and process-local. Real mail delivery has not been verified. Verification links use /login#verify and reset links /reset-password#token; secrets do not enter HTTP request paths.
+
+## First Admin and commercial configuration
+
+Registering cannot self-assign ADMIN. Initial operator bootstrap is explicit: set ALLOW_ADMIN_BOOTSTRAP=true, ADMIN_BOOTSTRAP_EMAIL, ADMIN_BOOTSTRAP_NAME and a unique ADMIN_BOOTSTRAP_PASSWORD in a protected process environment, then run `bun run admin:bootstrap`. It refuses existing Admins or an existing matching email and cannot overwrite passwords. Remove all bootstrap variables immediately afterwards. No fixed production password exists. Create plans through authenticated Admin; baseline demo seed is forbidden in production.
+
+Subscription grants and manual payment confirmations are disabled by default. Set ALLOW_ADMIN_SUBSCRIPTION_GRANTS or ALLOW_MANUAL_PAYMENT_CONFIRMATION only after owner approval of that operational policy. Admin actions require current server role. Cross-plan midterm changes remain blocked; the frontend DEMO acknowledgement never overrides real API policy. Same-plan paid renewal extends remaining time by the contract's 30/365 days. Keep external reconciliation evidence under the approved retention policy.
+
+PAYMENT_PROVIDER=development enables only the nonproduction adapter. To exercise its webhook later, send exact JSON bytes containing orderId/reference/amountVnd and x-webhook-signature as lowercase HMAC-SHA256 hex with PAYMENT_WEBHOOK_SECRET. Invalid signatures, expired/nonpending/amount-mismatched orders are rejected; duplicate applied orders cannot activate twice. This is not a real bank gateway. A production provider must implement PaymentProvider checkout and signature verification and be selected explicitly once the owner chooses it. No real checkout/QR is available now.
+
+Meta requires META_APP_ID, META_APP_SECRET, a currently supported explicit META_GRAPH_VERSION and exact META_REDIRECT_URI=https://domain/api/accounts/oauth/callback. Configure the same URI in Meta's official app console. Request pages_show_list, pages_read_engagement and pages_manage_posts, complete App Review and use accounts with permitted Page tasks. Access grants are AES-256-GCM encrypted. Follow the official OAuth flow, then sync Pages. A missing/expired grant never simulates connection or publishing. No Meta API has been called in this delivery.
+
+## Backup, restore and rollback
+
+Back up PostgreSQL with a restricted identity using pg_dump custom format to a protected destination outside Git; retain role/permission definitions separately. Back up private media (provider versioning/replication or encrypted object backup) and separately escrow encryption/JWT keys. A database-only backup cannot restore media or decrypt credentials without the original key. Keep backup access least-privileged and verify restore only under a separately authorized exercise.
+
+For restore, stop publishers/API writes, select an isolated new target DB/bucket, restore there with pg_restore and the matching objects/keys, then inspect tenant counts, references and outstanding tasks before switching connections. Never restore over a live DB without explicit approval. Existing in-flight PROCESSING items with expired leases become NEEDS_REVIEW; inspect Facebook before retrying. Do not blanket requeue ambiguous work.
+
+Rollback application images to the recorded previous compatible release. Keep additive schema changes; do not automatically reverse migrations/drop columns. If data rollback is necessary, obtain approval and restore the reviewed backup to a separate target. Pause queue execution while reconciling any externally published results. No force push or source-branch deletion is part of rollback.

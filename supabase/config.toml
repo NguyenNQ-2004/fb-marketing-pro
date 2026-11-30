@@ -1,0 +1,13 @@
+project_id = "fb-marketing-pro"
+
+[functions.fb-api]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/fb-api/index.ts"
+import_map = "./functions/deno.json"
+
+[functions.fb-worker]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/fb-worker/index.ts"
+import_map = "./functions/deno.json"

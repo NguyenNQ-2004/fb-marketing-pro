@@ -7,10 +7,20 @@ import {defineConfig, loadEnv} from 'vite';
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, __dirname, 'VITE_');
   const demoFlag = process.env.VITE_DEMO_MODE ?? env.VITE_DEMO_MODE;
-  if (command === 'build' && demoFlag !== 'true') {
-    throw new Error('Backend authentication is not implemented. Production builds are blocked. Set VITE_DEMO_MODE=true explicitly to build a public DEMO only.');
+  const desktopFlag = process.env.VITE_DESKTOP_MODE ?? env.VITE_DESKTOP_MODE;
+  if (command === 'build' && desktopFlag !== 'true' && demoFlag !== 'true' && !(demoFlag === 'false' && env.VITE_API_BASE_URL)) {
+    throw new Error('Explicit DEMO or configured real API mode is required. New full-stack integration is IMPLEMENTED_NOT_TESTED; production acceptance is still required.');
   }
+  const manifestPath = path.resolve(__dirname, '../extension/manifest.json');
+  const latestExtensionVersion = fs.existsSync(manifestPath)
+    ? (JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version ?? '1.7.5')
+    : '1.7.5';
   return {
+    base: desktopFlag === 'true' ? './' : '/',
+    define: {
+      __LATEST_EXTENSION_VERSION__: JSON.stringify(String(latestExtensionVersion)),
+    },
+    build: { target: 'es2022' },
     plugins: [
       react(),
       tailwindcss(),
@@ -39,6 +49,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     server: {
+      proxy: { '/api': { target: 'http://127.0.0.1:4000', changeOrigin: false } },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

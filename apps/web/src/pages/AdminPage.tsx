@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { apiAppService } from '../services/apiService';
 import { IS_DEMO_MODE } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
 import type { PaymentOrder, Plan, UserRole } from '../types/domain';
@@ -10,6 +11,7 @@ type AdminTab = 'overview' | 'users' | 'plans' | 'payments';
 export const AdminPage: React.FC = () => {
   const {
     currentUser,
+    adminStats,
     allUsers,
     allSubscriptions,
     allOrders,
@@ -26,6 +28,10 @@ export const AdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [userSearch, setUserSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('ALL');
+  const [grantUser, setGrantUser] = useState<string | null>(null);
+  const [grantPlan, setGrantPlan] = useState('');
+  const [grantExpiry, setGrantExpiry] = useState('');
+  const [grantReason, setGrantReason] = useState('');
 
   // Plan editor modal state
   const [planModalOpen, setPlanModalOpen] = useState(false);
@@ -42,6 +48,7 @@ export const AdminPage: React.FC = () => {
   // Admin DEMO payment confirmation modal
   const [confirmingOrder, setConfirmingOrder] = useState<PaymentOrder | null>(null);
   const [providerRef, setProviderRef] = useState('');
+  const [paymentEvidence, setPaymentEvidence] = useState('');
   const [acknowledgePlanChange, setAcknowledgePlanChange] = useState(false);
 
   const planMap = useMemo(() => new Map(plans.map((p) => [p.id, p])), [plans]);
@@ -49,6 +56,7 @@ export const AdminPage: React.FC = () => {
 
   // Real computed Admin KPIs (zero hardcoded numbers)
   const adminKpis = useMemo(() => {
+    if (!IS_DEMO_MODE && adminStats) return adminStats;
     const activeSubs = allSubscriptions.filter((s) => isSubscriptionActive(s)).length;
     const paidOrders = allOrders.filter((o) => o.status === 'PAID');
     const pendingOrders = allOrders.filter((o) => o.status === 'PENDING').length;
@@ -60,7 +68,7 @@ export const AdminPage: React.FC = () => {
       totalRevenueVnd,
       totalTasks: allTasks.length,
     };
-  }, [allUsers, allSubscriptions, allOrders, allTasks]);
+  }, [allUsers, allSubscriptions, allOrders, allTasks, adminStats]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -115,9 +123,9 @@ export const AdminPage: React.FC = () => {
     setPlanModalOpen(true);
   };
 
-  const handleSavePlan = (e: React.FormEvent) => {
+  const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = adminUpsertPlan({
+    const res = await adminUpsertPlan({
       id: editingPlanId,
       code: planCode,
       name: planName,
@@ -140,12 +148,13 @@ export const AdminPage: React.FC = () => {
     setPlanModalOpen(false);
   };
 
-  const handleConfirmOrderDemo = (e: React.FormEvent) => {
+  const handleConfirmOrderDemo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmingOrder) return;
-    const res = adminConfirmPaymentDemo({
+    const res = await adminConfirmPaymentDemo({
       orderId: confirmingOrder.id,
       providerReference: providerRef.trim() || undefined,
+      evidence: paymentEvidence,
       acknowledgeUnapprovedPlanChangePolicy: acknowledgePlanChange,
     });
     if (!res.ok) {
@@ -154,7 +163,7 @@ export const AdminPage: React.FC = () => {
     }
     addToast(
       'success',
-      'Đã xác nhận đơn thanh toán (DEMO)',
+      IS_DEMO_MODE ? 'Đã xác nhận đơn thanh toán (DEMO)' : 'Đã xác nhận đối soát',
       `Đơn ${confirmingOrder.orderCode} đã chuyển PAID và cập nhật gói dịch vụ cho người dùng.`
     );
     setConfirmingOrder(null);
@@ -169,7 +178,7 @@ export const AdminPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Quản trị hệ thống</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Quản lý người dùng, gói dịch vụ và đối soát đơn thanh toán DEMO.
+            Quản lý người dùng, gói dịch vụ và đối soát đơn thanh toán.
           </p>
         </div>
 
@@ -206,7 +215,7 @@ export const AdminPage: React.FC = () => {
               { label: 'Tổng người dùng', value: String(adminKpis.totalUsers), icon: 'group' },
               { label: 'Gói đang hoạt động', value: String(adminKpis.activeSubs), icon: 'verified' },
               {
-                label: 'Doanh thu DEMO (PAID)',
+                label: IS_DEMO_MODE ? 'Doanh thu DEMO (PAID)' : 'Doanh thu (PAID)',
                 value: formatVnd(adminKpis.totalRevenueVnd),
                 icon: 'payments',
               },
@@ -228,7 +237,9 @@ export const AdminPage: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-5 text-xs text-slate-600 space-y-2">
-            <h2 className="text-sm font-bold text-slate-900">Ghi chú vận hành (DEMO)</h2>
+            <h2 className="text-sm font-bold text-slate-900">
+              {IS_DEMO_MODE ? 'Ghi chú vận hành (DEMO)' : 'Ghi chú vận hành'}
+            </h2>
             <p>
               Toàn bộ số liệu trên màn hình này được tính trực tiếp từ kho dữ liệu DEMO hiện tại,
               không sử dụng số liệu KPI cố định.
@@ -278,8 +289,8 @@ export const AdminPage: React.FC = () => {
                     )[0];
                   const subActive = isSubscriptionActive(sub);
                   const plan = sub ? planMap.get(sub.planId) : null;
-                  const accCount = allAccounts.filter((a) => a.userId === u.id).length;
-                  const grpCount = allGroups.filter((g) => g.userId === u.id).length;
+                  const accCount = IS_DEMO_MODE ? allAccounts.filter((a) => a.userId === u.id).length : adminStats?.userCounts?.[u.id]?.accounts ?? 0;
+                  const grpCount = IS_DEMO_MODE ? allGroups.filter((g) => g.userId === u.id).length : adminStats?.userCounts?.[u.id]?.groups ?? 0;
 
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70">
@@ -294,8 +305,8 @@ export const AdminPage: React.FC = () => {
                           aria-label={`Vai trò của ${u.displayName}`}
                           value={u.role}
                           disabled={isSelf}
-                          onChange={(e) => {
-                            const res = adminUpdateUser({
+                          onChange={async (e) => {
+                            const res = await adminUpdateUser({
                               userId: u.id,
                               role: e.target.value as UserRole,
                             });
@@ -346,12 +357,13 @@ export const AdminPage: React.FC = () => {
                         {accCount} hồ sơ · {grpCount} nhóm
                       </td>
                       <td className="px-4 py-3 text-right">
+                        {!IS_DEMO_MODE && adminStats?.subscriptionGrantsEnabled && <button type="button" className="mr-2 h-8 px-3 rounded-lg border border-blue-200 text-xs text-blue-700" onClick={() => { setGrantUser(u.id); setGrantPlan(sub?.planId ?? plans.find(p => p.isActive)?.id ?? ''); setGrantExpiry(''); setGrantReason(''); }}>Gia hạn / cấp gói</button>}
                         <button
                           type="button"
                           disabled={isSelf}
-                          onClick={() => {
+                          onClick={async () => {
                             const nextStatus = u.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
-                            const res = adminUpdateUser({ userId: u.id, status: nextStatus });
+                            const res = await adminUpdateUser({ userId: u.id, status: nextStatus });
                             if (!res.ok) {
                               addToast('error', 'Thao tác bị từ chối', res.error);
                             } else {
@@ -379,6 +391,8 @@ export const AdminPage: React.FC = () => {
           </div>
         </section>
       )}
+
+      {grantUser && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 p-4" role="dialog" aria-modal="true" aria-label="Cấp gói đã phê duyệt"><form className="w-full max-w-lg rounded-xl bg-white p-5 space-y-4 text-xs" onSubmit={async e => { e.preventDefault(); const result = await apiAppService.grantSubscription({ userId: grantUser, planId: grantPlan, billingPeriod: 'MONTHLY', expiresAt: new Date(grantExpiry).toISOString(), reason: grantReason }); if (!result.ok) addToast('error', 'Không thể cấp gói', result.error); else { setGrantUser(null); addToast('success', 'Đã cập nhật gói'); } }}><h2 className="text-sm font-bold">Gia hạn / cấp gói theo chính sách được phép</h2><p>Giữ nguyên thời gian còn lại. Đổi gói giữa kỳ bị chặn khi chưa có chính sách.</p><label className="block">Gói<select required value={grantPlan} onChange={e => setGrantPlan(e.target.value)} className="block w-full border rounded-lg p-2">{plans.filter(p => p.isActive).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="block">Hết hạn (giờ địa phương)<input required type="datetime-local" value={grantExpiry} onChange={e => setGrantExpiry(e.target.value)} className="block w-full border rounded-lg p-2" /></label><label className="block">Lý do đã được phê duyệt<textarea required minLength={10} maxLength={2000} value={grantReason} onChange={e => setGrantReason(e.target.value)} className="block w-full border rounded-lg p-2" /></label><div className="flex justify-end gap-2"><button type="button" onClick={() => setGrantUser(null)}>Hủy</button><button className="rounded-lg bg-blue-600 px-4 py-2 text-white">Xác nhận cấp gói</button></div></form></div>}
 
       {/* TAB 3: PLANS CRUD */}
       {activeTab === 'plans' && (
@@ -455,7 +469,7 @@ export const AdminPage: React.FC = () => {
             <div>
               <h2 className="text-sm font-bold text-slate-900">Đơn thanh toán toàn hệ thống</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Chỉ Admin mới có quyền xác nhận đơn PENDING trong môi trường DEMO.
+                Chỉ Admin được đối soát đơn PENDING khi chính sách xác nhận thủ công đã được bật.
               </p>
             </div>
             <select
@@ -521,7 +535,7 @@ export const AdminPage: React.FC = () => {
                         {formatVietnamDateTime(ord.createdAt)}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {ord.status === 'PENDING' && IS_DEMO_MODE ? (
+                        {ord.status === 'PENDING' && (IS_DEMO_MODE || adminStats?.manualConfirmationEnabled) ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -531,7 +545,7 @@ export const AdminPage: React.FC = () => {
                             }}
                             className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                           >
-                            Xác nhận (DEMO)
+                            {IS_DEMO_MODE ? 'Xác nhận (DEMO)' : 'Xác nhận đối soát'}
                           </button>
                         ) : (
                           <span className="text-[11px] font-mono text-slate-400">
@@ -699,7 +713,7 @@ export const AdminPage: React.FC = () => {
           >
             <div className="px-5 py-4 bg-slate-50 border-b border-slate-100">
               <h3 className="text-sm font-bold text-slate-900">
-                Xác nhận thanh toán DEMO — {confirmingOrder.orderCode}
+                Xác nhận thanh toán {IS_DEMO_MODE ? 'DEMO' : 'đã đối soát'} — {confirmingOrder.orderCode}
               </h3>
             </div>
             <form onSubmit={handleConfirmOrderDemo} className="p-5 space-y-4 text-xs">
@@ -752,7 +766,7 @@ export const AdminPage: React.FC = () => {
                     hoặc cộng dồn thời gian còn lại cần được chốt trong Backend thật (xem{' '}
                     <code className="font-mono">docs/OPEN_QUESTIONS.md</code>).
                   </p>
-                  <label className="flex items-start gap-2 cursor-pointer pt-1">
+                  {IS_DEMO_MODE && <label className="flex items-start gap-2 cursor-pointer pt-1">
                     <input
                       type="checkbox"
                       checked={acknowledgePlanChange}
@@ -762,7 +776,7 @@ export const AdminPage: React.FC = () => {
                     <span className="font-semibold">
                       Tôi hiểu đây là xác nhận mô phỏng DEMO cho đơn đổi gói giữa kỳ
                     </span>
-                  </label>
+                  </label>}
                 </div>
               )}
 
@@ -774,9 +788,10 @@ export const AdminPage: React.FC = () => {
                   type="text"
                   value={providerRef}
                   onChange={(e) => setProviderRef(e.target.value)}
-                  placeholder="Ví dụ: DEMO-BANK-REF-001"
+                  required={!IS_DEMO_MODE} placeholder={IS_DEMO_MODE ? "DEMO-BANK-REF-001" : "Mã giao dịch đã đối soát"}
                   className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono"
                 />
+                {!IS_DEMO_MODE && <textarea required minLength={10} value={paymentEvidence} onChange={e => setPaymentEvidence(e.target.value)} placeholder="Mô tả bằng chứng đối soát đã kiểm tra (bắt buộc)" className="mt-2 w-full rounded-lg border border-slate-200 p-2" />}
               </div>
               <div className="flex items-center justify-end gap-2">
                 <button
@@ -790,7 +805,7 @@ export const AdminPage: React.FC = () => {
                   type="submit"
                   className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                 >
-                  Xác nhận đã thanh toán (DEMO)
+                  {IS_DEMO_MODE ? 'Xác nhận đã thanh toán (DEMO)' : 'Xác nhận đã đối soát'}
                 </button>
               </div>
             </form>

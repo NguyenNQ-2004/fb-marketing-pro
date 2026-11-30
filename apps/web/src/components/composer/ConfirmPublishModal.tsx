@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { IS_DEMO_MODE } from '../../config/demoConfig';
 import type {
   FacebookAccount,
   Post,
@@ -22,8 +23,18 @@ interface ConfirmPublishModalProps {
   executionMode: TaskExecutionMode;
   scheduledAtIso: string | null;
   initialPairs: PreviewPublishPair[];
+  postDelayMinutes?: number;
+  onPostDelayChange?: (minutes: number) => void;
+  antiSpamEnabled?: boolean;
+  onAntiSpamChange?: (enabled: boolean) => void;
+  autoStartExtension?: boolean;
+  onAutoStartExtensionChange?: (enabled: boolean) => void;
+  loopEnabled?: boolean;
+  onLoopEnabledChange?: (enabled: boolean) => void;
+  loopDelayMinutes?: number;
+  onLoopDelayChange?: (minutes: number) => void;
   onClose: () => void;
-  onConfirm: (pairs: PreviewPublishPair[]) => void;
+  onConfirm: (pairs: PreviewPublishPair[]) => Promise<boolean>;
 }
 
 export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
@@ -33,22 +44,42 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
   executionMode,
   scheduledAtIso,
   initialPairs,
+  postDelayMinutes = 2,
+  onPostDelayChange,
+  antiSpamEnabled = true,
+  onAntiSpamChange,
+  autoStartExtension = true,
+  onAutoStartExtensionChange,
+  loopEnabled = false,
+  onLoopEnabledChange,
+  loopDelayMinutes = 10,
+  onLoopDelayChange,
   onClose,
   onConfirm,
 }) => {
   const [pairs, setPairs] = useState<PreviewPublishPair[]>(initialPairs);
   const [submitting, setSubmitting] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     setPairs(initialPairs);
     setSubmitting(false);
+    setAttempted(false);
+    setSubmitError(false);
+    submittingRef.current = false;
+  }, [open, initialPairs]);
+
+  useEffect(() => {
+    if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !submitting) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, initialPairs, onClose, submitting]);
+  }, [open, onClose, submitting]);
 
   if (!open) return null;
 
@@ -56,10 +87,23 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
     setPairs((prev) => prev.filter((p) => p.pairKey !== pairKey));
   };
 
-  const handleConfirm = () => {
-    if (submitting || pairs.length === 0) return;
+  const handleConfirm = async () => {
+    if (submittingRef.current || pairs.length === 0) return;
+    submittingRef.current = true;
     setSubmitting(true);
-    onConfirm(pairs);
+    setAttempted(true);
+    setSubmitError(false);
+    try {
+      const created = await onConfirm(pairs);
+      if (!created) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    } catch {
+      setSubmitError(true);
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -80,7 +124,9 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
               Xác nhận tạo tác vụ đăng bài ({pairs.length} mục)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Kiểm tra danh sách cặp (Bài viết × Đích đăng) trước khi tạo tác vụ mô phỏng.
+              {IS_DEMO_MODE
+                ? 'Kiểm tra danh sách cặp (Bài viết × Đích đăng) trước khi tạo tác vụ mô phỏng.'
+                : 'Kiểm tra danh sách cặp (Bài viết × Đích đăng) trước khi tạo tác vụ đăng bài.'}
             </p>
           </div>
           <button
@@ -128,10 +174,103 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
             </span>
             <span>
               {executionMode === 'MANUAL_GROUP'
-                ? 'Đăng lên Nhóm Facebook không dùng auto-post ẩn. Mỗi mục sẽ tạo bản chụp nội dung (snapshot) và chờ bạn mở nhóm, đăng bài và xác nhận kết quả.'
-                : 'Chế độ DEMO: Tác vụ Fanpage sẽ được ghi nhận vào lịch sử mô phỏng (chưa gửi request tới Meta Graph API thực tế).'}
+                ? 'Đăng lên Nhóm Facebook không dùng auto-post ẩn. Mỗi mục sẽ tạo bản chụp nội dung (snapshot), thực thi tuần tự qua Extension (nếu bật) hoặc chờ bạn mở nhóm và xác nhận kết quả thực tế.'
+                : IS_DEMO_MODE
+                ? 'Chế độ DEMO: Tác vụ Fanpage sẽ được ghi nhận vào lịch sử mô phỏng (chưa gửi request tới Meta Graph API thực tế).'
+                : 'Tác vụ Fanpage sẽ được xếp hàng gửi qua Meta Graph API chính thức theo quyền đã cấp.'}
             </span>
           </div>
+
+          {!IS_DEMO_MODE && executionMode === 'MANUAL_GROUP' && !scheduledAtIso && (
+            <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 text-xs text-slate-800 space-y-2.5">
+              {onAntiSpamChange && (
+                <label className="flex items-start gap-2 cursor-pointer select-none pb-2 border-b border-blue-200/70">
+                  <input
+                    type="checkbox"
+                    checked={antiSpamEnabled}
+                    onChange={(e) => onAntiSpamChange(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <span className="font-semibold text-emerald-900">
+                      Chống spam tự động (Đảo nội dung, đảo mã/thứ tự ảnh &amp; giãn cách ngẫu nhiên)
+                    </span>
+                    <span className="block text-[11px] text-slate-600 mt-0.5">
+                      Tự biến thể câu {'{A|B}'}, xáo trộn thứ tự nhóm &amp; ảnh, đổi hash file ảnh trước khi đẩy lên Facebook.
+                    </span>
+                  </span>
+                </label>
+              )}
+              {onPostDelayChange && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="confirm-post-delay" className="font-semibold text-slate-800">
+                    Khoảng cách giữa các lần đăng (phút):
+                  </label>
+                  <input
+                    id="confirm-post-delay"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={postDelayMinutes}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      onPostDelayChange(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                    }}
+                    className="w-24 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-slate-900"
+                  />
+                </div>
+              )}
+              {onAutoStartExtensionChange && (
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoStartExtension}
+                    onChange={(e) => onAutoStartExtensionChange(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className="font-medium text-slate-800">
+                    Tự động chạy tuần tự đúng các nhóm đã chọn qua Extension ngay sau khi tạo
+                  </span>
+                </label>
+              )}
+              {autoStartExtension && onLoopEnabledChange && (
+                <div className="pt-2 border-t border-blue-200/70 space-y-2">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={loopEnabled}
+                      onChange={(e) => onLoopEnabledChange(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="font-semibold text-blue-900">
+                      Lặp lại liên tục sau khi hết lượt (tự quay lại từ đầu đến khi bấm Dừng)
+                    </span>
+                  </label>
+                  {loopEnabled && onLoopDelayChange && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                      <label htmlFor="confirm-loop-delay" className="text-slate-700 font-medium">
+                        Thời gian nghỉ trước khi quay lại vòng mới (phút):
+                      </label>
+                      <input
+                        id="confirm-loop-delay"
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={loopDelayMinutes}
+                        onChange={(e) => {
+                          const val = Number.parseInt(e.target.value, 10);
+                          onLoopDelayChange(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                        }}
+                        className="w-24 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {submitError && <p role="alert" className="text-xs text-rose-700">Không nhận được phản hồi khi tạo tác vụ. Kiểm tra Tổng quan trước khi thử lại.</p>}
 
           {/* Explicit Pairs List */}
           <div>
@@ -176,6 +315,7 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
                     </div>
                     <button
                       type="button"
+                      disabled={attempted}
                       onClick={() => removePair(pair.pairKey)}
                       aria-label={`Gỡ cặp ${pair.destinationName}`}
                       className="text-slate-400 hover:text-rose-600 p-1 rounded-md hover:bg-rose-50"
@@ -205,7 +345,7 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
             className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <span className="material-symbols-outlined text-[16px]">check_circle</span>
-            {submitting ? 'Đang tạo tác vụ...' : `Xác nhận tạo tác vụ (${pairs.length} mục)`}
+            {submitting ? 'Đang lưu tác vụ...' : `Xác nhận tạo tác vụ (${pairs.length} mục)`}
           </button>
         </div>
       </div>

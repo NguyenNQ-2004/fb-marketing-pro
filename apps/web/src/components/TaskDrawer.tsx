@@ -22,6 +22,7 @@ import {
 } from '../utils/taskStatus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MediaPreview } from './MediaPreview';
+import { startExtensionTaskQueue, stopExtensionTaskQueue } from '../services/extensionBridge';
 
 interface TaskDrawerProps {
   taskId: string | null;
@@ -31,6 +32,7 @@ interface TaskDrawerProps {
 export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
   const {
     tasks,
+    currentUser,
     accounts,
     rescheduleTask,
     triggerDueScheduledTaskDemo,
@@ -85,14 +87,14 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
     setRescheduleOpen(true);
   };
 
-  const handleSubmitReschedule = (e: React.FormEvent) => {
+  const handleSubmitReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextIso = vietnamDatetimeLocalToIso(rescheduleLocal);
     if (!nextIso) {
       addToast('error', 'Thời gian lịch mới không hợp lệ.');
       return;
     }
-    const res = rescheduleTask({ taskId: task.id, scheduledAt: nextIso });
+    const res = await rescheduleTask({ taskId: task.id, scheduledAt: nextIso });
     if (!res.ok) {
       addToast('error', 'Không thể đổi lịch tác vụ', res.error);
       return;
@@ -108,10 +110,10 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
     setErrorMessage(item.errorMessage ?? '');
   };
 
-  const handleSubmitItemConfirmation = (e: React.FormEvent) => {
+  const handleSubmitItemConfirmation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmingItem) return;
-    const res = confirmTaskItem({
+    const res = await confirmTaskItem({
       taskId: task.id,
       itemId: confirmingItem.id,
       status: itemOutcome,
@@ -242,9 +244,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                 schedule
               </span>
               <span>
-                Tác vụ này đã quá thời điểm hẹn giờ nhưng chưa được backend scheduler kích hoạt (chế độ
-                DEMO không có cron server chạy nền). Bạn có thể đổi lịch mới hoặc kích hoạt mô phỏng bên
-                dưới.
+                {IS_DEMO_MODE ? 'Tác vụ đã quá giờ hẹn. DEMO không có scheduler chạy nền; bạn có thể đổi lịch hoặc kích hoạt mô phỏng bên dưới.' : 'Tác vụ đã quá giờ hẹn và đang chờ worker xử lý. Kiểm tra kết nối worker hoặc đổi lịch nếu cần.'}
               </span>
             </div>
           )}
@@ -264,8 +264,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {IS_DEMO_MODE && task.status === 'SCHEDULED' && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = triggerDueScheduledTaskDemo(task.id);
+                onClick={async () => {
+                  const res = await triggerDueScheduledTaskDemo(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể kích hoạt lịch (DEMO)', res.error);
                     return;
@@ -285,8 +285,11 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {canPauseTask(task) && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = pauseTask(task.id);
+                onClick={async () => {
+                  if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+                    await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+                  }
+                  const res = await pauseTask(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể tạm dừng', res.error);
                     return;
@@ -299,13 +302,45 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                 Tạm dừng
               </button>
             )}
+            {!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP' &&
+              task.items.some((item) => ['PENDING', 'WAITING_CONFIRMATION', 'PROCESSING'].includes(item.status)) &&
+              ['RUNNING', 'WAITING_CONFIRMATION', 'QUEUED', 'NEEDS_REVIEW', 'PARTIAL_FAILED'].includes(task.status) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await stopExtensionTaskQueue(currentUser.id);
+                    addToast('info', 'Đã dừng đăng tự động', 'Các nhóm tiếp theo sẽ không tự chạy. Nếu đã bấm Đăng trên Facebook, hãy kiểm tra kết quả.');
+                  } catch (error) {
+                    addToast('error', 'Không thể dừng extension', (error as Error).message);
+                  }
+                }}
+                className="h-9 px-3.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[16px]">stop_circle</span>
+                Dừng đăng tự động
+              </button>
+            )}
             {canResumeTask(task) && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = resumeTask(task.id);
+                onClick={async () => {
+                  const res = await resumeTask(task.id);
                   if (!res.ok) {
                     addToast('error', 'Không thể tiếp tục tác vụ', res.error);
+                    return;
+                  }
+                  if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP' && !task.scheduledAt) {
+                    try {
+                      await startExtensionTaskQueue(currentUser.id, task.id);
+                      addToast('success', 'Đã tiếp tục tác vụ', 'Extension đang chạy tiếp các mục còn lại.');
+                    } catch (error) {
+                      addToast(
+                        'warning',
+                        'Đã mở lại tác vụ nhưng extension chưa chạy',
+                        `${(error as Error).message} Mở popup extension khi sẵn sàng.`
+                      );
+                    }
                     return;
                   }
                   addToast('success', 'Đã tiếp tục tác vụ');
@@ -319,8 +354,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
             {progress.failed > 0 && task.status !== 'PAUSED' && task.status !== 'CANCELLED' && (
               <button
                 type="button"
-                onClick={() => {
-                  const res = retryFailedItems(task.id);
+                onClick={async () => {
+                  const res = await retryFailedItems(task.id);
                   if (res.ok) {
                     addToast(
                       'success',
@@ -447,8 +482,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                       {canRetryItem(task, item) && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const res = retryTaskItem(task.id, item.id);
+                          onClick={async () => {
+                            const res = await retryTaskItem(task.id, item.id);
                             if (res.ok) {
                               addToast('success', 'Đã đưa mục vào thử lại', item.destinationNameSnapshot);
                             } else {
@@ -516,7 +551,13 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
                   )}
 
                   {item.errorMessage && (
-                    <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                    <div
+                      className={`text-xs rounded-lg px-3 py-2 border ${
+                        item.status === 'NEEDS_REVIEW'
+                          ? 'text-purple-800 bg-purple-50 border-purple-200'
+                          : 'text-rose-700 bg-rose-50 border-rose-200'
+                      }`}
+                    >
                       <span className="font-bold">
                         {item.errorCode ? `[${item.errorCode}] ` : ''}
                       </span>
@@ -641,8 +682,11 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({ taskId, onClose }) => {
         description="Các mục chưa xử lý sẽ chuyển sang Đã hủy; mục đang xử lý dở sẽ chuyển sang Cần kiểm tra; các mục đã thành công hoặc thất bại trước đó sẽ được giữ nguyên lịch sử."
         confirmLabel="Xác nhận hủy tác vụ"
         onCancel={() => setConfirmCancelOpen(false)}
-        onConfirm={() => {
-          const res = cancelTask(task.id);
+        onConfirm={async () => {
+          if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
+            await stopExtensionTaskQueue(currentUser.id).catch(() => {});
+          }
+          const res = await cancelTask(task.id);
           setConfirmCancelOpen(false);
           if (!res.ok) {
             addToast('error', 'Không thể hủy tác vụ', res.error);
