@@ -31,9 +31,20 @@ export async function record(tx:Prisma.TransactionClient,userId:string,action:st
 export async function lockUser(tx:Prisma.TransactionClient,userId:string){await tx.$queryRaw`SELECT id FROM users WHERE id=${userId}::uuid FOR UPDATE`;const user=await tx.user.findUnique({where:{id:userId}});if(!user||user.status!=='ACTIVE')throw fail('UNAUTHENTICATED','Account is unavailable.',401);}
 export async function assertAdmin(tx:Prisma.TransactionClient,userId:string){const rows=await tx.$queryRaw<{role:string;status:string}[]>`SELECT role, status FROM users WHERE id=${userId}::uuid FOR SHARE`;if(rows[0]?.role!=='ADMIN'||rows[0]?.status!=='ACTIVE')throw fail('FORBIDDEN','Active administrator access is required.',403);}
 export async function activePlan(tx:Prisma.TransactionClient,userId:string){if(isFreeAccess()){const user=await tx.user.findUnique({where:{id:userId},select:{status:true}});if(user?.status!=='ACTIVE')throw fail('UNAUTHENTICATED','Account is unavailable.',401);return {plan:FREE_ACCESS_LIMITS};}const now=new Date();const sub=await tx.subscription.findFirst({where:{userId,status:'ACTIVE',startsAt:{lte:now},expiresAt:{gt:now}},include:{plan:true}});if(!sub)throw fail('SUBSCRIPTION_INACTIVE','Renew your subscription before creating or executing paid work.',403);return sub;}
+function chunkList<T>(items:T[],size:number){const out:T[][]=[];for(let i=0;i<items.length;i+=size)out.push(items.slice(i,i+size));return out;}
+async function cleanupTasksInTx(tx:Prisma.TransactionClient,userId:string,taskIds:string[]){
+  for(const taskBatch of chunkList(taskIds,25)){
+    const items=await tx.publishingTaskItem.findMany({where:{userId,taskId:{in:taskBatch}},select:{id:true}});
+    for(const itemBatch of chunkList(items.map(i=>i.id),200)){
+      await tx.taskItemMedia.deleteMany({where:{userId,taskItemId:{in:itemBatch}}});
+    }
+    if(items.length)await tx.publishingTaskItem.deleteMany({where:{userId,taskId:{in:taskBatch}}});
+    await tx.publishingTask.deleteMany({where:{userId,id:{in:taskBatch}}});
+  }
+}
 export class CoreService {
   constructor(readonly db:PrismaClient){}
-  transaction<T>(userId:string,fn:(tx:Prisma.TransactionClient)=>Promise<T>){return this.db.$transaction(async tx=>{await lockUser(tx,userId);return fn(tx);},{timeout:15000});}
+  transaction<T>(userId:string,fn:(tx:Prisma.TransactionClient)=>Promise<T>,timeout=15000){return this.db.$transaction(async tx=>{await lockUser(tx,userId);return fn(tx);},{timeout});}
   async groups(userId:string,input:any){const groupUrl=normalizeFacebookGroupUrl(input.groupUrl);if(!groupUrl)throw fail('INVALID_GROUP_URL','Invalid Facebook group URL.',422);return this.transaction(userId,async tx=>{const sub=await activePlan(tx,userId);const cur=input.id?await tx.facebookGroup.findFirst({where:{id:input.id,userId,archivedAt:null}}):null;if(input.id&&!cur)throw fail('NOT_FOUND','Group not found.',404);const accountId:string|null=input.facebookAccountId!==undefined?(input.facebookAccountId??null):(cur?.facebookAccountId??null);if(accountId){const acc=await tx.facebookAccount.findFirst({where:{id:accountId,userId,status:{not:'DISCONNECTED'}}});if(!acc)throw fail('ACCOUNT_UNAVAILABLE','Selected Facebook profile is unavailable.',403);}const uid=input.groupUid?.trim()||(groupUrl.match(/\/groups\/(\d+)$/)?.[1]??null);const dup=await tx.facebookGroup.findFirst({where:{userId,facebookAccountId:accountId,...(input.id?{id:{not:input.id}}:{}),OR:[{groupUrl:{equals:groupUrl,mode:'insensitive'}},...(uid?[{groupUid:uid}]:[])]}});if(dup&&dup.archivedAt===null)throw fail('DUPLICATE','This group already exists for this profile.');const resolvedAvatar=input.avatarUrl!==undefined?(input.avatarUrl??null):(cur?.avatarUrl??dup?.avatarUrl??null);const data={facebookAccountId:accountId,groupName:input.groupName.trim(),groupUrl,groupUid:uid,avatarUrl:resolvedAvatar,memberCount:input.memberCount??null,requiresApproval:input.requiresApproval??null,notes:input.notes??null};if(input.id)return tx.facebookGroup.update({where:{id:input.id},data});if(await tx.facebookGroup.count({where:{userId,archivedAt:null}})>=sub.plan.maxSavedGroups)throw fail('QUOTA_EXCEEDED','Saved group quota reached.');if(dup)return tx.facebookGroup.update({where:{id:dup.id},data:{...data,archivedAt:null}});return tx.facebookGroup.create({data:{...data,userId}});});}
   async collection(userId:string,input:{id?:string;name?:string;groupIds?:string[]}){return this.transaction(userId,async tx=>{if(input.id&&!await tx.groupCollection.findFirst({where:{id:input.id,userId}}))throw fail('NOT_FOUND','Collection not found.',404);const result=input.id?await tx.groupCollection.update({where:{id:input.id},data:{...(input.name?{name:input.name}:{})}}):await tx.groupCollection.create({data:{userId,name:input.name!}});if(input.groupIds){const ids=[...new Set(input.groupIds)];if(await tx.facebookGroup.count({where:{id:{in:ids},userId,archivedAt:null}})!==ids.length)throw fail('NOT_FOUND','A group does not belong to this user.',404);await tx.groupCollectionItem.deleteMany({where:{collectionId:result.id,userId}});await tx.groupCollectionItem.createMany({data:ids.map(groupId=>({userId,collectionId:result.id,groupId}))});}return result;});}
   async savePost(userId:string,input:any,slot?:number){return this.transaction(userId,async tx=>{const media=input.media??[];const ids=media.map((m:any)=>m.id);if(new Set(ids).size!==ids.length||ids.length>10||await tx.mediaFile.count({where:{id:{in:ids},userId,status:'READY'}})!==ids.length)throw fail('INVALID_MEDIA','Only your READY media may be attached.',422);const data={content:input.content??'',linkUrl:input.linkUrl||null};let post;if(slot!==undefined){post=await tx.post.upsert({where:{userId_slotNumber:{userId,slotNumber:slot}},create:{...data,userId,slotNumber:slot,status:'DRAFT'},update:data});}else{if(!input.savedName?.trim()||!validatePostForPublish({...input,media:media.map((m:any)=>({...m,status:'READY'}))}).valid)throw fail('INVALID_POST','A named template requires publishable content.',422);post=await tx.post.create({data:{...data,userId,status:'SAVED',savedName:input.savedName}});}await tx.postMedia.deleteMany({where:{postId:post.id,userId}});await tx.postMedia.createMany({data:ids.map((mediaId:string,sortOrder:number)=>({postId:post.id,userId,mediaId,sortOrder}))});return postDTO(await tx.post.findUniqueOrThrow({where:{id:post.id},include:{media:{include:{media:true},orderBy:{sortOrder:'asc'}}}}));});}
@@ -82,45 +93,76 @@ export class CoreService {
     await tx.publishingTask.update({where:{id},data:{status,...(action==='cancel'?{finishedAt:new Date()}:{} )}});await record(tx,userId,`TASK_${action.toUpperCase()}`,'publishing_tasks',id);return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id},include:taskInclude}));
   });}
   async deleteTasks(userId:string,ids:string[]){const unique=[...new Set(ids)];if(!unique.length)return {deletedIds:[] as string[]};return this.transaction(userId,async tx=>{
-    const tasks=await tx.publishingTask.findMany({where:{id:{in:unique},userId},include:{items:{select:{id:true,status:true}}}});
+    const tasks=await tx.publishingTask.findMany({where:{id:{in:unique},userId},select:{id:true,status:true}});
     if(!tasks.length)throw fail('NOT_FOUND','Không tìm thấy tác vụ cần xóa.',404);
-    const blocked=tasks.find(t=>t.status==='RUNNING'||t.items.some(i=>i.status==='PROCESSING'));
-    if(blocked)throw fail('TASK_RUNNING','Hãy tạm dừng hoặc hủy tác vụ đang chạy trước khi xóa.');
     const deletableIds=tasks.map(t=>t.id);
-    const itemIds=tasks.flatMap(t=>t.items.map(i=>i.id));
-    if(itemIds.length){
-      await tx.taskItemMedia.deleteMany({where:{userId,taskItemId:{in:itemIds}}});
-      await tx.publishingTaskItem.deleteMany({where:{userId,taskId:{in:deletableIds}}});
-    }
-    await tx.publishingTask.deleteMany({where:{userId,id:{in:deletableIds}}});
-    for(const deletedId of deletableIds)await record(tx,userId,'TASK_DELETED','publishing_tasks',deletedId);
+    const processingItem=await tx.publishingTaskItem.findFirst({where:{userId,taskId:{in:deletableIds},status:'PROCESSING'},select:{id:true}});
+    if(tasks.some(t=>t.status==='RUNNING')||processingItem)throw fail('TASK_RUNNING','Hãy tạm dừng hoặc hủy tác vụ đang chạy trước khi xóa.');
+    await tx.$executeRaw`SELECT set_config('app.allow_task_cleanup', 'true', true)`;
+    await cleanupTasksInTx(tx,userId,deletableIds);
+    await tx.auditLog.createMany({data:deletableIds.map(entityId=>({actorUserId:userId,action:'TASK_DELETED',entityType:'publishing_tasks',entityId,metadata:{}}))});
     return {deletedIds:deletableIds};
-  });}
+  },30000);}
   async deleteAccount(userId:string,accountId:string){return this.transaction(userId,async tx=>{
     const acc=await tx.facebookAccount.findFirst({where:{id:accountId,userId}});
     if(!acc)throw fail('NOT_FOUND','Không tìm thấy hồ sơ Facebook cần xóa.',404);
-    const activeTask=await tx.publishingTask.findFirst({where:{userId,facebookAccountId:accountId,OR:[{status:{in:['RUNNING','QUEUED','WAITING_CONFIRMATION','SCHEDULED']}},{items:{some:{status:'PROCESSING'}}}]}});
-    if(activeTask)throw fail('ACCOUNT_IN_USE','Hồ sơ đang có tác vụ chạy hoặc chờ lịch. Hãy hủy hoặc xóa các tác vụ đó trước khi xóa hồ sơ.');
-    await tx.publishingTask.updateMany({where:{userId,facebookAccountId:accountId},data:{facebookAccountId:null}});
+    const activeTask=await tx.publishingTask.findFirst({where:{userId,OR:[
+      {facebookAccountId:accountId,status:{in:['RUNNING','QUEUED','WAITING_CONFIRMATION','SCHEDULED']}},
+      {facebookAccountId:accountId,targetType:'PAGE',status:'PAUSED'},
+      {facebookAccountId:accountId,items:{some:{status:'PROCESSING'}}},
+      {status:{in:['RUNNING','QUEUED','WAITING_CONFIRMATION','SCHEDULED']},items:{some:{OR:[{group:{facebookAccountId:accountId}},{page:{facebookAccountId:accountId}}]}}},
+    ]},select:{id:true}});
+    if(activeTask)throw fail('ACCOUNT_IN_USE','Hồ sơ đang có tác vụ chạy, tạm dừng hoặc chờ lịch. Hãy hủy hoặc xóa các tác vụ đó trước khi xóa hồ sơ.');
     const [accGroups,accPages]=await Promise.all([
-      tx.facebookGroup.findMany({where:{userId,facebookAccountId:accountId},select:{id:true}}),
+      tx.facebookGroup.findMany({where:{userId,facebookAccountId:accountId},select:{id:true,groupUrl:true,groupUid:true}}),
       tx.facebookPage.findMany({where:{userId,facebookAccountId:accountId},select:{id:true}}),
     ]);
     const groupIds=accGroups.map(g=>g.id);
     const pageIds=accPages.map(p=>p.id);
+    const inactivePageTasks=await tx.publishingTask.findMany({where:{userId,OR:[
+      {facebookAccountId:accountId,targetType:'PAGE'},
+      ...(pageIds.length?[{items:{some:{pageId:{in:pageIds}}}}]:[]),
+    ]},select:{id:true}});
+    await tx.$executeRaw`SELECT set_config('app.allow_task_cleanup', 'true', true)`;
+    if(inactivePageTasks.length){
+      const pageTaskIds=inactivePageTasks.map(t=>t.id);
+      await cleanupTasksInTx(tx,userId,pageTaskIds);
+      await tx.auditLog.createMany({data:pageTaskIds.map(entityId=>({actorUserId:userId,action:'TASK_DELETED',entityType:'publishing_tasks',entityId,metadata:{}}))});
+    }
+    await tx.publishingTask.updateMany({where:{userId,facebookAccountId:accountId,targetType:'GROUP'},data:{facebookAccountId:null}});
     if(groupIds.length){
-      await tx.publishingTaskItem.updateMany({where:{userId,groupId:{in:groupIds}},data:{groupId:null}});
-      await tx.groupCollectionItem.deleteMany({where:{userId,groupId:{in:groupIds}}});
-      await tx.facebookGroup.deleteMany({where:{userId,id:{in:groupIds}}});
+      for(const batch of chunkList(groupIds,200))await tx.groupCollectionItem.deleteMany({where:{userId,groupId:{in:batch}}});
+      const referencedSet=new Set<string>();
+      for(const batch of chunkList(groupIds,200)){
+        const refs=await tx.publishingTaskItem.findMany({where:{userId,groupId:{in:batch}},select:{groupId:true},distinct:['groupId']});
+        for(const r of refs)if(r.groupId)referencedSet.add(r.groupId);
+      }
+      const unreferenced=groupIds.filter(id=>!referencedSet.has(id));
+      for(const batch of chunkList(unreferenced,200))await tx.facebookGroup.deleteMany({where:{userId,id:{in:batch}}});
+      if(referencedSet.size){
+        const unassigned=await tx.facebookGroup.findMany({where:{userId,facebookAccountId:null},select:{id:true,groupUrl:true,groupUid:true}});
+        const byUrl=new Map(unassigned.map(g=>[g.groupUrl.toLowerCase(),g.id]));
+        const byUid=new Map(unassigned.filter(g=>g.groupUid).map(g=>[g.groupUid!,g.id]));
+        const now=new Date();
+        for(const grp of accGroups){
+          if(!referencedSet.has(grp.id))continue;
+          const existingId=byUrl.get(grp.groupUrl.toLowerCase())??(grp.groupUid?byUid.get(grp.groupUid):undefined);
+          if(existingId){
+            await tx.publishingTaskItem.updateMany({where:{userId,groupId:grp.id},data:{groupId:existingId}});
+            await tx.facebookGroup.delete({where:{id:grp.id}});
+          }else{
+            await tx.facebookGroup.update({where:{id:grp.id},data:{facebookAccountId:null,archivedAt:now}});
+            byUrl.set(grp.groupUrl.toLowerCase(),grp.id);
+            if(grp.groupUid)byUid.set(grp.groupUid,grp.id);
+          }
+        }
+      }
     }
-    if(pageIds.length){
-      await tx.publishingTaskItem.updateMany({where:{userId,pageId:{in:pageIds}},data:{pageId:null}});
-      await tx.facebookPage.deleteMany({where:{userId,id:{in:pageIds}}});
-    }
+    for(const batch of chunkList(pageIds,200))await tx.facebookPage.deleteMany({where:{userId,id:{in:batch}}});
     await tx.facebookAccount.delete({where:{id:accountId}});
     await record(tx,userId,'ACCOUNT_DELETED','facebook_accounts',accountId);
     return {deleted:true,id:accountId};
-  });}
+  },30000);}
   async itemAction(userId:string,id:string,action:'confirm'|'retry',input:any){return this.transaction(userId,async tx=>{
     const item=await tx.publishingTaskItem.findFirst({where:{id,userId}});if(!item)throw fail('NOT_FOUND','Item not found.',404);await tx.$queryRaw`SELECT id FROM publishing_tasks WHERE id=${item.taskId}::uuid FOR UPDATE`;const task=await tx.publishingTask.findUniqueOrThrow({where:{id:item.taskId},include:taskInclude});const current=task.items.find(i=>i.id===id)!;
     if(action==='confirm'){const check=validateUserConfirmItem(taskDTO(task),json(current));if(!check.allowed)throw fail('INVALID_TRANSITION',check.error??'Confirmation rejected.');await tx.publishingTaskItem.update({where:{id},data:{status:input.status,leaseOwner:null,leaseExpiresAt:null,leaseHeartbeatAt:null,confirmationType:'USER',resultPostUrl:input.resultPostUrl??null,errorCode:input.status==='FAILED'?'USER_REPORTED_FAILURE':input.status==='NEEDS_REVIEW'?'MANUAL_REVIEW_REQUIRED':null,errorMessage:input.errorMessage??null,finishedAt:new Date(),attemptCount:Math.max(1,current.attemptCount)}});}
