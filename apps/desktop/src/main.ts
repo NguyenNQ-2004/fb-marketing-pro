@@ -53,8 +53,16 @@ async function createWindow() {
   }
 }
 
+function resolveDesktopDataDir(): string {
+  if (process.env.FB_POST_PRO_DATA_DIR) return process.env.FB_POST_PRO_DATA_DIR;
+  if (process.platform === 'win32' && existsSync('D:\\')) {
+    return 'D:\\FB-POST-PRO\\Data';
+  }
+  return app.getPath('userData');
+}
+
 app.whenReady().then(async () => {
-  store = new DesktopStore(app.getPath('userData'));
+  store = new DesktopStore(resolveDesktopDataDir());
   runner = new DesktopBrowserRunner(store, (event) => sendToRenderer(event));
   const updater = createDesktopUpdater((updateState) =>
     sendToRenderer({ type: 'update-state', updateState })
