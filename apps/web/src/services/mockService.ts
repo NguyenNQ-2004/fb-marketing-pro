@@ -1,10 +1,12 @@
 import { resolveSpintax, shuffleArray } from '@fb-marketing-pro/shared';
 import {
   DEMO_SCHEMA_VERSION,
+  IS_DESKTOP_APP,
   LEGACY_STORAGE_KEYS,
   STORAGE_DB_KEY,
   STORAGE_SESSION_KEY,
 } from '../config/demoConfig';
+import { getDesktopBridge } from './desktopBridge';
 import { createSeedDemoDatabase, type DemoDatabase } from '../data/mockData';
 import type {
   AdminConfirmPaymentRequest,
@@ -99,6 +101,9 @@ export interface ReactiveStoreSnapshot {
   db: DemoDatabase;
   currentUserId: string | null;
   schemaMigrationNotice: string | null;
+  freeAccess?: boolean;
+  workspaceLoaded?: boolean;
+  loading?: boolean;
 }
 
 function safeStorageGet(key: string): string | null {
@@ -214,13 +219,21 @@ export class MockAppService
   private snapshot: ReactiveStoreSnapshot;
   private listeners = new Set<() => void>();
   private useStorage: boolean;
+  private desktopMode: boolean;
+  private desktopLoaded = false;
+  private desktopUnsub: (() => void) | null = null;
   private sessionPasswords: Record<string, string> = { ...DEMO_PASSWORDS };
   private resetTokens: Map<string, { email: string; expiresAt: number }> = new Map();
 
-  constructor(initialDb?: DemoDatabase, options?: { useStorage?: boolean }) {
-    this.useStorage = options?.useStorage ?? !initialDb;
+  constructor(initialDb?: DemoDatabase, options?: { useStorage?: boolean; desktopMode?: boolean }) {
+    this.desktopMode = Boolean(options?.desktopMode);
+    this.useStorage = this.desktopMode ? false : (options?.useStorage ?? !initialDb);
 
-    if (initialDb) {
+    if (this.desktopMode) {
+      this.db = this.createEmptyDesktopDatabase();
+      this.currentUserId = 'local-owner';
+      this.desktopLoaded = false;
+    } else if (initialDb) {
       this.db = initialDb;
     } else if (this.useStorage) {
       const { db, migrationNotice } = this.loadOrMigrateFromStorage();
@@ -242,7 +255,120 @@ export class MockAppService
       db: this.db,
       currentUserId: this.currentUserId,
       schemaMigrationNotice: this.schemaMigrationNotice,
+      ...(this.desktopMode ? { freeAccess: true, workspaceLoaded: this.desktopLoaded, loading: !this.desktopLoaded } : {}),
     };
+  }
+
+  private createEmptyDesktopDatabase(): DemoDatabase {
+    const ts = nowIso();
+    const localUserId = 'local-owner';
+    const internalPlan: Plan = {
+      id: 'plan-internal',
+      code: 'INTERNAL',
+      name: 'Nội bộ Desktop',
+      monthlyPriceVnd: 0,
+      yearlyPriceVnd: 0,
+      maxFacebookAccounts: 100,
+      maxSavedGroups: 5000,
+      maxScheduledTasks: 500,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const sub: Subscription = {
+      id: 'sub-internal',
+      userId: localUserId,
+      planId: internalPlan.id,
+      billingPeriod: 'YEARLY',
+      startsAt: ts,
+      expiresAt: addDaysIso(36500, new Date()),
+      status: 'ACTIVE',
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const defaultAccount: FacebookAccount = {
+      id: 'acc-local-1',
+      userId: localUserId,
+      facebookUid: null,
+      displayName: 'Hồ sơ Facebook #1',
+      avatarUrl: null,
+      connectionType: 'MANUAL_PROFILE',
+      status: 'UNVERIFIED',
+      lastConnectedAt: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    return {
+      users: [
+        {
+          id: localUserId,
+          email: 'noibo@fbpostpro.local',
+          displayName: 'Nội bộ Desktop',
+          avatarUrl: null,
+          role: 'CUSTOMER',
+          status: 'ACTIVE',
+          emailVerifiedAt: ts,
+          lastLoginAt: ts,
+          createdAt: ts,
+          updatedAt: ts,
+        },
+      ],
+      plans: [internalPlan],
+      subscriptions: [sub],
+      accounts: [defaultAccount],
+      pages: [],
+      groups: [],
+      collections: [],
+      collectionItems: [],
+      posts: ensureTenDraftSlotsPosts([], localUserId),
+      tasks: [],
+      devices: [],
+      orders: [],
+      auditLogs: [],
+    };
+  }
+
+  public async initializeDesktop(): Promise<void> {
+    if (!this.desktopMode) return;
+    const bridge = getDesktopBridge();
+    if (!bridge) {
+      this.desktopLoaded = true;
+      this.commit(this.db, 'local-owner', null, true);
+      return;
+    }
+    try {
+      const saved = await bridge.loadWorkspace();
+      if (saved && Array.isArray(saved.groups) && Array.isArray(saved.posts) && Array.isArray(saved.tasks)) {
+        const base = this.createEmptyDesktopDatabase();
+        this.db = {
+          ...base,
+          ...saved,
+          users: base.users,
+          plans: base.plans,
+          subscriptions: base.subscriptions,
+          posts: ensureTenDraftSlotsPosts(saved.posts, 'local-owner'),
+        };
+      } else {
+        this.db = this.createEmptyDesktopDatabase();
+        await bridge.saveWorkspace(this.db);
+      }
+    } catch {
+      this.db = this.createEmptyDesktopDatabase();
+    }
+    this.desktopLoaded = true;
+    this.commit(this.db, 'local-owner', null, false);
+    if (!this.desktopUnsub) {
+      this.desktopUnsub = bridge.onEvent((evt) => {
+        if (evt.type === 'workspace-sync') {
+          this.db = {
+            ...this.db,
+            ...(Array.isArray(evt.tasks) ? { tasks: evt.tasks } : {}),
+            ...(Array.isArray(evt.accounts) ? { accounts: evt.accounts } : {}),
+          };
+          this.commit(this.db, 'local-owner', this.schemaMigrationNotice, false);
+        }
+      });
+    }
   }
 
   private loadOrMigrateFromStorage(): { db: DemoDatabase; migrationNotice: string | null } {
@@ -316,7 +442,8 @@ export class MockAppService
   private commit(
     nextDb: DemoDatabase,
     nextUserId: string | null = this.currentUserId,
-    nextNotice: string | null = this.schemaMigrationNotice
+    nextNotice: string | null = this.schemaMigrationNotice,
+    persistToDisk = true
   ): void {
     this.db = nextDb;
     this.currentUserId = nextUserId;
@@ -325,8 +452,13 @@ export class MockAppService
       db: this.db,
       currentUserId: this.currentUserId,
       schemaMigrationNotice: this.schemaMigrationNotice,
+      ...(this.desktopMode ? { freeAccess: true, workspaceLoaded: this.desktopLoaded, loading: !this.desktopLoaded } : {}),
     };
-    this.writeStorageEnvelope(this.db, this.currentUserId);
+    if (this.desktopMode) {
+      if (persistToDisk) void getDesktopBridge()?.saveWorkspace(this.db).catch(() => {});
+    } else {
+      this.writeStorageEnvelope(this.db, this.currentUserId);
+    }
     this.listeners.forEach((listener) => listener());
   }
 
@@ -378,6 +510,9 @@ export class MockAppService
     for (const mediaId of candidateIds) {
       if (!this.isMediaReferenced(mediaId)) {
         void demoMediaStorage.deleteMediaBlob(mediaId);
+        if (this.desktopMode) {
+          void getDesktopBridge()?.deleteMediaFile(mediaId).catch(() => {});
+        }
       }
     }
   }
@@ -2092,4 +2227,10 @@ export class MockAppService
   }
 }
 
-export const mockAppService = new MockAppService();
+export const mockAppService = new MockAppService(
+  undefined,
+  IS_DESKTOP_APP ? { desktopMode: true } : undefined
+);
+if (IS_DESKTOP_APP) {
+  void mockAppService.initializeDesktop();
+}

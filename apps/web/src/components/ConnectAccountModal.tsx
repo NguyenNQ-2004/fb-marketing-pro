@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { IS_DEMO_MODE } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DESKTOP_APP } from '../config/demoConfig';
 import { useApp } from '../state/AppContext';
 import { readProfileFromBrowser, type BrowserFacebookProfile } from '../services/extensionBridge';
 
@@ -10,7 +10,9 @@ interface ConnectAccountModalProps {
 
 export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, onClose }) => {
   const { currentUser, accounts, createManualProfile, simulateDemoOAuthConnect, addToast } = useApp();
-  const [tab, setTab] = useState<'browser' | 'oauth' | 'manual'>(IS_DEMO_MODE ? 'oauth' : 'browser');
+  const [tab, setTab] = useState<'browser' | 'oauth' | 'manual'>(
+    IS_DESKTOP_APP ? 'manual' : IS_DEMO_MODE ? 'oauth' : 'browser'
+  );
   const [browserProfile, setBrowserProfile] = useState<BrowserFacebookProfile | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyMessage, setBusyMessage] = useState('');
@@ -22,7 +24,7 @@ export const ConnectAccountModal: React.FC<ConnectAccountModalProps> = ({ open, 
     if (!open) return;
     setError(null);
     setBrowserProfile(null);
-    setTab(IS_DEMO_MODE ? 'oauth' : 'browser');
+    setTab(IS_DESKTOP_APP ? 'manual' : IS_DEMO_MODE ? 'oauth' : 'browser');
     setDisplayName(''); setBusyMessage('');
     setFacebookUid('');
   }, [open]);

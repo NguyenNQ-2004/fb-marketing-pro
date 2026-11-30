@@ -13,7 +13,8 @@
     "apps/api",
     "packages/shared",
     "apps/worker",
-    "apps/extension"
+    "apps/extension",
+    "apps/desktop"
   ],
   "scripts": {
     "dev:web": "bun run --cwd apps/web dev",
@@ -41,6 +42,8 @@
     "dev:extension": "bun run --cwd apps/extension dev",
     "build:worker": "bun run --cwd apps/worker build",
     "build:extension": "bun run --cwd apps/extension build",
+    "build:desktop": "bun run --cwd apps/desktop build",
+    "dist:desktop": "bun run --cwd apps/desktop dist:win",
     "build": "bun run build:api && bun run build:worker && bun run build:web && bun run build:extension",
     "test:all": "bun run test:web && bun run db:test && bun run test:api",
     "admin:bootstrap": "node --import ./apps/api/node_modules/tsx/dist/loader.mjs scripts/bootstrap-admin.ts",

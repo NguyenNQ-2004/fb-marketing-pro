@@ -28,7 +28,8 @@ import {
 } from '../services/extensionBridge';
 import { demoMediaStorage, localMediaStorage } from '../services/mediaStorage';
 import { apiClient } from '../services/apiClient';
-import { IS_DEMO_MODE } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DESKTOP_APP } from '../config/demoConfig';
+import { getDesktopBridge } from '../services/desktopBridge';
 import { useApp } from '../state/AppContext';
 import { useAuthModal } from '../state/AuthModalContext';
 import type {
@@ -409,11 +410,20 @@ export const PostComposerPage: React.FC = () => {
     };
     window.addEventListener('message', onMessage);
     document.addEventListener('visibilitychange', onVisibility);
+    const desktop = IS_DESKTOP_APP ? getDesktopBridge() : null;
+    const unsubDesktop = desktop
+      ? desktop.onEvent((evt) => {
+          if (evt.type === 'runner-sync' && evt.runnerStatus) {
+            setSyncStatus(evt.runnerStatus);
+          }
+        })
+      : null;
     return () => {
       cancelled = true;
       window.clearInterval(poll);
       window.removeEventListener('message', onMessage);
       document.removeEventListener('visibilitychange', onVisibility);
+      unsubDesktop?.();
     };
   }, [currentUser?.id, groups.length, tasks.length, facebookGroupsOpen]);
 
@@ -513,6 +523,41 @@ export const PostComposerPage: React.FC = () => {
         continue;
       }
       const mediaId = generateId();
+      if (IS_DESKTOP_APP) {
+        const desktop = getDesktopBridge();
+        if (desktop) {
+          try {
+            setUploadProgress(50);
+            const optimized = check.mediaType === 'IMAGE' ? await optimizeImageForUpload(file) : file;
+            const bytes = new Uint8Array(await optimized.arrayBuffer());
+            const saved = await desktop.saveMediaFile(mediaId, bytes, {
+              mimeType: optimized.type || file.type,
+              originalName: optimized.name || file.name,
+            });
+            await localMediaStorage
+              .saveMediaBlob(mediaId, optimized, {
+                mimeType: optimized.type || file.type,
+                originalName: optimized.name || file.name,
+              })
+              .catch(() => {});
+            nextItems.push({
+              id: mediaId,
+              originalName: optimized.name || file.name,
+              mimeType: optimized.type || file.type,
+              sizeBytes: optimized.size,
+              mediaType: check.mediaType,
+              status: 'READY',
+              previewUrl: saved.fileUrl,
+              sortOrder: currentMedia.length + nextItems.length,
+            });
+          } catch (error) {
+            addToast('error', 'Lưu tệp thất bại', (error as Error).message);
+          } finally {
+            setUploadProgress(null);
+          }
+          continue;
+        }
+      }
       if (!IS_DEMO_MODE) {
         try {
           setUploadProgress(0);
@@ -737,7 +782,7 @@ export const PostComposerPage: React.FC = () => {
     if (IS_DEMO_MODE || !currentUser || scanningGroups) return;
     setScanningGroups(true);
     try {
-      const data = await scanGroupsWithMeta(currentUser.id);
+      const data = await scanGroupsWithMeta(currentUser.id, selectedAccountId || null);
       const unique = [...new Map(data.groups.map((g) => [g.groupUrl.toLowerCase(), g])).values()];
       const resolvedAccount = data.profile
         ? accounts.find(

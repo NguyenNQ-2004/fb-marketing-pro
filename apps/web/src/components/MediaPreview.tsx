@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { demoMediaStorage, localMediaStorage } from '../services/mediaStorage';
-import { IS_DEMO_MODE } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DESKTOP_APP } from '../config/demoConfig';
 import { MediaService } from '../services/domainServices';
 import type { MediaAttachment } from '../types/domain';
 
@@ -124,7 +124,18 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({
       finishWithUrl(signedUrl);
     };
 
-    const promise = IS_DEMO_MODE
+    const resolveDesktopMedia = async () => {
+      const localUrl = await localMediaStorage.getMediaPreviewUrl(media.id).catch(() => null);
+      if (localUrl) {
+        finishWithUrl(localUrl, false);
+        return;
+      }
+      finishWithUrl(media.previewUrl || `fbmedia://local/${encodeURIComponent(media.id)}`);
+    };
+
+    const promise = IS_DESKTOP_APP
+      ? resolveDesktopMedia()
+      : IS_DEMO_MODE
       ? demoMediaStorage.getMediaPreviewUrl(media.id).then((url) => {
           if (url) finishWithUrl(url);
           else if (media.previewUrl && /^https?:\/\//i.test(media.previewUrl)) finishWithUrl(media.previewUrl);

@@ -8,7 +8,7 @@ import React, {
 } from 'react';
 import { appService as mockAppService } from '../services/appService';
 import { apiAppService } from '../services/apiService';
-import { IS_DEMO_MODE } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DESKTOP_APP } from '../config/demoConfig';
 import { FREE_ACCESS_LIMITS } from '@fb-marketing-pro/shared';
 import type {
   AdminConfirmPaymentRequest,
@@ -657,7 +657,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     connectionError: !IS_DEMO_MODE ? network.error ?? null : null,
     networkPending: !IS_DEMO_MODE && Boolean(network.pending),
     adminStats: network.adminStats,
-    retryConnection: async () => { await apiAppService.flushDrafts(); await apiAppService.reload(); },
+    retryConnection: async () => {
+      if (IS_DESKTOP_APP) {
+        await (mockAppService as unknown as { initializeDesktop?: () => Promise<void> }).initializeDesktop?.();
+        return;
+      }
+      await apiAppService.flushDrafts();
+      await apiAppService.reload();
+    },
     currentUser,
     schemaMigrationNotice,
     dismissSchemaMigrationNotice,

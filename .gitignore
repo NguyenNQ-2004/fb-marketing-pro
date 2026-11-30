@@ -24,3 +24,6 @@ supabase/.branches/
 /FB-POST-PRO-Extension-*/
 /FB-POST-PRO-Extension-*.zip
 !apps/web/public/downloads/FB-POST-PRO-Extension-*.zip
+apps/desktop/web-dist/
+apps/desktop/release/
+

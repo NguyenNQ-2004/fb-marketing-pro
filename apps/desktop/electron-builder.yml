@@ -1,0 +1,27 @@
+appId: com.fbpostpro.desktop
+productName: FB POST PRO
+directories:
+  output: release
+files:
+  - dist/**/*
+  - web-dist/**/*
+  - package.json
+  - "!**/*.ts"
+asarUnpack:
+  - node_modules/playwright-core/**/*
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: FB-POST-PRO-Desktop-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: FB POST PRO
+publish:
+  - provider: github
+    owner: NguyenNQ-2004
+    repo: fb-marketing-pro

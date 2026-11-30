@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { IS_DEMO_MODE, IS_DEV_OR_DEMO } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DESKTOP_APP, IS_DEV_OR_DEMO } from '../config/demoConfig';
 import {
   compareExtensionVersions,
   EXTENSION_DOWNLOAD_FILENAME,
@@ -8,6 +8,7 @@ import {
   LATEST_EXTENSION_VERSION,
   MIN_COMPATIBLE_EXTENSION_VERSION,
 } from '../config/extensionRelease';
+import { getDesktopBridge, type DesktopUpdateState } from '../services/desktopBridge';
 import { getExtensionSyncStatus, type ExtensionSyncStatus } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
 import { useAuthModal } from '../state/AuthModalContext';
@@ -31,7 +32,40 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const [liveExtStatus, setLiveExtStatus] = useState<ExtensionSyncStatus | null>(null);
   const [extCheckedOnce, setExtCheckedOnce] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!IS_DESKTOP_APP) return;
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    void desktop.getUpdateState().then(setDesktopUpdate).catch(() => {});
+    return desktop.onEvent((evt) => {
+      if (evt.type === 'update-state' && evt.updateState) {
+        setDesktopUpdate(evt.updateState);
+      }
+    });
+  }, []);
+
+  const handleDesktopUpdateClick = async () => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    if (desktopUpdate?.status === 'downloaded') {
+      await desktop.installUpdate();
+      return;
+    }
+    if (desktopUpdate?.status === 'available') {
+      await desktop.downloadUpdate();
+      return;
+    }
+    const next = await desktop.checkForUpdates();
+    setDesktopUpdate(next);
+    if (next.status === 'not-available') {
+      addToast('info', 'Kiểm tra cập nhật', next.message ?? 'Bạn đang dùng phiên bản mới nhất.');
+    } else if (next.status === 'error') {
+      addToast('warning', 'Không kiểm tra được cập nhật', next.message ?? undefined);
+    }
+  };
 
   const activeDevices = devices.filter(
     (d) => !d.revokedAt && (!d.tokenExpiresAt || new Date(d.tokenExpiresAt) > new Date())
@@ -40,7 +74,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const isAdmin = currentUser?.role === 'ADMIN';
 
   useEffect(() => {
-    if (IS_DEMO_MODE || !currentUser?.id) {
+    if (IS_DEMO_MODE || IS_DESKTOP_APP || !currentUser?.id) {
       setLiveExtStatus(null);
       setExtCheckedOnce(false);
       return;
@@ -134,9 +168,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const navItems = [
     { to: currentUser ? '/post' : '/', label: 'Đăng bài', icon: 'edit_square', composer: true },
     { to: '/dashboard', label: 'Tổng quan & Lịch', icon: 'calendar_month', composer: false },
-    { to: '/accounts', label: 'Tài khoản', icon: 'manage_accounts', composer: false },
-    ...(!freeAccess && workspaceLoaded ? [{ to: '/pricing', label: 'Gói dịch vụ', icon: 'workspace_premium', composer: false }] : []),
-    ...(isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: 'admin_panel_settings', composer: false }] : []),
+    { to: '/accounts', label: IS_DESKTOP_APP ? 'Tài khoản & Proxy' : 'Tài khoản', icon: 'manage_accounts', composer: false },
+    ...(!IS_DESKTOP_APP && !freeAccess && workspaceLoaded ? [{ to: '/pricing', label: 'Gói dịch vụ', icon: 'workspace_premium', composer: false }] : []),
+    ...(!IS_DESKTOP_APP && isAdmin ? [{ to: '/admin', label: 'Quản trị', icon: 'admin_panel_settings', composer: false }] : []),
   ];
 
   const handleNavClick = (
@@ -223,7 +257,42 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
 
           {/* Right controls */}
           <div className="flex items-center gap-2 shrink-0">
-            {!IS_DEMO_MODE && (
+            {IS_DESKTOP_APP && (
+              <button
+                type="button"
+                disabled={desktopUpdate?.status === 'checking' || desktopUpdate?.status === 'downloading'}
+                onClick={() => void handleDesktopUpdateClick()}
+                title={desktopUpdate?.message ?? 'Kiểm tra bản cập nhật mới từ GitHub Releases'}
+                className={`h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  desktopUpdate?.status === 'downloaded'
+                    ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                    : desktopUpdate?.status === 'available'
+                    ? 'border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {desktopUpdate?.status === 'downloaded'
+                    ? 'restart_alt'
+                    : desktopUpdate?.status === 'downloading'
+                    ? 'downloading'
+                    : 'system_update_alt'}
+                </span>
+                <span>
+                  {desktopUpdate?.status === 'downloaded'
+                    ? `Cài bản v${desktopUpdate.availableVersion ?? ''} & Khởi động lại`
+                    : desktopUpdate?.status === 'downloading'
+                    ? `Đang tải (${desktopUpdate.percent ?? 0}%)`
+                    : desktopUpdate?.status === 'available'
+                    ? `Cập nhật v${desktopUpdate.availableVersion ?? ''}`
+                    : desktopUpdate?.status === 'checking'
+                    ? 'Đang kiểm tra...'
+                    : `v${desktopUpdate?.currentVersion ?? '1.0.0'} · Cập nhật`}
+                </span>
+              </button>
+            )}
+
+            {!IS_DEMO_MODE && !IS_DESKTOP_APP && (
               <button
                 type="button"
                 onClick={() => setExtensionModalOpen(true)}
@@ -300,7 +369,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             )}
 
             {/* User Profile Dropdown */}
-            {currentUser && (
+            {currentUser && !IS_DESKTOP_APP && (
               <div className="relative" ref={menuRef}>
                 <button
                   type="button"
@@ -504,8 +573,41 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         )}
       </header>
 
+      {/* Desktop Auto-Update Banner */}
+      {IS_DESKTOP_APP &&
+        desktopUpdate &&
+        (desktopUpdate.status === 'available' ||
+          desktopUpdate.status === 'downloading' ||
+          desktopUpdate.status === 'downloaded') && (
+          <div
+            role="status"
+            className="bg-blue-50 border-b border-blue-200 text-blue-900"
+          >
+            <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[17px] text-blue-600">
+                  system_update
+                </span>
+                <span>{desktopUpdate.message}</span>
+              </div>
+              <button
+                type="button"
+                disabled={desktopUpdate.status === 'downloading'}
+                onClick={() => void handleDesktopUpdateClick()}
+                className="h-7 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                {desktopUpdate.status === 'downloaded'
+                  ? 'Khởi động lại để cài đặt'
+                  : desktopUpdate.status === 'downloading'
+                  ? `Đang tải ${desktopUpdate.percent ?? 0}%`
+                  : 'Tải & Cập nhật ngay'}
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Extension Update Alert Banner */}
-      {needsExtensionUpdate && !bannerDismissed && (
+      {!IS_DESKTOP_APP && needsExtensionUpdate && !bannerDismissed && (
         <div
           role="alert"
           className="bg-rose-50 border-b border-rose-200 text-rose-900"

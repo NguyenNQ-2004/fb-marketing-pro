@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { LayoutShell } from './components/LayoutShell';
 import { ToastContainer } from './components/ToastContainer';
 import { AccountsPage } from './pages/AccountsPage';
@@ -9,8 +9,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ExtensionPopupPage } from './pages/ExtensionPopupPage';
 import { PostComposerPage } from './pages/PostComposerPage';
 import { PricingPage } from './pages/PricingPage';
-import { IS_DEV_OR_DEMO } from './config/demoConfig';
-import { IS_DEMO_MODE } from './config/demoConfig';
+import { IS_DESKTOP_APP, IS_DEV_OR_DEMO, IS_DEMO_MODE } from './config/demoConfig';
 import { apiClient } from './services/apiClient';
 import { AppProvider, useApp } from './state/AppContext';
 import { AuthModalProvider, useAuthModal } from './state/AuthModalContext';
@@ -244,13 +243,14 @@ const AppRoutes: React.FC = () => {
 };
 
 export default function App() {
+  const Router = IS_DESKTOP_APP ? HashRouter : BrowserRouter;
   return (
-    <BrowserRouter>
+    <Router>
       <AppProvider>
         <AuthModalProvider>
           <AppRoutes />
         </AuthModalProvider>
       </AppProvider>
-    </BrowserRouter>
+    </Router>
   );
 }

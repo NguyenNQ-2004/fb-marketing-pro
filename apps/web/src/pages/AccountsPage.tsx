@@ -1,10 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AvatarImage } from '../components/AvatarImage';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConnectAccountModal } from '../components/ConnectAccountModal';
 import { ExtensionGuideModal } from '../components/ExtensionGuideModal';
-import { IS_DEMO_MODE, IS_DEV_OR_DEMO } from '../config/demoConfig';
+import { IS_DEMO_MODE, IS_DESKTOP_APP, IS_DEV_OR_DEMO } from '../config/demoConfig';
+import { getDesktopBridge, type AccountBrowserConfig } from '../services/desktopBridge';
 import { syncProfileWithExtension } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
 import type {
@@ -84,7 +85,83 @@ export const AccountsPage: React.FC = () => {
   const [revokeTarget, setRevokeTarget] = useState<ExtensionDevice | null>(null);
   const [syncingAccountId, setSyncingAccountId] = useState<string | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
+  const [accountConfigs, setAccountConfigs] = useState<Record<string, AccountBrowserConfig>>({});
+  const [proxyDrafts, setProxyDrafts] = useState<Record<string, string>>({});
+  const [proxyBusyId, setProxyBusyId] = useState<string | null>(null);
+  const [openingBrowserId, setOpeningBrowserId] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!IS_DESKTOP_APP) return;
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    void desktop.getAccountConfigs().then((cfgs) => {
+      setAccountConfigs(cfgs);
+      const drafts: Record<string, string> = {};
+      for (const [accId, cfg] of Object.entries(cfgs)) {
+        drafts[accId] = cfg.proxyUrl ?? '';
+      }
+      setProxyDrafts(drafts);
+    }).catch(() => {});
+  }, [accounts.length]);
+
+  const handleSaveProxy = async (accountId: string) => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    const raw = (proxyDrafts[accountId] ?? '').trim();
+    setProxyBusyId(accountId);
+    try {
+      const res = await desktop.setAccountProxy(accountId, raw || null);
+      if (!res.ok) {
+        addToast('error', 'Proxy không hợp lệ', res.error);
+        return;
+      }
+      const cfgs = await desktop.getAccountConfigs();
+      setAccountConfigs(cfgs);
+      addToast('success', raw ? 'Đã lưu Proxy cho hồ sơ' : 'Đã gỡ Proxy (dùng mạng máy tính)');
+    } finally {
+      setProxyBusyId(null);
+    }
+  };
+
+  const handleTestProxy = async (accountId: string) => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    const raw = (proxyDrafts[accountId] ?? '').trim();
+    setProxyBusyId(accountId);
+    try {
+      const res = await desktop.testAccountProxy(accountId, raw || null);
+      if (!res.ok) {
+        addToast('error', 'Kiểm tra Proxy thất bại', res.error);
+        return;
+      }
+      const cfgs = await desktop.getAccountConfigs();
+      setAccountConfigs(cfgs);
+      addToast('success', `Kết nối thành công · IP: ${res.ip}`);
+    } finally {
+      setProxyBusyId(null);
+    }
+  };
+
+  const handleOpenProfileBrowser = async (acc: FacebookAccount) => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    setOpeningBrowserId(acc.id);
+    try {
+      const res = await desktop.openProfileBrowser(acc.id);
+      if (!res.ok) {
+        addToast('error', 'Không mở được Chrome cho hồ sơ này', res.error);
+      } else {
+        addToast(
+          'info',
+          `Đã mở cửa sổ Chrome cho ${acc.displayName}`,
+          'Hãy đăng nhập Facebook trên cửa sổ đó (chỉ cần làm 1 lần đầu).'
+        );
+      }
+    } finally {
+      setOpeningBrowserId(null);
+    }
+  };
 
   const handleExportBackup = () => {
     const payload = buildWorkspaceBackup({
@@ -166,13 +243,17 @@ export const AccountsPage: React.FC = () => {
     if (!IS_DEMO_MODE && acc.connectionType === 'MANUAL_PROFILE' && currentUser) {
       setSyncingAccountId(acc.id);
       try {
-        const synced = await syncProfileWithExtension(currentUser.id);
+        const synced = await syncProfileWithExtension(currentUser.id, acc.id);
         await retryConnection();
         addToast(
           synced ? 'success' : 'info',
           synced ? `Đã cập nhật hồ sơ: ${synced.displayName}` : 'Chưa thấy thay đổi từ Facebook',
           synced?.avatarUrl
-            ? 'Đã đồng bộ tên và ảnh đại diện từ trình duyệt Chrome.'
+            ? IS_DESKTOP_APP
+              ? 'Đã đồng bộ tên và ảnh đại diện từ trình duyệt riêng của hồ sơ.'
+              : 'Đã đồng bộ tên và ảnh đại diện từ trình duyệt Chrome.'
+            : IS_DESKTOP_APP
+            ? 'Hãy bấm "Mở trình duyệt FB" để đăng nhập Facebook trên hồ sơ này trước.'
             : 'Hãy đảm bảo đã đăng nhập Facebook và cấp quyền đọc Facebook trong extension.'
         );
       } catch (error) {
@@ -228,22 +309,27 @@ export const AccountsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">
-            Tài khoản Facebook, Fanpage &amp; Thiết bị Extension
+            {IS_DESKTOP_APP
+              ? 'Quản lý Hồ sơ Facebook & Proxy riêng'
+              : 'Tài khoản Facebook, Fanpage & Thiết bị Extension'}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Quản lý hồ sơ kết nối ({usageSummary.accountsUsed}/{usageSummary.accountsLimit}{' '}
-            hiện tại), quyền đăng Fanpage và thiết bị tiện ích mở rộng.
+            {IS_DESKTOP_APP
+              ? `Mỗi hồ sơ có thư mục trình duyệt Chrome riêng và Proxy riêng biệt (${usageSummary.accountsUsed}/${usageSummary.accountsLimit} hồ sơ).`
+              : `Quản lý hồ sơ kết nối (${usageSummary.accountsUsed}/${usageSummary.accountsLimit} hiện tại), quyền đăng Fanpage và thiết bị tiện ích mở rộng.`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setGuideModalOpen(true)}
-            className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <span className="material-symbols-outlined text-[17px]">extension</span>
-            Kết nối Extension
-          </button>
+          {!IS_DESKTOP_APP && (
+            <button
+              type="button"
+              onClick={() => setGuideModalOpen(true)}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[17px]">extension</span>
+              Kết nối Extension
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setConnectModalOpen(true)}
@@ -281,8 +367,8 @@ export const AccountsPage: React.FC = () => {
               const st = ACCOUNT_STATUS_STYLE[acc.status];
               const accPages = pages.filter((p) => p.facebookAccountId === acc.id);
               return (
+                <div key={acc.id}>
                 <div
-                  key={acc.id}
                   className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
                 >
                   <div className="flex items-start gap-3 min-w-0">
@@ -325,6 +411,17 @@ export const AccountsPage: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {IS_DESKTOP_APP && (
+                      <button
+                        type="button"
+                        disabled={openingBrowserId === acc.id}
+                        onClick={() => void handleOpenProfileBrowser(acc)}
+                        className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">open_in_browser</span>
+                        {openingBrowserId === acc.id ? 'Đang mở...' : 'Mở trình duyệt FB'}
+                      </button>
+                    )}
                     {acc.status !== 'DISCONNECTED' && (
                       <button
                         type="button"
@@ -366,6 +463,43 @@ export const AccountsPage: React.FC = () => {
                       Xóa hồ sơ
                     </button>
                   </div>
+                </div>
+                {IS_DESKTOP_APP && (
+                  <div className="px-4 pb-3.5 pt-1 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[14px] text-slate-400">vpn_key</span>
+                      Proxy riêng:
+                    </span>
+                    <input
+                      type="text"
+                      value={proxyDrafts[acc.id] ?? ''}
+                      onChange={(e) => setProxyDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))}
+                      placeholder="Để trống = mạng máy · Hoặc nhập http://user:pass@ip:port / ip:port:user:pass"
+                      className="flex-1 min-w-[240px] h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                    />
+                    <button
+                      type="button"
+                      disabled={proxyBusyId === acc.id}
+                      onClick={() => void handleSaveProxy(acc.id)}
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-700 text-xs font-semibold"
+                    >
+                      Lưu Proxy
+                    </button>
+                    <button
+                      type="button"
+                      disabled={proxyBusyId === acc.id}
+                      onClick={() => void handleTestProxy(acc.id)}
+                      className="h-8 px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-800 text-xs font-semibold"
+                    >
+                      {proxyBusyId === acc.id ? 'Đang test...' : 'Kiểm tra IP'}
+                    </button>
+                    {accountConfigs[acc.id]?.lastTestedIp && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-mono text-emerald-700">
+                        IP: {accountConfigs[acc.id].lastTestedIp}
+                      </span>
+                    )}
+                  </div>
+                )}
                 </div>
               );
             })}
@@ -441,6 +575,7 @@ export const AccountsPage: React.FC = () => {
       </section>
 
       {/* Section 3: Extension Devices */}
+      {!IS_DESKTOP_APP && (
       <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -526,6 +661,7 @@ export const AccountsPage: React.FC = () => {
           </div>
         )}
       </section>
+      )}
 
       {/* Personal Backup & Restore (User-Owned Storage) */}
       <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">

@@ -7,7 +7,8 @@ import {defineConfig, loadEnv} from 'vite';
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, __dirname, 'VITE_');
   const demoFlag = process.env.VITE_DEMO_MODE ?? env.VITE_DEMO_MODE;
-  if (command === 'build' && demoFlag !== 'true' && !(demoFlag === 'false' && env.VITE_API_BASE_URL)) {
+  const desktopFlag = process.env.VITE_DESKTOP_MODE ?? env.VITE_DESKTOP_MODE;
+  if (command === 'build' && desktopFlag !== 'true' && demoFlag !== 'true' && !(demoFlag === 'false' && env.VITE_API_BASE_URL)) {
     throw new Error('Explicit DEMO or configured real API mode is required. New full-stack integration is IMPLEMENTED_NOT_TESTED; production acceptance is still required.');
   }
   const manifestPath = path.resolve(__dirname, '../extension/manifest.json');
@@ -15,6 +16,7 @@ export default defineConfig(({ command, mode }) => {
     ? (JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version ?? '1.7.5')
     : '1.7.5';
   return {
+    base: desktopFlag === 'true' ? './' : '/',
     define: {
       __LATEST_EXTENSION_VERSION__: JSON.stringify(String(latestExtensionVersion)),
     },

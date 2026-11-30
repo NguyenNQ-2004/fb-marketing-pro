@@ -1,5 +1,6 @@
 import { LATEST_EXTENSION_VERSION } from '../config/extensionRelease';
 import { normalizeFacebookGroupUrl } from '../utils/validation';
+import { getDesktopBridge } from './desktopBridge';
 export type FacebookGroupRead = { groupName: string; groupUrl: string; groupUid: string | null; avatarUrl?: string | null };
 export type BrowserFacebookProfile = { displayName: string; facebookUid: string | null; profileUrl: string; avatarUrl?: string | null };
 export type ExtensionQueueState = {
@@ -100,7 +101,13 @@ function cleanAvatarUrl(raw: unknown): string | null {
   return trimmed;
 }
 
-export async function readProfileFromBrowser(userId: string): Promise<BrowserFacebookProfile> {
+export async function readProfileFromBrowser(userId: string, accountId?: string | null): Promise<BrowserFacebookProfile> {
+  const desktop = getDesktopBridge();
+  if (desktop && accountId) {
+    const data = await desktop.syncProfileFromBrowser(accountId);
+    if (!data) throw Error('Chưa đọc được hồ sơ Facebook từ trình duyệt.');
+    return data;
+  }
   const data = await extensionRequest(userId, 'read-profile');
   if (typeof data?.displayName !== 'string' || !data.displayName.trim() || data.displayName.length > 500 || typeof data.profileUrl !== 'string') throw Error('Hồ sơ đọc được không hợp lệ.');
   const url = new URL(data.profileUrl);
@@ -114,7 +121,11 @@ export async function readProfileFromBrowser(userId: string): Promise<BrowserFac
   };
 }
 
-export async function syncProfileWithExtension(userId: string): Promise<BrowserFacebookProfile | null> {
+export async function syncProfileWithExtension(userId: string, accountId?: string | null): Promise<BrowserFacebookProfile | null> {
+  const desktop = getDesktopBridge();
+  if (desktop && accountId) {
+    return await desktop.syncProfileFromBrowser(accountId);
+  }
   const data = await extensionRequest(userId, 'sync-profile-now');
   if (!data || typeof data.displayName !== 'string') return null;
   return {
@@ -139,12 +150,29 @@ function parseGroupRows(data: any): FacebookGroupRead[] {
   });
 }
 
-export async function readGroupsFromBrowser(userId: string, action: 'resolve-group' | 'scan-groups', url?: string): Promise<FacebookGroupRead[]> {
+export async function readGroupsFromBrowser(userId: string, action: 'resolve-group' | 'scan-groups', url?: string, accountId?: string | null): Promise<FacebookGroupRead[]> {
+  const desktop = getDesktopBridge();
+  if (desktop && action === 'scan-groups') {
+    const res = await desktop.scanGroupsForAccount(accountId ?? null);
+    return parseGroupRows(res);
+  }
   const data = await extensionRequest(userId, action, { url });
   return parseGroupRows(data);
 }
 
-export async function scanGroupsWithMeta(userId: string): Promise<{ groups: FacebookGroupRead[]; complete: boolean; profile: BrowserFacebookProfile | null }> {
+export async function scanGroupsWithMeta(userId: string, accountId?: string | null): Promise<{ groups: FacebookGroupRead[]; complete: boolean; profile: BrowserFacebookProfile | null }> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    const data = await desktop.scanGroupsForAccount(accountId ?? null);
+    return {
+      groups: parseGroupRows(data),
+      complete: Boolean(data?.complete),
+      profile:
+        data?.profile && typeof data.profile.displayName === 'string'
+          ? { ...data.profile, avatarUrl: cleanAvatarUrl(data.profile.avatarUrl) }
+          : null,
+    };
+  }
   const data = await extensionRequest(userId, 'scan-groups', { includeProfile: true });
   return {
     groups: parseGroupRows(data),
@@ -157,6 +185,14 @@ export async function scanGroupsWithMeta(userId: string): Promise<{ groups: Face
 }
 
 export async function getExtensionSyncStatus(userId: string): Promise<ExtensionSyncStatus | null> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    try {
+      return await desktop.getRunnerStatus();
+    } catch {
+      return null;
+    }
+  }
   try {
     const data = await extensionRequest(userId, 'get-sync-status');
     return data ?? null;
@@ -166,10 +202,20 @@ export async function getExtensionSyncStatus(userId: string): Promise<ExtensionS
 }
 
 export async function setExtensionPostDelay(userId: string, minutes: number): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    await desktop.setPostDelay(minutes);
+    return;
+  }
   await extensionRequest(userId, 'set-post-delay', { minutes });
 }
 
 export async function setExtensionAntiSpam(userId: string, enabled: boolean): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    await desktop.setAntiSpam(enabled);
+    return;
+  }
   await extensionRequest(userId, 'set-anti-spam', { enabled });
 }
 
@@ -179,6 +225,10 @@ export async function setExtensionLoopConfig(
   loopDelayMinutes: number,
   taskId?: string | null
 ): Promise<ExtensionQueueState | null> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    return (await desktop.setLoopConfig(loopEnabled, loopDelayMinutes, taskId)) ?? null;
+  }
   const data = await extensionRequest(userId, 'set-loop-config', {
     loopEnabled,
     loopDelayMinutes,
@@ -193,6 +243,20 @@ export async function startExtensionTaskQueue(
   minutes?: number,
   options?: { loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean }
 ): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    await desktop.startQueue(taskId, {
+      ...(minutes !== undefined ? { minutes } : {}),
+      ...(options?.loopEnabled !== undefined ? { loopEnabled: options.loopEnabled } : {}),
+      ...(options?.loopDelayMinutes !== undefined
+        ? { loopDelayMinutes: options.loopDelayMinutes }
+        : {}),
+      ...(options?.antiSpamEnabled !== undefined
+        ? { antiSpamEnabled: options.antiSpamEnabled }
+        : {}),
+    });
+    return;
+  }
   await extensionRequest(userId, 'start-queue', {
     taskId,
     ...(minutes !== undefined ? { minutes } : {}),
@@ -207,14 +271,29 @@ export async function startExtensionTaskQueue(
 }
 
 export async function stopExtensionTaskQueue(userId: string): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    await desktop.stopQueue();
+    return;
+  }
   await extensionRequest(userId, 'stop-queue');
 }
 
 export async function clearExtensionSafetyLock(userId: string): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    await desktop.clearSafetyLock();
+    return;
+  }
   await extensionRequest(userId, 'clear-safety-lock');
 }
 
 export async function openFacebookGroupsJoins(userId: string): Promise<void> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    await desktop.openProfileBrowser('acc-local-1');
+    return;
+  }
   await extensionRequest(userId, 'open-fb-groups');
 }
 
