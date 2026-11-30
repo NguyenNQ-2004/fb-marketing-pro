@@ -35,6 +35,7 @@ export type ExtensionSyncStatus = {
   facebookProfileName: string | null;
   facebookAccountId: string | null;
   postDelayMinutes: number;
+  antiSpamEnabled?: boolean;
   extensionVersion?: string | null;
   queue?: ExtensionQueueState | null;
   safetyLock?: ExtensionSafetyLock | null;
@@ -48,6 +49,7 @@ type BridgeAction =
   | 'sync-profile-now'
   | 'get-sync-status'
   | 'set-post-delay'
+  | 'set-anti-spam'
   | 'set-loop-config'
   | 'start-queue'
   | 'stop-queue'
@@ -63,6 +65,7 @@ const TIMEOUT_BY_ACTION: Record<BridgeAction, number> = {
   'sync-profile-now': 35000,
   'get-sync-status': 10000,
   'set-post-delay': 10000,
+  'set-anti-spam': 10000,
   'set-loop-config': 10000,
   'start-queue': 15000,
   'stop-queue': 15000,
@@ -166,6 +169,10 @@ export async function setExtensionPostDelay(userId: string, minutes: number): Pr
   await extensionRequest(userId, 'set-post-delay', { minutes });
 }
 
+export async function setExtensionAntiSpam(userId: string, enabled: boolean): Promise<void> {
+  await extensionRequest(userId, 'set-anti-spam', { enabled });
+}
+
 export async function setExtensionLoopConfig(
   userId: string,
   loopEnabled: boolean,
@@ -184,7 +191,7 @@ export async function startExtensionTaskQueue(
   userId: string,
   taskId: string,
   minutes?: number,
-  options?: { loopEnabled?: boolean; loopDelayMinutes?: number }
+  options?: { loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean }
 ): Promise<void> {
   await extensionRequest(userId, 'start-queue', {
     taskId,
@@ -192,6 +199,9 @@ export async function startExtensionTaskQueue(
     ...(options?.loopEnabled !== undefined ? { loopEnabled: options.loopEnabled } : {}),
     ...(options?.loopDelayMinutes !== undefined
       ? { loopDelayMinutes: options.loopDelayMinutes }
+      : {}),
+    ...(options?.antiSpamEnabled !== undefined
+      ? { antiSpamEnabled: options.antiSpamEnabled }
       : {}),
   });
 }

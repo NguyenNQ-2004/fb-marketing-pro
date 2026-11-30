@@ -133,6 +133,8 @@ export function createBrowserPublisher(
 
     try {
       const remoteConfig = await getRemoteExtensionConfig().catch(() => null);
+      const { antiSpamEnabled } = await chrome.storage.local.get('antiSpamEnabled');
+      const antiSpam = antiSpamEnabled !== false;
       const tab = await chrome.tabs.create({ url: payload.url, active: true });
       if (!tab.id) throw Error('DOM_CHANGED:Không mở được tab nhóm Facebook.');
       active!.tabId = tab.id;
@@ -176,6 +178,7 @@ export function createBrowserPublisher(
       await command('begin', {
         url: payload.url,
         text: [payload.content, payload.link].filter(Boolean).join('\n\n'),
+        antiSpam,
         ...(remoteConfig ? { remoteConfig } : {}),
       });
 

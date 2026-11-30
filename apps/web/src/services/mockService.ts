@@ -1,3 +1,4 @@
+import { resolveSpintax, shuffleArray } from '@fb-marketing-pro/shared';
 import {
   DEMO_SCHEMA_VERSION,
   LEGACY_STORAGE_KEYS,
@@ -1076,17 +1077,20 @@ export class MockAppService
         if (!group) {
           return { ok: false, error: 'Không tìm thấy nhóm Facebook đã chọn.' };
         }
+        const resolvedMedia = req.antiSpam && post.media.length > 1
+          ? shuffleArray(post.media).map((m, idx) => ({ ...m, sortOrder: idx }))
+          : post.media;
         items.push({
           id: generateId(),
           taskId,
           sourcePostId: post.id,
           groupId: group.id,
           pageId: null,
-          contentSnapshot: post.content,
+          contentSnapshot: req.antiSpam ? resolveSpintax(post.content) : post.content,
           linkSnapshot: post.linkUrl,
           destinationNameSnapshot: group.groupName,
           destinationUrlSnapshot: group.groupUrl,
-          mediaSnapshots: cloneMediaAttachments(post.media),
+          mediaSnapshots: cloneMediaAttachments(resolvedMedia),
           status: isScheduledFuture ? 'PENDING' : 'WAITING_CONFIRMATION',
           confirmationType: null,
           resultPostUrl: null,
@@ -1119,17 +1123,20 @@ export class MockAppService
           };
         }
         // META_PAGE_API items start in PENDING (task derives to SCHEDULED or QUEUED awaiting Meta Graph API backend)
+        const resolvedPageMedia = req.antiSpam && post.media.length > 1
+          ? shuffleArray(post.media).map((m, idx) => ({ ...m, sortOrder: idx }))
+          : post.media;
         items.push({
           id: generateId(),
           taskId,
           sourcePostId: post.id,
           groupId: null,
           pageId: page.id,
-          contentSnapshot: post.content,
+          contentSnapshot: req.antiSpam ? resolveSpintax(post.content) : post.content,
           linkSnapshot: post.linkUrl,
           destinationNameSnapshot: page.pageName,
           destinationUrlSnapshot: page.pageUrl,
-          mediaSnapshots: cloneMediaAttachments(post.media),
+          mediaSnapshots: cloneMediaAttachments(resolvedPageMedia),
           status: 'PENDING',
           confirmationType: null,
           resultPostUrl: null,

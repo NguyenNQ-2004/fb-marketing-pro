@@ -95,6 +95,7 @@ export interface CreatePublishingTaskRequest {
   executionMode: TaskExecutionMode;
   scheduledAt: string | null;
   idempotencyKey: string;
+  antiSpam?: boolean;
   pairs: CreateTaskPairInput[];
 }
 

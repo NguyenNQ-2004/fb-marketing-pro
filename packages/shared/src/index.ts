@@ -6,4 +6,5 @@ export * from './utils/validation.ts';
 export * from './utils/csv.ts';
 export * from './utils/dateTime.ts';
 export * from './utils/formatters.ts';
+export * from './utils/spintax.ts';
 export { FREE_ACCESS_LIMITS } from './freeAccess.ts';

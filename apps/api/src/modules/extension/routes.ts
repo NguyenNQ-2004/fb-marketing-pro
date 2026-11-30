@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { rateLimit, type Store } from 'express-rate-limit';
 import { z } from 'zod';
 import type { PrismaClient } from '@fb-marketing-pro/database';
-import { normalizeFacebookGroupUrl } from '@fb-marketing-pro/shared';
+import { normalizeFacebookGroupUrl, hasSpintax, resolveSpintax, shuffleArray } from '@fb-marketing-pro/shared';
 import type { Config } from '../../config/env.ts';
 import { requireAuth } from '../../middleware/auth.ts';
 import { validate } from '../auth/validation.ts';
@@ -18,7 +18,7 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
     res.setHeader('Cache-Control','public, max-age=300');
     send(res,{
       version:1,
-      latestExtensionVersion:process.env.LATEST_EXTENSION_VERSION??'1.9.2',
+      latestExtensionVersion:process.env.LATEST_EXTENSION_VERSION??'1.9.3',
       minExtensionVersion:'1.8.0',
       commandTimeouts:{attachMs:100000,submitMs:105000,tabLoadMs:30000},
       patterns:{
@@ -144,22 +144,33 @@ export function extensionRoutes(db:PrismaClient,config:Config,storeFactory?:(nam
       if(mediaIds.length&&await tx.mediaFile.count({where:{id:{in:mediaIds},userId:d.userId,status:'READY'}})!==mediaIds.length){
         throw fail('INVALID_MEDIA','Attached media is no longer ready.',422);
       }
+      const randomizedItems=shuffleArray(sourceItems);
+      const sourcePostIds=[...new Set(randomizedItems.map(i=>i.sourcePostId).filter((pid):pid is string=>Boolean(pid)))];
+      const livePosts=sourcePostIds.length?await tx.post.findMany({where:{id:{in:sourcePostIds},userId:d.userId},select:{id:true,content:true}}):[];
+      const livePostMap=new Map(livePosts.map(p=>[p.id,p.content]));
       const nextTask=await tx.publishingTask.create({data:{userId:d.userId,targetType:source.targetType,executionMode:'MANUAL_GROUP',facebookAccountId:source.facebookAccountId,scheduledAt:null,idempotencyKey:input.idempotencyKey,status:'WAITING_CONFIRMATION'}});
-      const nextItems=sourceItems.map(item=>({
-        id:randomUUID(),
-        taskId:nextTask.id,
-        userId:d.userId,
-        sourcePostId:item.sourcePostId,
-        groupId:item.groupId,
-        pageId:item.pageId,
-        contentSnapshot:item.contentSnapshot,
-        linkSnapshot:item.linkSnapshot,
-        destinationNameSnapshot:item.destinationNameSnapshot,
-        destinationUrlSnapshot:item.destinationUrlSnapshot,
-        status:'WAITING_CONFIRMATION' as const,
-      }));
+      const nextItems=randomizedItems.map(item=>{
+        const liveContent=item.sourcePostId?livePostMap.get(item.sourcePostId):undefined;
+        const nextContent=liveContent&&hasSpintax(liveContent)?resolveSpintax(liveContent):item.contentSnapshot;
+        return {
+          id:randomUUID(),
+          taskId:nextTask.id,
+          userId:d.userId,
+          sourcePostId:item.sourcePostId,
+          groupId:item.groupId,
+          pageId:item.pageId,
+          contentSnapshot:nextContent,
+          linkSnapshot:item.linkSnapshot,
+          destinationNameSnapshot:item.destinationNameSnapshot,
+          destinationUrlSnapshot:item.destinationUrlSnapshot,
+          status:'WAITING_CONFIRMATION' as const,
+        };
+      });
       await tx.publishingTaskItem.createMany({data:nextItems});
-      const nextMedia=sourceItems.flatMap((srcItem,idx)=>srcItem.media.map(m=>({taskItemId:nextItems[idx].id,userId:d.userId,mediaId:m.mediaId,sortOrder:m.sortOrder})));
+      const nextMedia=randomizedItems.flatMap((srcItem,idx)=>{
+        const ordered=srcItem.media.length>1?shuffleArray(srcItem.media):srcItem.media;
+        return ordered.map((m,mediaIdx)=>({taskItemId:nextItems[idx].id,userId:d.userId,mediaId:m.mediaId,sortOrder:mediaIdx}));
+      });
       if(nextMedia.length)await tx.taskItemMedia.createMany({data:nextMedia});
       await record(tx,d.userId,'TASK_LOOP_CLONED','publishing_tasks',nextTask.id);
       return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id:nextTask.id},include:taskInclude}));

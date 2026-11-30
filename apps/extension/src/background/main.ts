@@ -226,6 +226,17 @@ async function getPostDelayMinutes(): Promise<number> {
   return Number.isInteger(val) && val >= 1 && val <= 1440 ? val : 2;
 }
 
+async function getAntiSpamEnabled(): Promise<boolean> {
+  const { antiSpamEnabled } = await chrome.storage.local.get('antiSpamEnabled');
+  return antiSpamEnabled !== false;
+}
+
+function computeDelayMs(minutes: number, antiSpam: boolean, minFactor = 0.85, spanFactor = 0.45): number {
+  const baseMs = Math.max(1, minutes) * 60000;
+  if (!antiSpam) return baseMs;
+  return Math.max(60000, Math.round(baseMs * (minFactor + Math.random() * spanFactor)));
+}
+
 async function resolveCurrentBrowserAccountId(userId: string): Promise<string | null> {
   const identity = await readBrowserIdentity({ openProfileIfMissing: false }).catch(() => null);
   if (!identity?.facebookUid) return null;
@@ -400,10 +411,11 @@ async function handlePublisherFinished(info: {
   }
 
   try {
+    const antiSpam = await getAntiSpamEnabled();
     const next = await serial(() => nextQueuedItemId(qState.taskId, session.device.userId));
     if (next) {
       const minutes = await getPostDelayMinutes();
-      const nextDueAt = Date.now() + minutes * 60000;
+      const nextDueAt = Date.now() + computeDelayMs(minutes, antiSpam, 0.85, 0.45);
       await setQueueState({
         ...qState,
         active: true,
@@ -449,7 +461,7 @@ async function handlePublisherFinished(info: {
     }
 
     const waitMinutes = Math.max(1, Math.min(1440, qState.loopDelayMinutes || 10));
-    const nextDueAt = Date.now() + waitMinutes * 60000;
+    const nextDueAt = Date.now() + computeDelayMs(waitMinutes, antiSpam, 0.9, 0.25);
     await setQueueState({
       active: true,
       userId: session.device.userId,
@@ -615,9 +627,10 @@ async function heartbeatIfStale(minGapMs = HEARTBEAT_MIN_GAP_MS) {
 
 async function readPopupState() {
   const session = await getSession();
-  const [local, delay, queueState, remoteCfg] = await Promise.all([
+  const [local, delay, antiSpamEnabled, queueState, remoteCfg] = await Promise.all([
     chrome.storage.local.get(['autoProfileSnapshot', 'autoGroupCount']),
     getPostDelayMinutes(),
+    getAntiSpamEnabled(),
     getQueueState(),
     getRemoteExtensionConfig().catch(() => null),
   ]);
@@ -627,6 +640,7 @@ async function readPopupState() {
       paired: false,
       tasks: [],
       postDelayMinutes: delay,
+      antiSpamEnabled,
       queue: queueState,
       safetyLock: null,
       latestExtensionVersion,
@@ -650,6 +664,7 @@ async function readPopupState() {
     autoGroupCount: local.autoGroupCount ?? null,
     syncStatus,
     postDelayMinutes: delay,
+    antiSpamEnabled,
     queue: queueState,
     safetyLock,
     latestExtensionVersion,
@@ -717,6 +732,7 @@ const EXTERNAL_ACTIONS = new Set([
   'sync-profile-now',
   'get-sync-status',
   'set-post-delay',
+  'set-anti-spam',
   'set-loop-config',
   'start-queue',
   'stop-queue',
@@ -789,15 +805,17 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
     void serial(() => heartbeatIfStale()).catch(() => {});
 
     if (message.action === 'get-sync-status') {
-      const [status, minutes, queueState, safetyLock] = await Promise.all([
+      const [status, minutes, antiSpamEnabled, queueState, safetyLock] = await Promise.all([
         getSyncStatusForUser(session.device.userId),
         getPostDelayMinutes(),
+        getAntiSpamEnabled(),
         getQueueState(),
         getSafetyLock(session.device.userId),
       ]);
       return {
         ...status,
         postDelayMinutes: minutes,
+        antiSpamEnabled,
         extensionVersion: chrome.runtime.getManifest().version,
         queue: queueState.userId && queueState.userId !== session.device.userId ? null : queueState,
         safetyLock,
@@ -817,6 +835,12 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
       }
       await chrome.storage.local.set({ postDelayMinutes: minutes });
       return { minutes };
+    }
+
+    if (message.action === 'set-anti-spam') {
+      const enabled = message.enabled !== false;
+      await chrome.storage.local.set({ antiSpamEnabled: enabled });
+      return { antiSpamEnabled: enabled };
     }
 
     if (message.action === 'set-loop-config') {
@@ -879,6 +903,9 @@ chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
         if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440) {
           await chrome.storage.local.set({ postDelayMinutes: minutes });
         }
+      }
+      if (message.antiSpamEnabled !== undefined) {
+        await chrome.storage.local.set({ antiSpamEnabled: message.antiSpamEnabled !== false });
       }
       const requestedTaskId = typeof message.taskId === 'string' ? message.taskId : null;
       if (requestedTaskId) {

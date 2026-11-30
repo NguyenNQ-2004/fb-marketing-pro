@@ -1,5 +1,5 @@
 import type { PrismaClient, Prisma } from '@fb-marketing-pro/database';
-import { deriveTaskStatus, normalizeFacebookGroupUrl, validatePostForPublish, canPauseTask, canResumeTask, canRescheduleTask, validateUserConfirmItem, type PublishingTask as TaskDTO } from '@fb-marketing-pro/shared';
+import { deriveTaskStatus, normalizeFacebookGroupUrl, validatePostForPublish, canPauseTask, canResumeTask, canRescheduleTask, validateUserConfirmItem, resolveSpintax, shuffleArray, type PublishingTask as TaskDTO } from '@fb-marketing-pro/shared';
 import { ApiError } from '../../lib/errors.ts';
 import { publicUser } from '../users/projection.ts';
 import { S3MediaStorage } from './adapters.ts';
@@ -72,14 +72,18 @@ export class CoreService {
     if(preview)return {pairs:snapshots.map(s=>({postId:s.post.id,groupId:s.pair.groupId??null,pageId:s.pair.pageId??null})),total:snapshots.length};
     const task=await tx.publishingTask.create({data:{userId,targetType:input.targetType,executionMode:input.executionMode,facebookAccountId:input.facebookAccountId??null,scheduledAt,idempotencyKey:input.idempotencyKey,status:scheduledAt?'SCHEDULED':isPage?'QUEUED':'WAITING_CONFIRMATION'}});
     const itemStatus=scheduledAt||isPage?'PENDING' as const:'WAITING_CONFIRMATION' as const;
+    const useAntiSpam=Boolean(input.antiSpam);
     const items=snapshots.map(({post,pair,destination})=>({
       id:randomUUID(),taskId:task.id,userId,sourcePostId:post.id,groupId:pair.groupId??null,pageId:pair.pageId??null,
-      contentSnapshot:post.content,linkSnapshot:post.linkUrl,
+      contentSnapshot:useAntiSpam?resolveSpintax(post.content):post.content,linkSnapshot:post.linkUrl,
       destinationNameSnapshot:'groupName' in destination?destination.groupName:destination.pageName,
       destinationUrlSnapshot:'groupUrl' in destination?destination.groupUrl:destination.pageUrl,status:itemStatus,
     }));
     await tx.publishingTaskItem.createMany({data:items});
-    const media=snapshots.flatMap(({post},index)=>post.media.map(m=>({taskItemId:items[index].id,userId,mediaId:m.mediaId,sortOrder:m.sortOrder})));
+    const media=snapshots.flatMap(({post},index)=>{
+      const mediaOrderList=useAntiSpam&&post.media.length>1?shuffleArray(post.media):post.media;
+      return mediaOrderList.map((m,mediaIdx)=>({taskItemId:items[index].id,userId,mediaId:m.mediaId,sortOrder:useAntiSpam?mediaIdx:m.sortOrder}));
+    });
     if(media.length)await tx.taskItemMedia.createMany({data:media});
     await record(tx,userId,'TASK_CREATED','publishing_tasks',task.id);
     return taskDTO(await tx.publishingTask.findUniqueOrThrow({where:{id:task.id},include:taskInclude}));

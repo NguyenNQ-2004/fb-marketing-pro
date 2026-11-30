@@ -9,6 +9,7 @@
     token: string;
     path: string;
     text: string;
+    antiSpam: boolean;
     dialog: HTMLElement | null;
     submitted: boolean;
     cancelled: boolean;
@@ -285,38 +286,68 @@
   const UPLOAD_ERROR_PATTERN =
     /(không thể tải file của bạn lên|không thể tải tệp của bạn lên|tệp không được hỗ trợ|file couldn't be uploaded|couldn't upload|cannot upload|unable to upload|unsupported file|file is too large|vượt quá kích thước)/i;
 
-  const normalizeUploadFile = async (bytes: ArrayBuffer[], name: string, mime: string): Promise<File> => {
+  const shortenUploadFilename = (name: string, extOverride?: string): string => {
+    const cleanExt = extOverride ?? (name.match(/\.[a-z0-9]{2,5}$/i)?.[0]?.toLowerCase() || '.jpg');
+    const tag = Math.random().toString(36).slice(2, 8);
+    return name.length > 44 || extOverride ? `photo_${tag}${cleanExt}` : name;
+  };
+
+  const normalizeUploadFile = async (
+    bytes: ArrayBuffer[],
+    name: string,
+    mime: string,
+    antiSpam: boolean
+  ): Promise<File> => {
     const rawBlob = new Blob(bytes, { type: mime });
     const isWebp = mime === 'image/webp' || /\.webp$/i.test(name);
-    if (!isWebp) {
-      return new File([rawBlob], name, { type: mime });
+    const isMorphableRaster =
+      isWebp ||
+      (antiSpam &&
+        (mime === 'image/jpeg' ||
+          mime === 'image/png' ||
+          /\.(jpe?g|png)$/i.test(name)));
+    if (!isMorphableRaster) {
+      return new File([rawBlob], shortenUploadFilename(name), { type: mime });
     }
-    // Facebook Group composer rejects .webp attachments; convert cleanly to JPEG on the client.
+    // Convert WebP -> JPEG and, in anti-spam mode, apply imperceptible edge trim + micro JPEG re-encode
+    // so every group post gets a fresh baseline sRGB JPEG hash and clean short filename.
     try {
       const bitmap = await createImageBitmap(rawBlob);
+      const trimLeft = antiSpam && bitmap.width >= 100 ? Math.floor(Math.random() * 2) : 0;
+      const trimRight = antiSpam && bitmap.width >= 100 ? Math.floor(Math.random() * 2) : 0;
+      const trimTop = antiSpam && bitmap.height >= 100 ? Math.floor(Math.random() * 2) : 0;
+      const trimBottom = antiSpam && bitmap.height >= 100 ? Math.floor(Math.random() * 2) : 0;
+      const srcW = Math.max(1, bitmap.width - trimLeft - trimRight);
+      const srcH = Math.max(1, bitmap.height - trimTop - trimBottom);
       const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
+      canvas.width = srcW;
+      canvas.height = srcH;
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(bitmap, 0, 0);
+        ctx.drawImage(bitmap, trimLeft, trimTop, srcW, srcH, 0, 0, srcW, srcH);
         bitmap.close();
+        if (antiSpam) {
+          const px = Math.floor(Math.random() * Math.min(8, srcW));
+          const py = Math.floor(Math.random() * Math.min(8, srcH));
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)';
+          ctx.fillRect(px, py, 1, 1);
+        }
+        const quality = antiSpam ? 0.86 + Math.random() * 0.08 : 0.9;
         const jpegBlob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9)
+          canvas.toBlob((b) => resolve(b), 'image/jpeg', quality)
         );
         if (jpegBlob && jpegBlob.size > 0) {
-          const base = name.replace(/\.[^/.]+$/, '') || 'image';
-          return new File([jpegBlob], `${base}.jpg`, { type: 'image/jpeg' });
+          return new File([jpegBlob], shortenUploadFilename(name, '.jpg'), { type: 'image/jpeg' });
         }
       } else {
         bitmap.close();
       }
     } catch {
-      // Fall back to original File if bitmap decode is unsupported.
+      // Fall back cleanly if bitmap decode fails.
     }
-    return new File([rawBlob], name, { type: mime });
+    return new File([rawBlob], shortenUploadFilename(name), { type: mime });
   };
 
   const matchesUploadError = (text: string) => {
@@ -335,7 +366,7 @@
     const candidates = [...dlg.querySelectorAll<HTMLElement>('[role=alert],[role=status],span,div')]
       .filter((e) => visible(e) && !e.closest('[contenteditable=true]'))
       .map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim())
-      .filter((t) => t.length > 0 && t.length <= 280);
+      .filter((t) => t.length > 0 && t.length <= 900);
     return candidates.find((t) => matchesUploadError(t)) ?? null;
   };
 
@@ -351,6 +382,7 @@
         token: message.token,
         path: expected.pathname.replace(/\/$/, ''),
         text: String(message.text),
+        antiSpam: message.antiSpam !== false,
         dialog: null,
         submitted: false,
         cancelled: false,
@@ -364,6 +396,13 @@
         extraNonPostable: Array.isArray(rcPatterns.nonPostableExtra) ? rcPatterns.nonPostableExtra : [],
       };
       guard();
+      if (run.antiSpam) {
+        try {
+          window.scrollBy({ top: 100 + Math.floor(Math.random() * 200), behavior: 'smooth' });
+        } catch {}
+        await sleep(900 + Math.floor(Math.random() * 1300));
+        guard();
+      }
       // Never replace an editor the user already opened or populated.
       if (
         [...document.querySelectorAll('[role=dialog]')].some(
@@ -450,7 +489,8 @@
       const converted = await normalizeUploadFile(
         run.chunks.map((chunk) => chunk.buffer as ArrayBuffer),
         String(message.name),
-        String(message.mime)
+        String(message.mime),
+        run.antiSpam
       );
       run.files.push(converted);
       run.chunks = [];
@@ -489,8 +529,17 @@
         return null;
       };
 
-      // Always click Photo/video trigger if no multi-file input is already mounted inside the dialog.
-      if (!findInput()) {
+      const countRemoveBtns = () =>
+        buttons(
+          run!.dialog!,
+          /^(Remove(\s+(photo|video|attachment|media|file))?|Edit(\s+all)?|Xóa(\s+(ảnh|video|tệp))?|Gỡ(\s+(bỏ|ảnh|video|tệp))?|Chỉnh sửa(\s+tất cả)?)(\s|$)/i
+        ).length;
+
+      // Expand Photo/video dropzone cleanly before assigning files if no media dropzone is mounted yet.
+      const hasDropzoneText = /thêm ảnh\/video|add photos\/videos|kéo và thả|drag and drop/i.test(
+        run.dialog!.textContent ?? ''
+      );
+      if (!findInput() || (!hasDropzoneText && countRemoveBtns() === 0)) {
         const extraPhoto = new Set((run.extraPhotoLabels ?? []).map((s) => s.toLowerCase()));
         const photoRegex = /^(?:thêm\s+)?(?:photo|ảnh|hình ảnh|video)(?:\s*(?:\/|hoặc|và|and)\s*(?:video|ảnh))?(?:\s+vào\s+bài\s+viết)?$/i;
         const matchedPhoto = [...run.dialog!.querySelectorAll<HTMLElement>('[role=button],button')].filter((e) => {
@@ -512,10 +561,13 @@
             if (icons.length >= 3 && icons.length <= 6) trigger = icons[0];
           }
         }
-        if (!trigger) throw Error('MEDIA_FAILED:Không tìm thấy nút đính kèm ảnh/video trong hộp soạn bài.');
-        photoClicked = true;
-        trigger.click();
-        await sleep(300);
+        if (trigger) {
+          photoClicked = true;
+          trigger.click();
+          await sleep(350);
+        } else if (!findInput()) {
+          throw Error('MEDIA_FAILED:Không tìm thấy nút đính kèm ảnh/video trong hộp soạn bài.');
+        }
       }
 
       const input = await wait(findInput, 20000, 'MEDIA_FAILED:Không tìm thấy ô chọn tệp ảnh/video.');
@@ -527,10 +579,10 @@
       const files = new DataTransfer();
       for (const file of run.files) files.items.add(file);
       input.files = files.files;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      // Dispatch only 'change' on file inputs (matches native file picker and avoids double React upload).
       input.dispatchEvent(new Event('change', { bubbles: true }));
       // Let React/Comet mount thumbnail previews and upload progressbars before polling.
-      await sleep(700);
+      await sleep(800);
 
       const expectedCount = run.files.length;
       const countPreviews = () =>
@@ -543,13 +595,7 @@
           return node.naturalWidth >= 80 && node.naturalHeight >= 80;
         }).length;
 
-      const countRemoveBtns = () =>
-        buttons(
-          run!.dialog!,
-          /^(Remove(\s+(photo|video|attachment|media|file))?|Edit(\s+all)?|Xóa(\s+(ảnh|video|tệp))?|Gỡ(\s+(bỏ|ảnh|video|tệp))?|Chỉnh sửa(\s+tất cả)?)(\s|$)/i
-        ).length;
-
-      // If input.change produced zero reaction after 3.5s, try a DragEvent drop fallback on the dialog/editor.
+      // If input.change produced zero reaction after 8s, try a DragEvent drop fallback on the dialog/editor.
       let dropTried = false;
       const attachStartedAt = Date.now();
       const attachDone = () => {
@@ -564,7 +610,7 @@
         const busy = [...run!.dialog!.querySelectorAll('[role=progressbar],[aria-busy=true]')].some(visible);
         const removeBtns = countRemoveBtns();
         const previews = countPreviews();
-        if (!busy && !removeBtns && !previews && !dropTried && Date.now() - attachStartedAt >= 3500) {
+        if (!busy && !removeBtns && !previews && !dropTried && Date.now() - attachStartedAt >= 8000) {
           dropTried = true;
           try {
             const targetEl =
@@ -616,6 +662,10 @@
         .find((line) => line.length >= 10);
       const postSnippet = firstLine ? firstLine.slice(0, 40).toLowerCase() : '';
 
+      if (run.antiSpam) {
+        await sleep(900 + Math.floor(Math.random() * 900));
+        guard();
+      }
       // Mark before the click: navigation/timeout after this point is uncertain,
       // and this run can never click Post a second time.
       run.submitted = true;

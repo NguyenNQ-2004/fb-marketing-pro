@@ -12,12 +12,14 @@ import {
 import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
+import { shuffleArray } from '@fb-marketing-pro/shared';
 import {
   cacheMediaInExtension,
   clearExtensionSafetyLock,
   getExtensionSyncStatus,
   openFacebookGroupsJoins,
   scanGroupsWithMeta,
+  setExtensionAntiSpam,
   setExtensionLoopConfig,
   setExtensionPostDelay,
   startExtensionTaskQueue,
@@ -66,9 +68,17 @@ export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
   const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
+  const [antiSpamEnabled, setAntiSpamEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('fb_post_pro_anti_spam_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [autoStartExtension, setAutoStartExtension] = useState<boolean>(true);
   const [loopEnabled, setLoopEnabled] = useState<boolean>(false);
   const [loopDelayMinutes, setLoopDelayMinutes] = useState<number>(10);
+  const draftContentRef = useRef<HTMLTextAreaElement | null>(null);
   const [syncStatus, setSyncStatus] = useState<ExtensionSyncStatus | null>(null);
   const [scanningGroups, setScanningGroups] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -686,6 +696,42 @@ export const PostComposerPage: React.FC = () => {
     }
   };
 
+  const handleAntiSpamChange = (nextEnabled: boolean) => {
+    setAntiSpamEnabled(nextEnabled);
+    try {
+      window.localStorage.setItem('fb_post_pro_anti_spam_v1', nextEnabled ? 'true' : 'false');
+    } catch {}
+    if (!IS_DEMO_MODE && currentUser?.id) {
+      void setExtensionAntiSpam(currentUser.id, nextEnabled).catch(() => {});
+    }
+  };
+
+  const handleInsertSpintax = async () => {
+    if (!activeDraft) return;
+    const snippet = '{mẫu câu 1|mẫu câu 2}';
+    const el = draftContentRef.current;
+    const cur = activeDraft.content;
+    const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+    const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+    const nextVal = `${cur.slice(0, start)}${snippet}${cur.slice(end)}`;
+    if (!currentUser) {
+      setGuestDraftContentBySlot((prev) => ({
+        ...prev,
+        [activeSlotNumber]: {
+          content: nextVal,
+          linkUrl: prev[activeSlotNumber]?.linkUrl ?? null,
+        },
+      }));
+    } else {
+      await updateDraftSlot(activeSlotNumber, { content: nextVal });
+    }
+    window.requestAnimationFrame(() => {
+      if (!draftContentRef.current) return;
+      draftContentRef.current.focus();
+      draftContentRef.current.setSelectionRange(start + 1, start + 10);
+    });
+  };
+
   const handleQuickScanGroups = async () => {
     if (!requireAuth('Đăng nhập để quét danh sách nhóm Facebook qua Extension.')) return;
     if (IS_DEMO_MODE || !currentUser || scanningGroups) return;
@@ -875,22 +921,34 @@ export const PostComposerPage: React.FC = () => {
       scheduledIso = converted;
     }
 
-    // Build exact per-draft (post, destination) pairs — NO implicit Cartesian product
+    // Build pairs cleanly:
+    // - Anti-spam ON: pool unique assigned destinations, shuffle both destinations & checked drafts,
+    //   and rotate drafts round-robin so every destination gets 1 post with natural variation.
+    // - Anti-spam OFF: exact explicit per-draft (post, destination) mapping.
     const pairs: PreviewPublishPair[] = [];
     if (targetType === 'GROUP') {
       const groupMap = new Map(profileGroups.map((g) => [g.id, g]));
-      for (const post of chosenDrafts) {
-        const assignedIds = (groupIdsByDraftId[post.id] ?? []).filter((id) => groupMap.has(id));
-        if (assignedIds.length === 0) {
+      if (antiSpamEnabled) {
+        const poolIds = [
+          ...new Set(
+            chosenDrafts.flatMap((post) =>
+              (groupIdsByDraftId[post.id] ?? []).filter((id) => groupMap.has(id))
+            )
+          ),
+        ];
+        if (poolIds.length === 0) {
           addToast(
             'error',
-            `Bài nháp #${post.slotNumber} chưa được gán nhóm đích`,
-            `Hãy mở tab Bài ${post.slotNumber} và chọn ít nhất 1 nhóm Facebook ở cột bên phải.`
+            'Chưa chọn nhóm Facebook đích nào',
+            'Hãy chọn ít nhất 1 nhóm Facebook ở danh sách bên phải cho bài viết.'
           );
           return;
         }
-        for (const gid of assignedIds) {
+        const shuffledGroups = shuffleArray(poolIds);
+        const rotatedDrafts = chosenDrafts.length > 1 ? shuffleArray(chosenDrafts) : chosenDrafts;
+        shuffledGroups.forEach((gid, idx) => {
           const grp = groupMap.get(gid)!;
+          const post = rotatedDrafts[idx % rotatedDrafts.length];
           pairs.push({
             pairKey: `${post.id}::${grp.id}`,
             post,
@@ -898,6 +956,28 @@ export const PostComposerPage: React.FC = () => {
             destinationName: grp.groupName,
             destinationUrl: grp.groupUrl,
           });
+        });
+      } else {
+        for (const post of chosenDrafts) {
+          const assignedIds = (groupIdsByDraftId[post.id] ?? []).filter((id) => groupMap.has(id));
+          if (assignedIds.length === 0) {
+            addToast(
+              'error',
+              `Bài nháp #${post.slotNumber} chưa được gán nhóm đích`,
+              `Hãy mở tab Bài ${post.slotNumber} và chọn ít nhất 1 nhóm Facebook ở cột bên phải.`
+            );
+            return;
+          }
+          for (const gid of assignedIds) {
+            const grp = groupMap.get(gid)!;
+            pairs.push({
+              pairKey: `${post.id}::${grp.id}`,
+              post,
+              destinationId: grp.id,
+              destinationName: grp.groupName,
+              destinationUrl: grp.groupUrl,
+            });
+          }
         }
       }
     } else {
@@ -916,20 +996,27 @@ export const PostComposerPage: React.FC = () => {
       const publishablePageMap = new Map(
         accountPages.filter((p) => p.canPublish).map((p) => [p.id, p])
       );
-      for (const post of chosenDrafts) {
-        const assignedIds = (pageIdsByDraftId[post.id] ?? []).filter((id) =>
-          publishablePageMap.has(id)
-        );
-        if (assignedIds.length === 0) {
+      if (antiSpamEnabled) {
+        const poolIds = [
+          ...new Set(
+            chosenDrafts.flatMap((post) =>
+              (pageIdsByDraftId[post.id] ?? []).filter((id) => publishablePageMap.has(id))
+            )
+          ),
+        ];
+        if (poolIds.length === 0) {
           addToast(
             'error',
-            `Bài nháp #${post.slotNumber} chưa được gán Fanpage đích`,
-            `Hãy mở tab Bài ${post.slotNumber} và chọn ít nhất 1 Fanpage có quyền đăng.`
+            'Chưa chọn Fanpage đích nào',
+            'Hãy chọn ít nhất 1 Fanpage có quyền đăng.'
           );
           return;
         }
-        for (const pid of assignedIds) {
+        const shuffledPages = shuffleArray(poolIds);
+        const rotatedDrafts = chosenDrafts.length > 1 ? shuffleArray(chosenDrafts) : chosenDrafts;
+        shuffledPages.forEach((pid, idx) => {
           const page = publishablePageMap.get(pid)!;
+          const post = rotatedDrafts[idx % rotatedDrafts.length];
           pairs.push({
             pairKey: `${post.id}::${page.id}`,
             post,
@@ -937,6 +1024,30 @@ export const PostComposerPage: React.FC = () => {
             destinationName: page.pageName,
             destinationUrl: page.pageUrl,
           });
+        });
+      } else {
+        for (const post of chosenDrafts) {
+          const assignedIds = (pageIdsByDraftId[post.id] ?? []).filter((id) =>
+            publishablePageMap.has(id)
+          );
+          if (assignedIds.length === 0) {
+            addToast(
+              'error',
+              `Bài nháp #${post.slotNumber} chưa được gán Fanpage đích`,
+              `Hãy mở tab Bài ${post.slotNumber} và chọn ít nhất 1 Fanpage có quyền đăng.`
+            );
+            return;
+          }
+          for (const pid of assignedIds) {
+            const page = publishablePageMap.get(pid)!;
+            pairs.push({
+              pairKey: `${post.id}::${page.id}`,
+              post,
+              destinationId: page.id,
+              destinationName: page.pageName,
+              destinationUrl: page.pageUrl,
+            });
+          }
         }
       }
     }
@@ -954,6 +1065,7 @@ export const PostComposerPage: React.FC = () => {
       executionMode: targetType === 'GROUP' ? 'MANUAL_GROUP' : 'META_PAGE_API',
       scheduledAt: pendingScheduledIso,
       idempotencyKey: pendingIdempotencyKey,
+      antiSpam: antiSpamEnabled,
       pairs: finalPairs.map((p) => ({
         postId: p.post.id,
         groupId: targetType === 'GROUP' ? p.destinationId : null,
@@ -994,6 +1106,7 @@ export const PostComposerPage: React.FC = () => {
       void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay, {
         loopEnabled,
         loopDelayMinutes: safeLoopDelay,
+        antiSpamEnabled,
       })
         .then(async () => {
           addToast(
@@ -1174,10 +1287,12 @@ export const PostComposerPage: React.FC = () => {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
         const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
+        await setExtensionAntiSpam(currentUser.id, antiSpamEnabled).catch(() => {});
         try {
           await startExtensionTaskQueue(currentUser.id, task.id, safeDelay, {
             loopEnabled,
             loopDelayMinutes: safeLoopDelay,
+            antiSpamEnabled,
           });
           const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
           if (nextStatus) setSyncStatus(nextStatus);
@@ -1216,10 +1331,12 @@ export const PostComposerPage: React.FC = () => {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
         const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
+        await setExtensionAntiSpam(currentUser.id, antiSpamEnabled).catch(() => {});
         try {
           await startExtensionTaskQueue(currentUser.id, task.id, safeDelay, {
             loopEnabled,
             loopDelayMinutes: safeLoopDelay,
+            antiSpamEnabled,
           });
           const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
           if (nextStatus) setSyncStatus(nextStatus);
@@ -1258,10 +1375,22 @@ export const PostComposerPage: React.FC = () => {
     }
   };
 
-  // Accurate exact pair count across checked drafts (never Cartesian product)
+  // Accurate exact pair count across checked drafts
   const totalAssignedPairsCount = useMemo(() => {
     const validGroupIds = new Set(profileGroups.map((g) => g.id));
     const validPageIds = new Set(accountPages.filter((p) => p.canPublish).map((p) => p.id));
+    if (antiSpamEnabled) {
+      const uniqueIds = new Set<string>();
+      for (const draft of draftPosts) {
+        if (!selectedDraftIds.includes(draft.id)) continue;
+        const list = targetType === 'GROUP' ? groupIdsByDraftId[draft.id] ?? [] : pageIdsByDraftId[draft.id] ?? [];
+        const validSet = targetType === 'GROUP' ? validGroupIds : validPageIds;
+        for (const id of list) {
+          if (validSet.has(id)) uniqueIds.add(id);
+        }
+      }
+      return uniqueIds.size;
+    }
     let count = 0;
     for (const draft of draftPosts) {
       if (!selectedDraftIds.includes(draft.id)) continue;
@@ -1272,7 +1401,7 @@ export const PostComposerPage: React.FC = () => {
       }
     }
     return count;
-  }, [draftPosts, selectedDraftIds, targetType, groupIdsByDraftId, pageIdsByDraftId, profileGroups, accountPages]);
+  }, [antiSpamEnabled, draftPosts, selectedDraftIds, targetType, groupIdsByDraftId, pageIdsByDraftId, profileGroups, accountPages]);
 
   const allVisibleGroupsSelected =
     filteredGroups.length > 0 && filteredGroups.every((g) => selectedGroupIds.includes(g.id));
@@ -1536,6 +1665,26 @@ export const PostComposerPage: React.FC = () => {
                   />
                 </div>
               )}
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  An toàn tài khoản
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleAntiSpamChange(!antiSpamEnabled)}
+                  title="Tự xoay vòng các bài đã chọn, xáo trộn thứ tự nhóm & ảnh, đổi mã hash ảnh mỗi lượt đăng và thêm độ trễ ngẫu nhiên"
+                  className={`h-9 px-3 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+                    antiSpamEnabled
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {antiSpamEnabled ? 'verified_user' : 'shield'}
+                  </span>
+                  <span>Chống spam {antiSpamEnabled ? '(Bật)' : '(Tắt)'}</span>
+                </button>
+              </div>
             </>
           )}
 
@@ -1579,6 +1728,14 @@ export const PostComposerPage: React.FC = () => {
             )}
           </button>
         </div>
+        {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (postDelayMinutes < 4 || (loopEnabled && loopDelayMinutes < 60)) && (
+          <div className="w-full mt-1 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-[15px] text-amber-600 shrink-0">warning</span>
+            <span>
+              Khuyến nghị đặt <strong>Giãn cách ≥ 5 phút</strong> và <strong>Nghỉ vòng ≥ 120 phút</strong> (kèm bật <strong>Chống spam</strong> &amp; chọn 2–3 bài biến thể) để hạn chế Facebook khóa đăng nhóm.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Live Immediate Publish Control Card */}
@@ -2034,10 +2191,22 @@ export const PostComposerPage: React.FC = () => {
 
               {/* Text Content */}
               <div>
-                <label htmlFor="draft-content" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Nội dung bài viết (tùy chọn nếu đã có ảnh/video hoặc link)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="draft-content" className="block text-xs font-semibold text-slate-700">
+                    Nội dung bài viết (tùy chọn nếu đã có ảnh/video hoặc link)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleInsertSpintax()}
+                    title="Chèn cú pháp đảo câu ngẫu nhiên cho từng nhóm"
+                    className="h-6 px-2 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-[13px]">shuffle</span>
+                    Chèn đảo câu {'{A|B}'}
+                  </button>
+                </div>
                 <textarea
+                  ref={draftContentRef}
                   id="draft-content"
                   rows={6}
                   value={activeDraft.content}
@@ -2841,6 +3010,8 @@ export const PostComposerPage: React.FC = () => {
         initialPairs={pendingPairs}
         postDelayMinutes={postDelayMinutes}
         onPostDelayChange={handlePostDelayChange}
+        antiSpamEnabled={antiSpamEnabled}
+        onAntiSpamChange={handleAntiSpamChange}
         autoStartExtension={autoStartExtension}
         onAutoStartExtensionChange={setAutoStartExtension}
         loopEnabled={loopEnabled}

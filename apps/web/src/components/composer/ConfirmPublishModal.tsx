@@ -25,6 +25,8 @@ interface ConfirmPublishModalProps {
   initialPairs: PreviewPublishPair[];
   postDelayMinutes?: number;
   onPostDelayChange?: (minutes: number) => void;
+  antiSpamEnabled?: boolean;
+  onAntiSpamChange?: (enabled: boolean) => void;
   autoStartExtension?: boolean;
   onAutoStartExtensionChange?: (enabled: boolean) => void;
   loopEnabled?: boolean;
@@ -44,6 +46,8 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
   initialPairs,
   postDelayMinutes = 2,
   onPostDelayChange,
+  antiSpamEnabled = true,
+  onAntiSpamChange,
   autoStartExtension = true,
   onAutoStartExtensionChange,
   loopEnabled = false,
@@ -179,6 +183,24 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
 
           {!IS_DEMO_MODE && executionMode === 'MANUAL_GROUP' && !scheduledAtIso && (
             <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 text-xs text-slate-800 space-y-2.5">
+              {onAntiSpamChange && (
+                <label className="flex items-start gap-2 cursor-pointer select-none pb-2 border-b border-blue-200/70">
+                  <input
+                    type="checkbox"
+                    checked={antiSpamEnabled}
+                    onChange={(e) => onAntiSpamChange(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <span className="font-semibold text-emerald-900">
+                      Chống spam tự động (Đảo nội dung, đảo mã/thứ tự ảnh &amp; giãn cách ngẫu nhiên)
+                    </span>
+                    <span className="block text-[11px] text-slate-600 mt-0.5">
+                      Tự biến thể câu {'{A|B}'}, xáo trộn thứ tự nhóm &amp; ảnh, đổi hash file ảnh trước khi đẩy lên Facebook.
+                    </span>
+                  </span>
+                </label>
+              )}
               {onPostDelayChange && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="confirm-post-delay" className="font-semibold text-slate-800">
