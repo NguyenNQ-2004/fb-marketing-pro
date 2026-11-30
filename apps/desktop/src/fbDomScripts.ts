@@ -26,6 +26,7 @@ export interface ComposerRunArgs {
 }
 
 export async function readFacebookIdentityInPage(): Promise<IdentityPageResult | null> {
+  if (/\/(login|checkpoint|challenge)(\/|\.|$)/i.test(location.pathname)) return null;
   const PLACEHOLDER_NAMES = new Set([
     'facebook',
     'facebook lite',
@@ -100,8 +101,8 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
 
   if (!displayName && document.title) {
     const cleanedTitle = document.title
-      .replace(/^\(\d+\)\s*/, '')
-      .replace(/\s*\|\s*Facebook$/i, '')
+      .replace(/^\(\d+\+?\)\s*/, '')
+      .replace(/\s*[-|–]\s*Facebook$/i, '')
       .trim();
     if (!isPlaceholder(cleanedTitle)) displayName = cleanedTitle;
   }
@@ -110,7 +111,16 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
   if (!displayName) return null;
 
   let avatarUrl: string | null = null;
-  const imgs = [...document.querySelectorAll<HTMLImageElement>('[role=main] image, [role=main] img')];
+  const imgs = [...document.querySelectorAll('[role=main] image, [role=main] img')]
+    .filter((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.width >= 60 && rect.height >= 60 && rect.top >= -120 && rect.top <= 750 &&
+        Math.abs(rect.width - rect.height) <= Math.max(rect.width, rect.height) * 0.35;
+    })
+    .sort((a, b) => {
+      const masked = (el: Element) => Number(Boolean(el.closest('svg')?.querySelector('mask')));
+      return masked(b) - masked(a) || b.getBoundingClientRect().width - a.getBoundingClientRect().width;
+    });
   for (const el of imgs) {
     const src = el.getAttribute('xlink:href') || el.getAttribute('href') || (el as HTMLImageElement).currentSrc || (el as HTMLImageElement).src;
     if (src && src.startsWith('https://') && /scontent|fbcdn/i.test(src)) {
@@ -129,37 +139,23 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
 export async function readFacebookGroupsInPage(): Promise<{ groups: GroupReadItem[]; complete: boolean }> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   let stableRounds = 0;
-  let prevHeight = 0;
-
-  for (let i = 0; i < 45; i++) {
-    window.scrollTo(0, document.body.scrollHeight);
-    await sleep(650);
-    const nextHeight = document.body.scrollHeight;
-    if (nextHeight === prevHeight) {
-      stableRounds++;
-      if (stableRounds >= 4) break;
-    } else {
-      stableRounds = 0;
-      prevHeight = nextHeight;
-    }
-  }
-
   const seen = new Map<string, GroupReadItem>();
+  const collect = () => {
   const links = [...document.querySelectorAll<HTMLAnchorElement>('a[href*="/groups/"]')];
   for (const a of links) {
     const m = a.href.match(/^https:\/\/(?:www|m|web)\.facebook\.com\/groups\/([^/?#]+)/i);
     if (!m) continue;
     const slug = m[1];
-    if (['feed', 'discover', 'joins', 'create', 'notifications', 'categories', 'search'].includes(slug.toLowerCase())) {
+    if (['feed', 'discover', 'joins', 'create', 'notifications', 'categories', 'search', 'you', 'yourgroups', 'admin', 'pending'].includes(slug.toLowerCase())) {
       continue;
     }
     const groupUrl = `https://www.facebook.com/groups/${slug}`;
     const card = a.closest('[role=listitem], [role=article], div');
-    const rawName = (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    const rawName = (a.innerText || a.getAttribute('aria-label') || a.querySelector('img')?.getAttribute('alt') || '').trim();
     if (!rawName || /^(Xem nhóm|View group|Truy cập nhóm|Visit group|Nhóm|Groups)$/i.test(rawName)) {
       continue;
     }
-    const nameLine = rawName.split(/\n/)[0].trim();
+    const nameLine = rawName.split(/\n/)[0].replace(/\s+/g, ' ').trim();
     if (nameLine.length < 2 || nameLine.length > 250) continue;
 
     let avatarUrl: string | null = null;
@@ -182,8 +178,31 @@ export async function readFacebookGroupsInPage(): Promise<{ groups: GroupReadIte
       });
     }
   }
+  };
 
-  return { groups: [...seen.values()], complete: stableRounds >= 4 };
+  // Keep rows as they appear: Facebook may remove earlier cards while scrolling.
+  collect();
+  const main = document.querySelector('[role="main"]') ?? document.body;
+  const scrollRoot = [...main.querySelectorAll<HTMLElement>('*'), main as HTMLElement]
+    .filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100 && el.scrollHeight > el.clientHeight)
+    .sort((a, b) => b.clientHeight - a.clientHeight)[0] ?? document.scrollingElement ?? document.documentElement;
+  for (let i = 0; i < 80 && seen.size < 2000; i++) {
+    const beforeCount = seen.size;
+    const beforeTop = scrollRoot.scrollTop;
+    const beforeHeight = scrollRoot.scrollHeight;
+    scrollRoot.scrollTop += Math.max(400, scrollRoot.clientHeight * 0.8);
+    await sleep(650);
+    collect();
+    const atBottom = scrollRoot.scrollTop + scrollRoot.clientHeight >= scrollRoot.scrollHeight - 5;
+    if (atBottom && seen.size === beforeCount && scrollRoot.scrollHeight === beforeHeight && scrollRoot.scrollTop === beforeTop) {
+      stableRounds++;
+      if (stableRounds >= 4) break;
+    } else {
+      stableRounds = 0;
+    }
+  }
+
+  return { groups: [...seen.values()].slice(0, 2000), complete: seen.size > 0 && stableRounds >= 4 };
 }
 
 export async function runFacebookGroupPostInPage(args: ComposerRunArgs): Promise<{

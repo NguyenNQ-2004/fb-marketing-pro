@@ -38,7 +38,7 @@ export function FacebookGroupsImportModal({
     if (!currentUser) return;
     setBusy(true); setError('');
     try {
-      const data = await scanGroupsWithMeta(currentUser.id);
+      const data = await scanGroupsWithMeta(currentUser.id, selectedAccountId);
       const unique = [...new Map(data.groups.map((g) => [g.groupUrl.toLowerCase(), g])).values()];
       setScannedProfile(data.profile);
       setRows(unique);
@@ -102,9 +102,9 @@ export function FacebookGroupsImportModal({
   const handleOpenFacebookJoins = async () => {
     if (!currentUser) return;
     try {
-      await openFacebookGroupsJoins(currentUser.id);
-    } catch {
-      window.open('https://www.facebook.com/groups/joins/', '_blank', 'noopener,noreferrer');
+      await openFacebookGroupsJoins(currentUser.id, selectedAccountId);
+    } catch (cause) {
+      setError((cause as Error).message);
     }
   };
 

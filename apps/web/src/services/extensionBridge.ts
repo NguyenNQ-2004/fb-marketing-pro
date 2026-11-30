@@ -288,10 +288,12 @@ export async function clearExtensionSafetyLock(userId: string): Promise<void> {
   await extensionRequest(userId, 'clear-safety-lock');
 }
 
-export async function openFacebookGroupsJoins(userId: string): Promise<void> {
+export async function openFacebookGroupsJoins(userId: string, accountId?: string | null): Promise<void> {
   const desktop = getDesktopBridge();
   if (desktop) {
-    await desktop.openProfileBrowser('acc-local-1');
+    if (!accountId) throw Error('Hãy chọn hồ sơ Facebook trước khi mở danh sách nhóm.');
+    const result = await desktop.openProfileBrowser(accountId, 'groups');
+    if (!result.ok) throw Error(result.error ?? 'Không mở được trình duyệt nhóm Facebook.');
     return;
   }
   await extensionRequest(userId, 'open-fb-groups');

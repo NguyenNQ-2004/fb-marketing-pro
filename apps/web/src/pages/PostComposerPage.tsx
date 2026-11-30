@@ -2589,8 +2589,8 @@ export const PostComposerPage: React.FC = () => {
                         onClick={() => {
                           if (!requireAuth('Đăng nhập để mở nhanh trang Nhóm Facebook trên Chrome.')) return;
                           if (currentUser) {
-                            void openFacebookGroupsJoins(currentUser.id).catch(() =>
-                              addToast('warning', 'Không mở được trang Nhóm FB qua extension')
+                            void openFacebookGroupsJoins(currentUser.id, selectedAccountId).catch((cause) =>
+                              addToast('warning', 'Không mở được trang Nhóm FB', (cause as Error).message)
                             );
                           }
                         }}

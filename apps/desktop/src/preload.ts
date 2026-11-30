@@ -13,8 +13,8 @@ contextBridge.exposeInMainWorld('fbDesktop', {
     ipcRenderer.invoke('desktop:set-account-proxy', { accountId, proxyUrl }),
   testAccountProxy: (accountId: string, proxyUrl?: string | null) =>
     ipcRenderer.invoke('desktop:test-account-proxy', { accountId, proxyUrl }),
-  openProfileBrowser: (accountId: string) =>
-    ipcRenderer.invoke('desktop:open-profile-browser', accountId),
+  openProfileBrowser: (accountId: string, destination?: 'groups') =>
+    ipcRenderer.invoke('desktop:open-profile-browser', accountId, destination),
   importAccountCookies: (accountId: string, cookieText: string) =>
     ipcRenderer.invoke('desktop:import-account-cookies', { accountId, cookieText }),
   syncProfileFromBrowser: (accountId: string) =>

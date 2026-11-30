@@ -118,8 +118,8 @@ app.whenReady().then(async () => {
     runner.testProxy(payload.accountId, payload.proxyUrl)
   );
 
-  ipcMain.handle('desktop:open-profile-browser', (_e, accountId: string) =>
-    runner.openProfileBrowser(accountId)
+  ipcMain.handle('desktop:open-profile-browser', (_e, accountId: string, destination?: 'groups') =>
+    runner.openProfileBrowser(accountId, destination)
   );
 
   ipcMain.handle('desktop:import-account-cookies', (_e, payload: { accountId: string; cookieText: string }) =>
