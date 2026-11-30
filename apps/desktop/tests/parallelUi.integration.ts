@@ -17,7 +17,7 @@ test('main-page profile presets survive switching/reload and run together with c
   try {
     const now = new Date().toISOString();
     const accounts = ['A', 'B'].map(id => ({ id, userId: 'local-owner', displayName: `Tài khoản ${id}`, facebookUid: null, avatarUrl: null, connectionType: 'MANUAL_PROFILE', status: 'UNVERIFIED', createdAt: now, updatedAt: now }));
-    const groups = ['A', 'B'].map((id, index) => ({ id: `group-${id}`, userId: 'local-owner', facebookAccountId: id, groupName: `Nhóm ${id}`, groupUrl: `https://www.facebook.com/groups/${index + 100}`, groupUid: String(index + 100), avatarUrl: null, requiresApproval: false, createdAt: now, updatedAt: now }));
+    const groups = ['A', 'B'].map(id => ({ id: `group-${id}`, userId: 'local-owner', facebookAccountId: id, groupName: `Nhóm ${id}`, groupUrl: 'https://www.facebook.com/groups/100', groupUid: '100', avatarUrl: null, requiresApproval: false, createdAt: now, updatedAt: now }));
     const posts = ['A', 'B'].map(id => ({ id: `post-${id}`, userId: 'local-owner', facebookAccountId: id, slotNumber: 1, status: 'DRAFT', content: `Nội dung ban đầu ${id}`, linkUrl: null, savedName: null, media: [{ id: `image-${id}`, originalName: `${id}.png`, mimeType: 'image/png', mediaType: 'IMAGE', status: 'READY', sizeBytes: 12, sortOrder: 0, previewUrl: `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><rect width="30" height="30" fill="${id === 'A' ? 'blue' : 'red'}"/></svg>` }], createdAt: now, updatedAt: now }));
     const database = { accounts, groups, posts, tasks: [], pages: [], collections: [], collectionItems: [], devices: [], orders: [], auditLogs: [] };
     await page.addInitScript(`

@@ -612,7 +612,6 @@ export class DesktopBrowserRunner {
       }
       const accountIds = new Set<string>();
       const facebookUids = new Set<string>();
-      const destinations = new Map<string, string>();
       for (const id of parallelTaskIds) {
         const member = ws!.tasks.find(candidate => candidate.id === id);
         const account = ws!.accounts.find(candidate => candidate.id === member?.facebookAccountId);
@@ -626,10 +625,7 @@ export class DesktopBrowserRunner {
         for (const item of member.items) {
           const group = ws!.groups.find(candidate => candidate.id === item.groupId);
           if (!group || group.facebookAccountId !== account.id) throw new Error('Nhóm đăng song song phải thuộc đúng hồ sơ đã chọn.');
-          const key = group.groupUid || normalizeFacebookGroupUrl(group.groupUrl)?.toLowerCase();
-          if (!key) throw new Error('Đường dẫn nhóm không hợp lệ.');
-          if (destinations.has(key) && destinations.get(key) !== account.id) throw new Error('Không chọn cùng một nhóm cho nhiều tài khoản trong một lượt đăng song song.');
-          destinations.set(key, account.id);
+          if (!normalizeFacebookGroupUrl(group.groupUrl)) throw new Error('Đường dẫn nhóm không hợp lệ.');
         }
       }
     }

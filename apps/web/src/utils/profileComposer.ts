@@ -2,7 +2,6 @@ import type { FacebookAccount, FacebookGroup, Post } from '../types/domain';
 import type { ProfileComposerSettings } from '../types/domain';
 export type { ProfileComposerSettings } from '../types/domain';
 import { validatePostForPublish } from './validation';
-import { parallelGroupKey } from './accountParallel';
 
 export const defaultProfileComposer = (): ProfileComposerSettings => ({
   activeSlotNumber: 1, selectedDraftIds: [], groupIdsByDraftId: {}, pageIdsByDraftId: {},
@@ -66,16 +65,10 @@ export function buildSavedProfilePlan(account: FacebookAccount, posts: Post[], g
 
 export function validateParallelProfiles(plans: ReturnType<typeof buildSavedProfilePlan>[]) {
   if (plans.length < 2 || plans.length > 10) throw Error('Chọn từ 2 đến 10 hồ sơ đã cấu hình.');
-  const seen = new Map<string, string>();
   const identities = new Set<string>();
   for (const plan of plans) {
     if (plan.account.status === 'DISCONNECTED') throw Error('Có hồ sơ đã ngắt kết nối.');
     if (plan.account.facebookUid && identities.has(plan.account.facebookUid)) throw Error('Hai hồ sơ đang dùng cùng tài khoản Facebook.');
     if (plan.account.facebookUid) identities.add(plan.account.facebookUid);
-    for (const { group } of plan.pairs) {
-      const key = parallelGroupKey(group);
-      if (seen.has(key) && seen.get(key) !== plan.account.id) throw Error('Một nhóm đang được gán cho hai hồ sơ. Hãy chọn các nhóm khác nhau.');
-      seen.set(key, plan.account.id);
-    }
   }
 }

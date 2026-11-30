@@ -25,8 +25,10 @@ test('saved profile plans use exact account posts, images and assigned groups', 
   assert.throws(() => buildSavedProfilePlan(accounts[0], posts, groups, { ...defaultProfileComposer(), selectedDraftIds: ['post-B'] }), /Chưa tick bài/);
 });
 
-test('rejects cross-account duplicate group destinations', () => {
+test('allows different accounts to select the same group with their own posts', () => {
   const duplicateGroups = groups.map(group => ({ ...group, groupUid: '12345' }));
   const plans = accounts.map(account => buildSavedProfilePlan(account, posts, duplicateGroups, { ...defaultProfileComposer(), selectedDraftIds: [`post-${account.id}`], groupIdsByDraftId: { [`post-${account.id}`]: [`group-${account.id}`] } }));
-  assert.throws(() => validateParallelProfiles(plans), /Một nhóm đang được gán/);
+  assert.doesNotThrow(() => validateParallelProfiles(plans));
+  assert.equal(plans[0].pairs[0].post.media[0].id, 'image-A');
+  assert.equal(plans[1].pairs[0].post.media[0].id, 'image-B');
 });

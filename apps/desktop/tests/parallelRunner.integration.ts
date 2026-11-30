@@ -211,3 +211,22 @@ test('profile composer preferences persist separately without changing its proxy
     expect(reopened.B?.composerSettings).toBeUndefined();
   } finally { await f.cleanup(); }
 });
+
+test('different Facebook accounts can post their separate content/images to the same group', async () => {
+  const f = fixture();
+  try {
+    const workspace = f.store.loadWorkspace()!;
+    const first = workspace.groups.find(group => group.id === 'A-1')!;
+    const second = workspace.groups.find(group => group.id === 'B-1')!;
+    second.groupUrl = first.groupUrl; second.groupUid = first.groupUid;
+    workspace.tasks[1].items[0].destinationUrlSnapshot = first.groupUrl;
+    f.store.saveWorkspace(workspace);
+    await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'] });
+    await until(() => f.calls.length === 2);
+    expect(f.calls[0].url).toBe(f.calls[1].url);
+    expect(f.calls[0].args.text).toBe('A content');
+    expect(f.calls[1].args.text).toBe('B content');
+    expect(f.calls[0].args.media[0].name).toBe('A.jpg');
+    expect(f.calls[1].args.media[0].name).toBe('B.jpg');
+  } finally { await f.cleanup(); }
+});

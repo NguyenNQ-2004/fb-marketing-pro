@@ -14,7 +14,9 @@ Click **Đăng nhiều TK** to expand the inline account selector. Choose prepar
 profiles and set the common posting delay, repeat toggle and rest between rounds.
 No separate composition dialog is required. At most two profiles post concurrently,
 with one group active per profile and each profile's own browser data and proxy.
-Groups shared by two selected profiles are rejected before starting.
+Different Facebook accounts may select the same group; each retains its own
+post content and media. Two profiles logged into the same Facebook identity are
+still rejected to keep one active operation per actual account.
 
 If repeat is enabled, an account that finishes waits for every other selected
 account to finish. The common rest starts only after the entire round completes;
