@@ -271,21 +271,24 @@ export const AccountsPage: React.FC = () => {
       try {
         const synced = await syncProfileWithExtension(currentUser.id, acc.id);
         await retryConnection();
+        const hasName = Boolean(synced?.displayName && !/^facebook(?: #\d+)?$/i.test(synced.displayName.trim()));
         addToast(
-          synced ? 'success' : 'info',
-          synced ? `Đã cập nhật hồ sơ: ${synced.displayName}` : 'Chưa thấy thay đổi từ Facebook',
-          synced?.avatarUrl
+          hasName ? 'success' : 'warning',
+          hasName ? `Đã cập nhật tên: ${synced!.displayName}` : 'Chưa đọc được tên và ảnh Facebook',
+          hasName && synced?.avatarUrl
             ? IS_DESKTOP_APP
               ? 'Đã đồng bộ tên và ảnh đại diện từ trình duyệt riêng của hồ sơ.'
               : 'Đã đồng bộ tên và ảnh đại diện từ trình duyệt Chrome.'
+            : hasName
+            ? 'Đã cập nhật tên. Chưa đọc được ảnh đại diện; giữ ảnh hiện tại.'
             : IS_DESKTOP_APP
-            ? 'Hãy bấm "Mở trình duyệt FB" để đăng nhập Facebook trên hồ sơ này trước.'
+            ? 'Mới nhận được thông tin phiên đăng nhập. Hãy mở trang cá nhân Facebook, chờ tải xong rồi thử lại.'
             : 'Hãy đảm bảo đã đăng nhập Facebook và cấp quyền đọc Facebook trong extension.'
         );
       } catch (error) {
         addToast(
           'warning',
-          'Chưa đồng bộ được tên & ảnh từ Extension',
+          'Chưa đồng bộ được tên & ảnh Facebook',
           error instanceof Error ? error.message : 'Kiểm tra kết nối extension rồi thử lại.'
         );
       } finally {

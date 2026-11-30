@@ -410,16 +410,35 @@ export class DesktopBrowserRunner {
       return null;
     }
     await this.persistAuthCookies(ctx, accountId);
+    // Read the already loaded home/profile first, where the signed-in user's
+    // own link is often available even when a new profile tab loads slowly.
+    let best: IdentityPageResult | null = null;
+    for (const existingPage of ctx.pages()) {
+      if (!/^https:\/\/www\.facebook\.com\//.test(existingPage.url())) continue;
+      const current = await existingPage.evaluate(readFacebookIdentityInPage, cookieUid).catch(() => null);
+      if (current && !/^facebook(?: #\d+)?$/i.test(current.displayName)) {
+        best = current;
+        if (current.avatarUrl) {
+          await this.tryReadIdentity(current, accountId);
+          this.emitRunnerStatus();
+          return current;
+        }
+      }
+    }
     const targetUrl = `https://www.facebook.com/profile.php?id=${cookieUid}`;
     const page = await ctx.newPage();
     try {
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      let best: IdentityPageResult | null = null;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 30; i++) {
         await page.waitForTimeout(500);
-        const cur: IdentityPageResult | null = await page.evaluate(readFacebookIdentityInPage).catch(() => null);
+        const cur: IdentityPageResult | null = await page.evaluate(readFacebookIdentityInPage, cookieUid).catch(() => null);
         if (cur) {
-          best = { ...cur, avatarUrl: cur.avatarUrl ?? (best as IdentityPageResult | null)?.avatarUrl ?? null, facebookUid: cookieUid };
+          best = {
+            ...cur,
+            displayName: /^facebook(?: #\d+)?$/i.test(cur.displayName) ? best?.displayName ?? cur.displayName : cur.displayName,
+            avatarUrl: cur.avatarUrl ?? best?.avatarUrl ?? null,
+            facebookUid: cookieUid,
+          };
           if (cur.avatarUrl && !/^facebook #\d+$/i.test(cur.displayName) && !/^facebook$/i.test(cur.displayName)) {
             break;
           }

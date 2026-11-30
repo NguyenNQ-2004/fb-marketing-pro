@@ -108,7 +108,7 @@ export function createDesktopUpdater(onStateChanged: (state: DesktopUpdateState)
     },
     installUpdate(): void {
       if (!app.isPackaged) return;
-      autoUpdater.quitAndInstall(false, true);
+      autoUpdater.quitAndInstall(true, true);
     },
   };
 }

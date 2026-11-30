@@ -1,4 +1,4 @@
-param([switch]$Publish)
+param([switch]$Publish, [string]$Notes = '')
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -47,7 +47,7 @@ if (-not $release) {
   $body = @{
     tag_name = $tag; target_commitish = $commit; name = "FB POST PRO $tag"
     draft = $true; prerelease = $false
-    body = "Sửa đồng bộ tên, ảnh đại diện và danh sách nhóm Facebook. Mở và quét nhóm bằng đúng hồ sơ đã chọn. Hỗ trợ cập nhật trực tiếp trong ứng dụng."
+    body = $(if ($Notes) { $Notes } else { "Bản cập nhật desktop v$version. Cải thiện đồng bộ hồ sơ Facebook và cập nhật trong ứng dụng." })
   } | ConvertTo-Json
   $release = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 }

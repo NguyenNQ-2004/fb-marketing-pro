@@ -25,7 +25,7 @@ export interface ComposerRunArgs {
   media: SerializedMediaInput[];
 }
 
-export async function readFacebookIdentityInPage(): Promise<IdentityPageResult | null> {
+export async function readFacebookIdentityInPage(expectedUid?: string): Promise<IdentityPageResult | null> {
   if (/\/(login|checkpoint|challenge)(\/|\.|$)/i.test(location.pathname)) return null;
   const PLACEHOLDER_NAMES = new Set([
     'facebook',
@@ -78,10 +78,13 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
     );
   };
 
-  let uid: string | null = null;
+  let uid: string | null = expectedUid ?? null;
   if (location.pathname === '/profile.php') {
     const idParam = new URLSearchParams(location.search).get('id');
-    if (idParam && /^\d+$/.test(idParam)) uid = idParam;
+    if (idParam && /^\d+$/.test(idParam)) {
+      if (expectedUid && idParam !== expectedUid) return null;
+      uid = idParam;
+    }
   }
 
   if (!uid) {
@@ -94,12 +97,29 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
   }
 
   let displayName = '';
+  const isProfilePage = location.pathname === '/profile.php' ||
+    (uid && new RegExp(`^/${uid}/?$`).test(location.pathname)) ||
+    (/^\/[^/]+\/?$/.test(location.pathname) && !/^\/(groups|friends|watch|reels|reel|marketplace|notifications|settings|home)\/?$/i.test(location.pathname));
+  // Facebook's newer profile layout renders the name as a button. Self links
+  // on the home page and profile posts still identify it by the exact UID.
+  if (uid) {
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      const url = new URL(link.href, location.origin);
+      if (url.hostname !== 'www.facebook.com' || url.searchParams.has('sk')) continue;
+      if (!((url.pathname === '/profile.php' && url.searchParams.get('id') === uid) ||
+        url.pathname === `/${uid}` || /^\/me\/?$/.test(url.pathname))) continue;
+      const name = (link.innerText || link.getAttribute('aria-label') || '')
+        .replace(/'s Timeline$/i, '').replace(/^Dòng thời gian của\s+/i, '')
+        .replace(/\s+/g, ' ').trim();
+      if (!isPlaceholder(name) && name.length <= 120) { displayName = name; break; }
+    }
+  }
   const h1 = [...document.querySelectorAll<HTMLElement>('[role=main] h1')]
     .map((e) => (e.innerText ?? '').replace(/\s+/g, ' ').trim())
     .find((t) => !isPlaceholder(t));
-  if (h1) displayName = h1;
+  if (!displayName && isProfilePage && h1) displayName = h1;
 
-  if (!displayName && document.title) {
+  if (!displayName && isProfilePage && document.title) {
     const cleanedTitle = document.title
       .replace(/^\(\d+\+?\)\s*/, '')
       .replace(/\s*[-|–]\s*Facebook$/i, '')
@@ -111,6 +131,15 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
   if (!displayName) return null;
 
   let avatarUrl: string | null = null;
+  const profileControls = [...document.querySelectorAll('[role=button], button')].filter(el =>
+    /account, your profile|tài khoản.*trang cá nhân/i.test(el.getAttribute('aria-label') ?? '') ||
+    (isProfilePage && /profile picture actions|thao tác.*ảnh đại diện|hành động.*ảnh đại diện/i.test(el.getAttribute('aria-label') ?? ''))
+  );
+  for (const control of profileControls) {
+    const image = control.querySelector('image, img');
+    const src = image?.getAttribute('xlink:href') || image?.getAttribute('href') || image?.getAttribute('src');
+    if (src?.startsWith('https://') && /scontent|fbcdn/i.test(src)) { avatarUrl = src; break; }
+  }
   const imgs = [...document.querySelectorAll('[role=main] image, [role=main] img')]
     .filter((el) => {
       const rect = el.getBoundingClientRect();
@@ -122,6 +151,8 @@ export async function readFacebookIdentityInPage(): Promise<IdentityPageResult |
       return masked(b) - masked(a) || b.getBoundingClientRect().width - a.getBoundingClientRect().width;
     });
   for (const el of imgs) {
+    if (!isProfilePage) break;
+    if (avatarUrl) break;
     const src = el.getAttribute('xlink:href') || el.getAttribute('href') || (el as HTMLImageElement).currentSrc || (el as HTMLImageElement).src;
     if (src && src.startsWith('https://') && /scontent|fbcdn/i.test(src)) {
       avatarUrl = src;

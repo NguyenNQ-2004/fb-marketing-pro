@@ -50,3 +50,29 @@ test('keeps groups removed during scrolling inside a nested list', async () => {
     assert.equal(result.complete, true);
   } finally { await browser.close(); }
 });
+
+test('reads the newer profile layout without a name heading or name in the title', async () => {
+  const binary = findInstalledBrowser();
+  assert.ok(binary);
+  const browser = await chromium.launch({ executablePath: binary.executablePath, headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+      <title>(17) Facebook</title><main role="main">
+      <button aria-label="Profile picture actions"><img src="https://scontent.example/avatar.jpg" width="160" height="160"></button>
+      <button>Nguyễn An</button><h2>Add more friends to get recommendations</h2>
+      <a href="/profile.php?id=12345&sk=friends">Friends</a>
+      <a href="/profile.php?id=99999">Người khác</a>
+      <a href="/profile.php?id=12345">Nguyễn An's Timeline</a></main>` }));
+    await page.goto('https://www.facebook.com/profile.php?id=12345');
+    const profile = await page.evaluate(readFacebookIdentityInPage, '12345');
+    assert.equal(profile?.displayName, 'Nguyễn An');
+    assert.equal(profile?.avatarUrl, 'https://scontent.example/avatar.jpg');
+    assert.equal(await page.evaluate(readFacebookIdentityInPage, '99999'), null);
+    await page.goto('https://www.facebook.com/');
+    assert.equal((await page.evaluate(readFacebookIdentityInPage, '12345'))?.displayName, 'Nguyễn An');
+    await page.goto('https://www.facebook.com/groups/67890');
+    await page.setContent('<title>Nhóm mua bán | Facebook</title><main role="main"><h1>Nhóm mua bán</h1></main>');
+    assert.equal((await page.evaluate(readFacebookIdentityInPage, '12345'))?.displayName, 'Facebook #12345');
+  } finally { await browser.close(); }
+});
