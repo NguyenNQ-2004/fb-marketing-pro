@@ -99,6 +99,10 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('desktop:get-account-configs', () => store.getAccountConfigs());
+  ipcMain.handle('desktop:save-composer-settings', async (_e, payload: { accountId: string; settings: import('@fb-marketing-pro/shared').ProfileComposerSettings }) => {
+    if (!store.loadWorkspace()?.accounts.some(account => account.id === payload.accountId)) throw Error('Không tìm thấy hồ sơ Facebook.');
+    await store.runExclusive(() => store.setAccountConfig(payload.accountId, { composerSettings: payload.settings }));
+  });
 
   ipcMain.handle('desktop:set-account-proxy', async (_e, payload: { accountId: string; proxyUrl: string | null }) => {
     try {

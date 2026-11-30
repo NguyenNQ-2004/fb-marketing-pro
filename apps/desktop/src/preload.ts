@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('fbDesktop', {
     ipcRenderer.invoke('desktop:save-media', { id, bytes: Array.from(bytes), meta }),
   deleteMediaFile: (id: string) => ipcRenderer.invoke('desktop:delete-media', id),
   getAccountConfigs: () => ipcRenderer.invoke('desktop:get-account-configs'),
+  saveComposerSettings: (accountId: string, settings: unknown) => ipcRenderer.invoke('desktop:save-composer-settings', { accountId, settings }),
   setAccountProxy: (accountId: string, proxyUrl: string | null) =>
     ipcRenderer.invoke('desktop:set-account-proxy', { accountId, proxyUrl }),
   testAccountProxy: (accountId: string, proxyUrl?: string | null) =>

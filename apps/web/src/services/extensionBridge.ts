@@ -16,6 +16,7 @@ export type ExtensionQueueState = {
   lastLoopError: string | null;
   networkRetries?: number;
   parallelTaskIds?: string[];
+  accountOptions?: Record<string, { minutes: number; antiSpamEnabled: boolean; loopEnabled: boolean; loopDelayMinutes: number }>;
 };
 
 export type ExtensionSafetyLock = {

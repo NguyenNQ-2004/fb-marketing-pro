@@ -68,6 +68,7 @@ export class DesktopBrowserRunner {
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private shuttingDown = false;
   private activeAttempts = new Map<string, { itemId: string; taskId: string; cancelled: boolean; page?: Page; facebookUid?: string }>();
+  private finalizingTasks = new Set<string>();
   private get activeAttempt() { return this.activeAttempts.values().next().value ?? null; }
   private activeAccountId: string | null = null;
   private lastProfileSnapshot: (IdentityPageResult & { accountId: string }) | null = null;
@@ -512,13 +513,9 @@ export class DesktopBrowserRunner {
 
   async setLoopConfig(loopEnabled: boolean, loopDelayMinutes: number, taskId?: string | null): Promise<DesktopQueueState> {
     const cur = this.store.getRunnerSettings();
-    if (loopEnabled && cur.queue.parallelTaskIds?.length) {
-      throw new Error('Đăng song song sẽ kết thúc khi hết nhóm đã chọn. Không bật lặp lại trong lượt này.');
-    }
     if (loopEnabled && cur.safetyLock?.locked) {
       throw new Error(`Đang bật khóa an toàn chống spam: ${cur.safetyLock.message}`);
     }
-    if (cur.queue.parallelTaskIds?.length) return cur.queue;
     const safeLoop = Number.isInteger(loopDelayMinutes) && loopDelayMinutes >= 1 && loopDelayMinutes <= 1440 ? loopDelayMinutes : cur.queue.loopDelayMinutes;
     if (!loopEnabled && cur.queue.waitingNextRound) {
       const cleared: DesktopQueueState = { ...EMPTY_QUEUE };
@@ -567,7 +564,7 @@ export class DesktopBrowserRunner {
     this.clearQueueTimer();
     this.cancelActiveAttempts();
     const queue = this.store.getRunnerSettings().queue;
-    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId } });
+    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId, accountOptions: queue.accountOptions, loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false, loopDelayMinutes: queue.loopDelayMinutes } });
     this.emitRunnerStatus();
   }
 
@@ -580,13 +577,13 @@ export class DesktopBrowserRunner {
 
   async startQueue(
     taskId: string,
-    options: { minutes?: number; loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean; parallelTaskIds?: string[] } = {}
+    options: { minutes?: number; loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean; parallelTaskIds?: string[]; accountOptions?: import('./store').DesktopQueueState['accountOptions'] } = {}
   ): Promise<void> {
     const cur = this.store.getRunnerSettings();
     if (cur.safetyLock?.locked) {
       throw new Error(`Đang bật khóa an toàn chống spam: ${cur.safetyLock.message}`);
     }
-    if (this.activeAttempt) throw new Error('Một lượt đăng đang chạy trên trình duyệt.');
+    if (this.activeAttempt || this.finalizingTasks.size) throw new Error('Một lượt đăng đang chạy hoặc đang hoàn tất. Hãy chờ dừng xong.');
     if (cur.queue.active && cur.queue.taskId !== taskId) throw new Error('Hãy dừng hàng đợi đang chạy trước khi bắt đầu lượt khác.');
 
     if (options.minutes !== undefined && Number.isInteger(options.minutes) && options.minutes >= 1 && options.minutes <= 1440) {
@@ -603,6 +600,12 @@ export class DesktopBrowserRunner {
     }
     const parallelTaskIds = options.parallelTaskIds ??
       (cur.queue.parallelTaskIds?.includes(taskId) ? cur.queue.parallelTaskIds : undefined);
+    const accountOptions = options.accountOptions ?? (parallelTaskIds ? cur.queue.accountOptions : {}) ?? {};
+    for (const [id, config] of Object.entries(accountOptions)) {
+      if (!parallelTaskIds?.includes(id) || !Number.isInteger(config.minutes) || config.minutes < 1 || config.minutes > 1440 ||
+        typeof config.antiSpamEnabled !== 'boolean' || typeof config.loopEnabled !== 'boolean' ||
+        !Number.isInteger(config.loopDelayMinutes) || config.loopDelayMinutes < 1 || config.loopDelayMinutes > 1440) throw Error('Cấu hình giãn cách hoặc lặp của hồ sơ không hợp lệ.');
+    }
     if (parallelTaskIds?.length) {
       if (parallelTaskIds.length < 2 || parallelTaskIds.length > 10 || new Set(parallelTaskIds).size !== parallelTaskIds.length || !parallelTaskIds.includes(taskId)) {
         throw new Error('Chọn từ 2 đến 10 tài khoản khác nhau cho lượt đăng song song.');
@@ -638,7 +641,7 @@ export class DesktopBrowserRunner {
 
     this.activeAccountId = task.facebookAccountId ?? null;
     const latest = this.store.getRunnerSettings();
-    const loopEnabled = parallelTaskIds?.length ? false : options.loopEnabled !== undefined ? options.loopEnabled : latest.queue.loopEnabled;
+    const loopEnabled = options.loopEnabled !== undefined ? options.loopEnabled : parallelTaskIds?.length ? false : latest.queue.loopEnabled;
     const loopDelayMinutes =
       options.loopDelayMinutes !== undefined && Number.isInteger(options.loopDelayMinutes) && options.loopDelayMinutes >= 1
         ? options.loopDelayMinutes
@@ -660,6 +663,7 @@ export class DesktopBrowserRunner {
       parallelTaskIds,
       accountNextDueAt: {},
       accountCursor: undefined,
+      accountOptions,
     };
     this.store.saveRunnerSettings({ queue: nextQueue });
     this.emitRunnerStatus();
@@ -675,10 +679,14 @@ export class DesktopBrowserRunner {
     if (!queue.active || !queue.parallelTaskIds?.length || settings.safetyLock?.locked) return;
     const workspace = this.store.loadWorkspace();
     const ids = queue.parallelTaskIds;
+    if (queue.waitingNextRound) {
+      if (queue.nextDueAt) this.scheduleNextTick(queue.nextDueAt);
+      return;
+    }
     const start = queue.accountCursor ? ids.indexOf(queue.accountCursor) + 1 : 0;
     for (let offset = 0; offset < ids.length && this.activeAttempts.size < 2; offset++) {
       const task = workspace?.tasks.find(candidate => candidate.id === ids[(start + offset) % ids.length]);
-      if (!task || this.activeAttempts.has(task.id) || ['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status)) continue;
+      if (!task || this.activeAttempts.has(task.id) || this.finalizingTasks.has(task.id) || ['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status)) continue;
       if ((queue.accountNextDueAt?.[task.id] ?? 0) > Date.now()) continue;
       const item = task.items.find(candidate => ['PENDING', 'WAITING_CONFIRMATION'].includes(candidate.status));
       if (!item) continue;
@@ -688,9 +696,15 @@ export class DesktopBrowserRunner {
     }
     const pending = (workspace?.tasks ?? []).filter(task => ids.includes(task.id) &&
       !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
-      !this.activeAttempts.has(task.id) && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
-    if (!pending.length && !this.activeAttempts.size) {
-      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: ids } });
+      !this.activeAttempts.has(task.id) && !this.finalizingTasks.has(task.id) && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
+    if (!pending.length && !this.activeAttempts.size && !this.finalizingTasks.size) {
+      const sources = ids.map(id => workspace?.tasks.find(task => task.id === id));
+      const canRepeat = queue.loopEnabled && sources.every(task => task && !['PAUSED', 'CANCELLED'].includes(task.status) && task.items.some(item => ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status)));
+      if (canRepeat) {
+        const nextDueAt = Date.now() + computeDelayMs(queue.loopDelayMinutes, false);
+        this.store.saveRunnerSettings({ queue: { ...queue, waitingNextRound: true, taskId: null, nextDueAt, loopRound: queue.loopRound + 1 } });
+        this.scheduleNextTick(nextDueAt);
+      } else this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: ids } });
     } else if (pending.length && this.activeAttempts.size < 2) {
       const nextDueAt = Math.min(...pending.map(task => queue.accountNextDueAt?.[task.id] ?? 0));
       this.store.saveRunnerSettings({ queue: { ...queue, nextDueAt } });
@@ -714,6 +728,22 @@ export class DesktopBrowserRunner {
       return;
     }
     if (qState.parallelTaskIds?.length) {
+      if (qState.waitingNextRound) {
+        const nextTasks: PublishingTask[] = [];
+        for (const id of qState.parallelTaskIds) {
+          const cloned = await this.cloneTaskForNextRound(id, qState.accountOptions?.[id]?.antiSpamEnabled, `parallel-round-${id}-${qState.loopRound}`);
+          if (!cloned) {
+            this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: qState.parallelTaskIds, lastLoopError: 'Không thể tạo đủ tác vụ cho vòng mới. Hãy kiểm tra các hồ sơ và nhóm.' } });
+            this.emitRunnerStatus(); return;
+          }
+          nextTasks.push(cloned);
+        }
+        const latest = this.store.getRunnerSettings().queue;
+        if (!latest.active || !latest.waitingNextRound || latest.loopRound !== qState.loopRound) return;
+        this.store.saveRunnerSettings({ queue: { ...latest, parallelTaskIds: nextTasks.map(task => task.id), taskId: nextTasks[0].id, sourceTaskId: nextTasks[0].id, waitingNextRound: false, nextDueAt: null, accountNextDueAt: {}, accountCursor: undefined,
+          accountOptions: Object.fromEntries(nextTasks.flatMap((task, index) => qState.accountOptions?.[qState.parallelTaskIds![index]] ? [[task.id, qState.accountOptions[qState.parallelTaskIds![index]]]] : [])) } });
+        this.dispatchAccountQueue(); return;
+      }
       await this.store.runExclusive(async () => {
         const workspace = this.store.loadWorkspace();
         if (!workspace) return;
@@ -772,10 +802,14 @@ export class DesktopBrowserRunner {
     void this.executeItem(task.id, nextItem.id);
   }
 
-  private async cloneTaskForNextRound(sourceTaskId: string): Promise<PublishingTask | null> {
+  private async cloneTaskForNextRound(sourceTaskId: string, antiSpamOverride?: boolean, roundKey?: string): Promise<PublishingTask | null> {
     return this.store.runExclusive(async () => {
       const ws = this.store.loadWorkspace();
       if (!ws) return null;
+      if (roundKey) {
+        const existing = ws.tasks.find(task => task.idempotencyKey === roundKey);
+        if (existing) return existing;
+      }
       const src = ws.tasks.find((t) => t.id === sourceTaskId && t.executionMode === 'MANUAL_GROUP');
       if (!src || ['PAUSED', 'CANCELLED'].includes(src.status)) return null;
 
@@ -783,7 +817,7 @@ export class DesktopBrowserRunner {
       const eligibleItems = src.items.filter((i) => !i.groupId || liveGroupIds.has(i.groupId));
       if (!eligibleItems.length) return null;
 
-      const settings = this.store.getRunnerSettings();
+      const settings = { ...this.store.getRunnerSettings(), ...(antiSpamOverride !== undefined ? { antiSpamEnabled: antiSpamOverride } : {}) };
       const postMap = new Map(ws.posts.map((p) => [p.id, p]));
       const orderedItems = settings.antiSpamEnabled ? shuffleArray(eligibleItems) : eligibleItems;
       const now = new Date().toISOString();
@@ -824,7 +858,7 @@ export class DesktopBrowserRunner {
         id: nextTaskId,
         status: 'WAITING_CONFIRMATION',
         scheduledAt: null,
-        idempotencyKey: `desktop-loop-${sourceTaskId}-${Date.now()}`,
+        idempotencyKey: roundKey ?? `desktop-loop-${sourceTaskId}-${Date.now()}`,
         startedAt: now,
         finishedAt: null,
         createdAt: now,
@@ -921,6 +955,7 @@ export class DesktopBrowserRunner {
       if (!groupUrl) throw Error('DOM_CHANGED:URL nhóm đích không hợp lệ.');
 
       const settings = this.store.getRunnerSettings();
+      const accountSettings = settings.queue.accountOptions?.[taskId];
       const mediaInputs: SerializedMediaInput[] = [];
       for (const m of [...item.mediaSnapshots].sort((a, b) => a.sortOrder - b.sortOrder)) {
         const stored = this.store.readMediaBytes(m);
@@ -952,7 +987,7 @@ export class DesktopBrowserRunner {
       const result = await page.evaluate(runFacebookGroupPostInPage, {
         expectedPath,
         text,
-        antiSpam: settings.antiSpamEnabled,
+        antiSpam: accountSettings?.antiSpamEnabled ?? settings.antiSpamEnabled,
         media: mediaInputs,
       });
 
@@ -998,7 +1033,12 @@ export class DesktopBrowserRunner {
       }
     } finally {
       this.activeAttempts.delete(taskId);
-      await this.handleAttemptFinished(taskId, outcome, finalReason, finalDetail);
+      this.finalizingTasks.add(taskId);
+      try { await this.handleAttemptFinished(taskId, outcome, finalReason, finalDetail); }
+      finally {
+        this.finalizingTasks.delete(taskId);
+        if (this.store.getRunnerSettings().queue.parallelTaskIds?.length) this.dispatchAccountQueue();
+      }
     }
   }
 
@@ -1050,7 +1090,7 @@ export class DesktopBrowserRunner {
 
     const ws = this.store.loadWorkspace();
     if (qState.parallelTaskIds?.length) {
-      const dueAt = Date.now() + computeDelayMs(settings.postDelayMinutes, settings.antiSpamEnabled);
+      const dueAt = Date.now() + computeDelayMs(settings.postDelayMinutes, false);
       this.store.saveRunnerSettings({ queue: { ...qState, accountNextDueAt: { ...qState.accountNextDueAt, [taskId]: dueAt }, consecutiveFailures: nextFailures } });
       this.dispatchAccountQueue();
       return;

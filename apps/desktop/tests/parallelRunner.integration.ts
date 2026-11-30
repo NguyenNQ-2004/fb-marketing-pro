@@ -50,7 +50,7 @@ function fixture() {
     async cleanup() {
       await runner.stopQueue();
       calls.forEach(call => call.finish());
-      await until(() => runner.activeAttempts.size === 0);
+      await until(() => runner.activeAttempts.size === 0 && runner.finalizingTasks.size === 0);
       await runner.shutdown();
       if (path.dirname(path.resolve(directory)) !== path.resolve(tmpdir()) || !path.basename(directory).startsWith('fb-parallel-test-')) throw Error('Unexpected test directory');
       rmSync(directory, { recursive: true, force: true });
@@ -164,5 +164,50 @@ test('rejects duplicate Facebook identities and preserves the ordinary single-ac
     f.calls[0].finish();
     await until(() => f.runner.activeAttempts.size === 0);
     expect(f.calls.length).toBe(1);
+  } finally { await f.cleanup(); }
+});
+
+test('waits for every profile to finish before resting and restarting the whole next round', async () => {
+  const f = fixture();
+  try {
+    const workspace = f.store.loadWorkspace()!;
+    workspace.tasks[0].items = workspace.tasks[0].items.slice(0, 1);
+    f.store.saveWorkspace(workspace);
+    await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'], minutes: 3, antiSpamEnabled: false, loopEnabled: true, loopDelayMinutes: 2 });
+    await until(() => f.calls.length === 2);
+    f.calls[0].finish();
+    await until(() => !f.runner.activeAttempts.has('A') && !f.runner.finalizingTasks.has('A'));
+    expect(f.calls.length).toBe(2); // A waits for B, and never starts its own new round.
+    expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
+    f.calls[1].finish();
+    await until(() => f.runner.activeAttempts.size === 0 && f.runner.finalizingTasks.size === 0);
+    expect(f.store.getRunnerSettings().queue.accountNextDueAt!.B - Date.now()).toBeGreaterThan(175000);
+    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, nextDueAt: null, accountNextDueAt: {} } });
+    await f.runner.resumeQueueIfDue();
+    await until(() => f.calls.length === 3);
+    expect(f.calls[2].account).toBe('B');
+    f.calls[2].finish();
+    await until(() => f.store.getRunnerSettings().queue.waitingNextRound);
+    expect(f.store.getRunnerSettings().queue.loopRound).toBe(2);
+    expect(f.store.loadWorkspace()!.tasks.length).toBe(3); // No next-round posts created during the first round.
+    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, nextDueAt: Date.now() - 1 } });
+    await f.runner.resumeQueueIfDue();
+    await until(() => f.calls.length === 5);
+    expect(f.calls.slice(3).map(call => call.account)).toEqual(['A', 'B']);
+    expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
+    expect(f.store.loadWorkspace()!.tasks.length).toBe(5);
+  } finally { await f.cleanup(); }
+});
+
+test('profile composer preferences persist separately without changing its proxy', async () => {
+  const f = fixture();
+  try {
+    f.store.setAccountConfig('A', { proxyUrl: 'http://127.0.0.1:9999' });
+    const settings = { activeSlotNumber: 2, selectedDraftIds: ['A-post'], groupIdsByDraftId: { 'A-post': ['A-1'] }, pageIdsByDraftId: {}, postDelayMinutes: 7, antiSpamEnabled: true, loopEnabled: false, loopDelayMinutes: 10, groupSearch: 'A', activeCollectionId: 'ALL', approvalFilter: 'ALL' as const, showExtraSlots: true };
+    f.store.setAccountConfig('A', { composerSettings: settings });
+    const reopened = new DesktopStore(f.store.baseDir).getAccountConfigs();
+    expect(reopened.A.composerSettings).toEqual(settings);
+    expect(reopened.A.proxyUrl).toBe('http://127.0.0.1:9999');
+    expect(reopened.B?.composerSettings).toBeUndefined();
   } finally { await f.cleanup(); }
 });

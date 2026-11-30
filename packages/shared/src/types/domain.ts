@@ -102,6 +102,8 @@ export type PostStatus = 'DRAFT' | 'SAVED';
 
 export interface Post {
   id: string;
+  /** Desktop draft owner; absent for legacy shared drafts and saved templates. */
+  facebookAccountId?: string | null;
   userId: string;
   slotNumber: number | null; // 1..10 for DRAFT, null for SAVED
   savedName: string | null;
@@ -111,6 +113,21 @@ export interface Post {
   media: MediaAttachment[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ProfileComposerSettings {
+  activeSlotNumber: number;
+  selectedDraftIds: string[];
+  groupIdsByDraftId: Record<string, string[]>;
+  pageIdsByDraftId: Record<string, string[]>;
+  postDelayMinutes: number;
+  antiSpamEnabled: boolean;
+  loopEnabled: boolean;
+  loopDelayMinutes: number;
+  groupSearch: string;
+  activeCollectionId: string;
+  approvalFilter: 'ALL' | 'YES' | 'NO' | 'UNKNOWN';
+  showExtraSlots: boolean;
 }
 
 export type TaskTargetType = 'GROUP' | 'PAGE';

@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { PublishingTask, FacebookAccount, Post, MediaAttachment } from '@fb-marketing-pro/shared';
+import type { PublishingTask, FacebookAccount, Post, MediaAttachment, ProfileComposerSettings } from '@fb-marketing-pro/shared';
 
 export interface AccountBrowserConfig {
+  composerSettings?: ProfileComposerSettings;
   proxyUrl?: string | null;
   lastTestedIp?: string | null;
   lastTestedAt?: string | null;
@@ -11,6 +12,7 @@ export interface AccountBrowserConfig {
 }
 
 export interface DesktopQueueState {
+  accountOptions?: Record<string, { minutes: number; antiSpamEnabled: boolean; loopEnabled: boolean; loopDelayMinutes: number }>;
   active: boolean;
   userId: string | null;
   taskId: string | null;
@@ -75,6 +77,7 @@ export const EMPTY_QUEUE: DesktopQueueState = {
   parallelTaskIds: undefined,
   accountNextDueAt: {},
   accountCursor: undefined,
+  accountOptions: {},
 };
 
 function atomicWriteJson(filePath: string, data: unknown): void {

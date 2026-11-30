@@ -178,16 +178,17 @@ function isValidV3Database(candidate: unknown): candidate is DemoDatabase {
   return true;
 }
 
-function ensureTenDraftSlotsPosts(posts: Post[], userId: string): Post[] {
+function ensureTenDraftSlotsPosts(posts: Post[], userId: string, facebookAccountId?: string): Post[] {
   const ts = nowIso();
   const additions: Post[] = [];
   for (let slot = 1; slot <= 10; slot++) {
     const exists = posts.some(
-      (p) => p.userId === userId && p.status === 'DRAFT' && p.slotNumber === slot
+      (p) => p.userId === userId && p.status === 'DRAFT' && p.slotNumber === slot && (p.facebookAccountId ?? null) === (facebookAccountId ?? null)
     );
     if (!exists) {
       additions.push({
-        id: `draft-${userId}-${slot}`,
+        id: facebookAccountId ? `draft-${userId}-${facebookAccountId}-${slot}` : `draft-${userId}-${slot}`,
+        ...(facebookAccountId ? { facebookAccountId } : {}),
         userId,
         slotNumber: slot,
         savedName: null,
@@ -355,6 +356,15 @@ export class MockAppService
     } catch {
       this.db = this.createEmptyDesktopDatabase();
     }
+    // Keep legacy drafts and their media intact. Existing profiles get independent
+    // copies on upgrade; newly added profiles start with empty slots.
+    const migrate = !this.db.posts.some(post => post.facebookAccountId);
+    const legacy = this.db.posts.filter(post => post.userId === 'local-owner' && post.status === 'DRAFT' && !post.facebookAccountId);
+    for (const account of this.db.accounts) {
+      if (migrate) this.db.posts.push(...legacy.map(post => ({ ...post, id: `draft-${post.userId}-${account.id}-${post.slotNumber}`, facebookAccountId: account.id, media: cloneMediaAttachments(post.media) })));
+      this.db.posts = ensureTenDraftSlotsPosts(this.db.posts, 'local-owner', account.id);
+    }
+    await bridge.saveWorkspace(this.db);
     this.desktopLoaded = true;
     this.commit(this.db, 'local-owner', null, false);
     if (!this.desktopUnsub) {
@@ -761,14 +771,16 @@ export class MockAppService
   public updateDraftSlot(
     userId: string,
     slotNumber: number,
-    patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
+    patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[]; facebookAccountId?: string }
   ): ServiceResult<Post> {
     if (slotNumber < 1 || slotNumber > 10) {
       return { ok: false, error: 'Slot bài nháp không hợp lệ (1..10).' };
     }
-    const postsWithSlots = ensureTenDraftSlotsPosts(this.db.posts, userId);
+    const accountId = this.desktopMode ? patch.facebookAccountId : undefined;
+    if (accountId && !this.db.accounts.some(account => account.id === accountId && account.userId === userId)) return { ok: false, error: 'Không tìm thấy hồ sơ Facebook.' };
+    const postsWithSlots = ensureTenDraftSlotsPosts(this.db.posts, userId, accountId);
     const existing = postsWithSlots.find(
-      (p) => p.userId === userId && p.status === 'DRAFT' && p.slotNumber === slotNumber
+      (p) => p.userId === userId && p.status === 'DRAFT' && p.slotNumber === slotNumber && (p.facebookAccountId ?? null) === (accountId ?? null)
     );
     if (!existing) return { ok: false, error: 'Không tìm thấy bài nháp.' };
 
@@ -1196,6 +1208,7 @@ export class MockAppService
 
     for (const pair of req.pairs) {
       const post = this.db.posts.find((p) => p.id === pair.postId && p.userId === userId);
+      if (post?.facebookAccountId && post.facebookAccountId !== req.facebookAccountId) return { ok: false, error: 'Bài nháp thuộc hồ sơ Facebook khác.' };
       if (!post) {
         return { ok: false, error: 'Không tìm thấy bài viết nguồn đã chọn.' };
       }
@@ -1654,7 +1667,7 @@ export class MockAppService
       updatedAt: ts,
     };
 
-    this.commit({ ...this.db, accounts: [account, ...this.db.accounts] });
+    this.commit({ ...this.db, accounts: [account, ...this.db.accounts], posts: this.desktopMode ? ensureTenDraftSlotsPosts(this.db.posts, userId, account.id) : this.db.posts });
     return { ok: true, data: account };
   }
 

@@ -2,15 +2,25 @@
 
 ## Parallel posting
 
-On the posting screen, choose **Đăng song song 2 tài khoản**. Prepare separate
-drafts (Bài 1, Bài 2, etc.) with their images/videos, then assign posts and groups
-under each profile. Select 2–10 personal profiles for the batch; at most two
-profiles work concurrently, with only one active group per profile. A group can
-only be selected once in the batch. Each profile retains its own browser data
-and proxy. The delay applies between groups on the same profile.
+Prepare each profile directly on the main posting page: select A, edit its ten
+draft slots and media, tick its posts and groups; select B and prepare B's own
+drafts and assignments. Switching profiles or restarting the app restores the
+profile's editor/filter/selection preferences. Draft/media metadata is kept in
+the workspace, and profile preferences are saved alongside the profile's proxy
+in `account-configs.json`. On upgrade, legacy shared drafts are preserved and
+copied independently into existing profiles. New profiles start with blank slots.
 
-The batch finishes when its selected groups are exhausted; it does not repeat
-automatically. Stop/resume applies to the batch. Facebook authentication or
+Click **Đăng nhiều TK** to expand the inline account selector. Choose prepared
+profiles and set the common posting delay, repeat toggle and rest between rounds.
+No separate composition dialog is required. At most two profiles post concurrently,
+with one group active per profile and each profile's own browser data and proxy.
+Groups shared by two selected profiles are rejected before starting.
+
+If repeat is enabled, an account that finishes waits for every other selected
+account to finish. The common rest starts only after the entire round completes;
+then the whole batch starts the next round together (at most two active profiles).
+New-round task creation is idempotent across restarts. Stop/resume applies to the
+batch. Facebook authentication or
 restriction warnings stop the batch. After an interrupted app session, in-flight
 items require review instead of being sent again automatically.
 

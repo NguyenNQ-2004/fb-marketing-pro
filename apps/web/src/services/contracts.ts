@@ -60,7 +60,7 @@ export interface PostServiceContract {
   updateDraftSlot(
     userId: string,
     slotNumber: number,
-    patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
+    patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[]; facebookAccountId?: string }
   ): ServiceResult<Post>;
   /** DELETE /api/posts/drafts/:slotNumber (reset slot) */
   resetDraftSlot(userId: string, slotNumber: number): ServiceResult<Post>;

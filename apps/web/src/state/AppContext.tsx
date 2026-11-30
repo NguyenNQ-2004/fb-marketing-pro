@@ -110,7 +110,7 @@ interface AppContextValue {
   // Post actions
   updateDraftSlot: (
     slotNumber: number,
-    patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
+    patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[]; facebookAccountId?: string }
   ) => Promise<ServiceResult<Post>>;
   resetDraftSlot: (slotNumber: number) => Promise<ServiceResult<Post>>;
   savePostTemplate: (req: SavePostTemplateRequest) => Promise<ServiceResult<Post>>;
@@ -345,7 +345,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDraftSlot = useCallback(
     async (
       slotNumber: number,
-      patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }
+      patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[]; facebookAccountId?: string }
     ) => {
       if (!userId) return { ok: false, error: 'Chưa đăng nhập.' };
       return await mockAppService.updateDraftSlot(userId, slotNumber, patch);

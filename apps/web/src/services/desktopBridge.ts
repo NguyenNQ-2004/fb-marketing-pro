@@ -1,6 +1,7 @@
 import type { BrowserFacebookProfile, ExtensionSyncStatus, FacebookGroupRead } from './extensionBridge';
 
 export interface AccountBrowserConfig {
+  composerSettings?: import('../types/domain').ProfileComposerSettings;
   proxyUrl?: string | null;
   lastTestedIp?: string | null;
   lastTestedAt?: string | null;
@@ -36,6 +37,7 @@ export interface FbDesktopApi {
   ) => Promise<{ fileUrl: string }>;
   deleteMediaFile: (id: string) => Promise<void>;
   getAccountConfigs: () => Promise<Record<string, AccountBrowserConfig>>;
+  saveComposerSettings: (accountId: string, settings: import('../types/domain').ProfileComposerSettings) => Promise<void>;
   setAccountProxy: (accountId: string, proxyUrl: string | null) => Promise<{ ok: boolean; error?: string }>;
   testAccountProxy: (accountId: string, proxyUrl?: string | null) => Promise<{ ok: boolean; ip?: string; error?: string }>;
   openProfileBrowser: (accountId: string, destination?: 'groups') => Promise<{ ok: boolean; profile?: BrowserFacebookProfile | null; error?: string }>;

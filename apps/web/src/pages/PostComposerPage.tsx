@@ -12,7 +12,7 @@ import {
 import { CsvImportModal } from '../components/composer/CsvImportModal';
 import { GroupFormModal } from '../components/composer/GroupFormModal';
 import { FacebookGroupsImportModal } from '../components/composer/FacebookGroupsImportModal';
-import { AccountParallelModal } from '../components/composer/AccountParallelModal';
+import { buildSavedProfilePlan, composerStorageKey, readProfileComposer, validateParallelProfiles, type ProfileComposerSettings } from '../utils/profileComposer';
 import { shuffleArray } from '@fb-marketing-pro/shared';
 import {
   cacheMediaInExtension,
@@ -69,7 +69,6 @@ import {
 export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
-  const [parallelModalOpen, setParallelModalOpen] = useState(false);
   const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
   const [antiSpamEnabled, setAntiSpamEnabled] = useState<boolean>(() => {
     try {
@@ -96,13 +95,12 @@ export const PostComposerPage: React.FC = () => {
     groups,
     collections,
     collectionItems,
-    draftPosts,
+    draftPosts: allDraftPosts,
     savedPosts,
     tasks,
     usageSummary,
     addToast,
-    updateDraftSlot,
-    resetDraftSlot,
+    updateDraftSlot: updateDraftSlotBase,
     savePostTemplate,
     deleteSavedPost,
     createGroup,
@@ -126,9 +124,30 @@ export const PostComposerPage: React.FC = () => {
 
   // Account & Destination mode
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
-    () => accounts.find((a) => a.status !== 'DISCONNECTED')?.id ?? accounts[0]?.id ?? ''
+    () => {
+      if (IS_DESKTOP_APP) try { const saved = localStorage.getItem(`fbpostpro_last_profile_v1:${currentUser?.id}`); if (saved) return saved; } catch {}
+      return accounts.find((a) => a.status !== 'DISCONNECTED')?.id ?? accounts[0]?.id ?? '';
+    }
   );
   const [targetType, setTargetType] = useState<TaskTargetType>('GROUP');
+  const draftPosts = useMemo(() => allDraftPosts.filter(post => IS_DESKTOP_APP ? post.facebookAccountId === selectedAccountId : !post.facebookAccountId), [allDraftPosts, selectedAccountId]);
+  const updateDraftSlot = (slot: number, patch: { content?: string; linkUrl?: string | null; media?: MediaAttachment[] }) => updateDraftSlotBase(slot, { ...patch, ...(IS_DESKTOP_APP ? { facebookAccountId: selectedAccountId } : {}) });
+  const resetDraftSlot = (slot: number) => updateDraftSlot(slot, { content: '', linkUrl: null, media: [] });
+  const [profileSettings, setProfileSettings] = useState<Record<string, ProfileComposerSettings>>({});
+  const [profileSettingsLoaded, setProfileSettingsLoaded] = useState(!IS_DESKTOP_APP);
+  const [hydratedProfile, setHydratedProfile] = useState('');
+  const [profileSaveError, setProfileSaveError] = useState('');
+  const saveGeneration = useRef(0);
+  const profileScope = IS_DESKTOP_APP ? `${currentUser?.id ?? ''}:${selectedAccountId}` : currentUser?.id ?? '';
+  const [parallelAccountIds, setParallelAccountIds] = useState<string[]>([]);
+  const parallelSelectionTouched = useRef(false);
+  const [parallelStartBusy, setParallelStartBusy] = useState(false);
+  const [multiPanelOpen, setMultiPanelOpen] = useState(false);
+  const [multiDelayMinutes, setMultiDelayMinutes] = useState(5);
+  const [multiLoopEnabled, setMultiLoopEnabled] = useState(false);
+  const [multiLoopDelayMinutes, setMultiLoopDelayMinutes] = useState(30);
+  const [multiSettingsUser, setMultiSettingsUser] = useState('');
+  const parallelBatch = useRef<{ key: string; fingerprint: string; ids: Map<string, string> } | null>(null);
 
   // Per-draft destination assignments (strictly avoids implicit Cartesian multiplication)
   const [groupIdsByDraftId, setGroupIdsByDraftId] = useState<Record<string, string[]>>({});
@@ -177,6 +196,34 @@ export const PostComposerPage: React.FC = () => {
 
   const { openAuthModal } = useAuthModal();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const currentProfileSettings: ProfileComposerSettings = { activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots };
+
+  useEffect(() => {
+    if (!IS_DESKTOP_APP || !workspaceLoaded) return;
+    let mounted = true;
+    void getDesktopBridge()?.getAccountConfigs().then(configs => {
+      if (!mounted) return;
+      setProfileSettings(Object.fromEntries(Object.entries(configs).filter(([, config]) => config.composerSettings).map(([id, config]) => [id, config.composerSettings!])));
+      setProfileSettingsLoaded(true);
+    }).catch(() => { if (mounted) setProfileSaveError('Chưa đọc được cấu hình hồ sơ. Hãy mở lại trang trước khi chỉnh sửa.'); });
+    return () => { mounted = false; };
+  }, [workspaceLoaded]);
+  useEffect(() => {
+    if (!IS_DESKTOP_APP || !workspaceLoaded || !currentUser?.id) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(`fbpostpro_multi_settings_v1:${currentUser.id}`) ?? 'null');
+      if (saved) {
+        const minutes = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.min(1440, Math.round(value))) : fallback;
+        setMultiDelayMinutes(minutes(saved.minutes, 5)); setMultiLoopDelayMinutes(minutes(saved.loopDelayMinutes, 30)); setMultiLoopEnabled(saved.loopEnabled === true);
+        if (Array.isArray(saved.accountIds)) { parallelSelectionTouched.current = true; setParallelAccountIds(saved.accountIds.filter((id: unknown) => typeof id === 'string' && accounts.some(account => account.id === id))); }
+      }
+    } catch {}
+    setMultiSettingsUser(currentUser.id);
+  }, [currentUser?.id, workspaceLoaded]);
+  useEffect(() => {
+    if (!currentUser?.id || multiSettingsUser !== currentUser.id) return;
+    try { localStorage.setItem(`fbpostpro_multi_settings_v1:${currentUser.id}`, JSON.stringify({ accountIds: parallelAccountIds, minutes: multiDelayMinutes, loopEnabled: multiLoopEnabled, loopDelayMinutes: multiLoopDelayMinutes })); } catch {}
+  }, [currentUser?.id, multiSettingsUser, parallelAccountIds, multiDelayMinutes, multiLoopEnabled, multiLoopDelayMinutes]);
 
   const requireAuth = (reason?: string) => {
     if (currentUser) return true;
@@ -187,8 +234,67 @@ export const PostComposerPage: React.FC = () => {
     return false;
   };
 
+  const preparedProfiles = accounts.filter(account => account.connectionType === 'MANUAL_PROFILE' && account.status !== 'DISCONNECTED').map(account => {
+    const owned = allDraftPosts.filter(post => post.facebookAccountId === account.id);
+    const settings = account.id === selectedAccountId && hydratedProfile === profileScope
+      ? currentProfileSettings : readProfileComposer(localStorage, currentUser?.id ?? '', account.id, owned, allDraftPosts.filter(post => !post.facebookAccountId), profileSettings[account.id]);
+    try { return { account, plan: buildSavedProfilePlan(account, owned, groups, settings), error: '' }; }
+    catch (cause) { return { account, plan: null, error: (cause as Error).message }; }
+  });
+  const readyProfileIds = preparedProfiles.filter(profile => profile.plan).map(profile => profile.account.id).join('|');
+  useEffect(() => {
+    if (!parallelSelectionTouched.current && !parallelAccountIds.length && readyProfileIds.split('|').filter(Boolean).length >= 2) {
+      setParallelAccountIds(readyProfileIds.split('|').slice(0, 2));
+    }
+  }, [readyProfileIds, parallelAccountIds.length]);
+
+  const handleStartPreparedParallel = async () => {
+    if (parallelStartBusy || !requireAuth()) return;
+    setParallelStartBusy(true);
+    try {
+      const desktop = getDesktopBridge();
+      if (!desktop || !profileSettingsLoaded) throw Error('Chưa đọc xong cấu hình hồ sơ.');
+      const plans = parallelAccountIds.map(id => {
+        const entry = preparedProfiles.find(profile => profile.account.id === id);
+        if (!entry?.plan) throw Error(`${entry?.account.displayName ?? 'Hồ sơ'}: ${entry?.error ?? 'Không còn khả dụng'}`);
+        return entry.plan;
+      });
+      validateParallelProfiles(plans);
+      const status = await desktop.getRunnerStatus();
+      setSyncStatus(status);
+      if (status.queue?.active || status.activeAccountIds?.length) throw Error('Hãy bấm Dừng hàng đợi hiện tại và chờ dừng xong trước khi bắt đầu đợt mới.');
+      if (status.safetyLock?.locked) throw Error(status.safetyLock.message);
+      const fingerprint = JSON.stringify(plans.map(plan => ({ accountId: plan.account.id, antiSpam: plan.settings.antiSpamEnabled, pairs: plan.pairs.map(pair => ({ groupId: pair.group.id, url: pair.group.groupUrl, postId: pair.post.id, content: pair.post.content, link: pair.post.linkUrl, media: pair.post.media })) })));
+      if (parallelBatch.current?.ids.size && parallelBatch.current.fingerprint !== fingerprint) throw Error('Cấu hình đã thay đổi sau khi lưu một phần tác vụ. Bấm Bỏ đợt đang chuẩn bị trước khi tạo đợt mới.');
+      if (!parallelBatch.current || parallelBatch.current.fingerprint !== fingerprint) parallelBatch.current = { key: generateId(), fingerprint, ids: new Map() };
+      const batch = parallelBatch.current;
+      for (const plan of plans) {
+        await desktop.saveComposerSettings(plan.account.id, plan.settings);
+        if (batch.ids.has(plan.account.id)) continue;
+        const result = await createTask({
+          facebookAccountId: plan.account.id, targetType: 'GROUP', executionMode: 'MANUAL_GROUP', scheduledAt: null,
+          idempotencyKey: `profile-parallel-${batch.key}-${plan.account.id}`, antiSpam: plan.settings.antiSpamEnabled,
+          pairs: plan.pairs.map(pair => ({ postId: pair.post.id, groupId: pair.group.id, pageId: null })),
+        });
+        if (!result.ok || !result.data) throw Error(result.error ?? 'Không tạo được tác vụ.');
+        batch.ids.set(plan.account.id, result.data.id);
+      }
+      const taskIds = plans.map(plan => batch.ids.get(plan.account.id)!);
+      const accountOptions = Object.fromEntries(plans.map(plan => [batch.ids.get(plan.account.id)!, {
+        minutes: multiDelayMinutes, antiSpamEnabled: plan.settings.antiSpamEnabled,
+        loopEnabled: false, loopDelayMinutes: multiLoopDelayMinutes,
+      }]));
+      await desktop.startQueue(taskIds[0], { parallelTaskIds: taskIds, accountOptions, minutes: multiDelayMinutes, loopEnabled: multiLoopEnabled, loopDelayMinutes: multiLoopDelayMinutes });
+      parallelBatch.current = null;
+      setLiveTaskId(taskIds[0]); setDismissedTaskId(null); setSyncStatus(await desktop.getRunnerStatus());
+      addToast('success', 'Đã bắt đầu đăng nhiều TK', 'Dùng bài, ảnh/video và nhóm đã lưu riêng; giãn cách và vòng lặp áp dụng chung cho đợt này.');
+    } catch (cause) { addToast('warning', 'Chưa bắt đầu đợt song song', (cause as Error).message); }
+    finally { setParallelStartBusy(false); }
+  };
+
   // Keep selectedAccountId valid when accounts list changes (e.g., user switch)
   useEffect(() => {
+    if (IS_DESKTOP_APP && !workspaceLoaded) return;
     if (accounts.length === 0) {
       setSelectedAccountId('');
       setPageIdsByDraftId({});
@@ -199,12 +305,12 @@ export const PostComposerPage: React.FC = () => {
       setSelectedAccountId(preferred.id);
       setPageIdsByDraftId({});
     }
-  }, [accounts, selectedAccountId]);
+  }, [accounts, selectedAccountId, workspaceLoaded]);
 
   // Prune deleted group IDs from all per-draft group assignments once workspace has loaded
   useEffect(() => {
-    if (!workspaceLoaded || groups.length === 0) return;
-    const validIds = new Set(groups.map((g) => g.id));
+    if (!workspaceLoaded) return;
+    const validIds = new Set(groups.filter(group => !IS_DESKTOP_APP || !group.facebookAccountId || group.facebookAccountId === selectedAccountId).map((g) => g.id));
     setGroupIdsByDraftId((prev) => {
       let changed = false;
       const next: Record<string, string[]> = {};
@@ -215,12 +321,27 @@ export const PostComposerPage: React.FC = () => {
       }
       return changed ? next : prev;
     });
-  }, [groups, workspaceLoaded]);
+  }, [groups, workspaceLoaded, selectedAccountId]);
 
   // Restore user's last active draft slot, selection & destinations (or default to first valid draft)
   useEffect(() => {
     const uid = currentUser?.id ?? null;
     if (!uid || draftPosts.length === 0) return;
+    if (IS_DESKTOP_APP) {
+      if (!profileSettingsLoaded || initializedUserRef.current === profileScope) return;
+      const settings = readProfileComposer(localStorage, uid, selectedAccountId, draftPosts, allDraftPosts.filter(post => !post.facebookAccountId), profileSettings[selectedAccountId]);
+      const allowedGroups = new Set(groups.filter(group => !group.facebookAccountId || group.facebookAccountId === selectedAccountId).map(group => group.id));
+      settings.groupIdsByDraftId = Object.fromEntries(Object.entries(settings.groupIdsByDraftId).map(([id, ids]) => [id, ids.filter(groupId => allowedGroups.has(groupId))]));
+      initializedUserRef.current = profileScope;
+      setActiveSlotNumber(settings.activeSlotNumber); setSelectedDraftIds(settings.selectedDraftIds);
+      setGroupIdsByDraftId(settings.groupIdsByDraftId); setPageIdsByDraftId(settings.pageIdsByDraftId);
+      setPostDelayMinutes(settings.postDelayMinutes); setAntiSpamEnabled(settings.antiSpamEnabled);
+      setLoopEnabled(settings.loopEnabled); setLoopDelayMinutes(settings.loopDelayMinutes);
+      setGroupSearch(settings.groupSearch); setActiveCollectionId(settings.activeCollectionId);
+      setApprovalFilter(settings.approvalFilter); setShowExtraSlots(settings.showExtraSlots);
+      setHydratedProfile(profileScope); setProfileSaveError('');
+      return;
+    }
     if (initializedUserRef.current === uid) return;
     initializedUserRef.current = uid;
 
@@ -275,12 +396,23 @@ export const PostComposerPage: React.FC = () => {
     setSelectedDraftIds(firstValid ? [firstValid.id] : []);
     setGroupIdsByDraftId({});
     setPageIdsByDraftId({});
-  }, [currentUser?.id, draftPosts]);
+  }, [currentUser?.id, draftPosts, allDraftPosts, profileScope, selectedAccountId, profileSettingsLoaded, profileSettings]);
 
   // Persist user's active slot & selections across navigation/reloads
   useEffect(() => {
     const uid = currentUser?.id ?? null;
-    if (!uid || initializedUserRef.current !== uid) return;
+    if (!uid) return;
+    if (IS_DESKTOP_APP) {
+      if (hydratedProfile !== profileScope || !profileSettingsLoaded) return;
+      const settings = currentProfileSettings;
+      setProfileSettings(previous => ({ ...previous, [selectedAccountId]: settings }));
+      const generation = ++saveGeneration.current;
+      void getDesktopBridge()?.saveComposerSettings(selectedAccountId, settings).then(() => {
+        if (generation === saveGeneration.current) setProfileSaveError('');
+      }).catch(() => { if (generation === saveGeneration.current) setProfileSaveError('Không lưu được cấu hình hồ sơ. Hãy thử lại trước khi đóng ứng dụng.'); });
+      return;
+    }
+    if (initializedUserRef.current !== uid) return;
     try {
       localStorage.setItem(
         `fbpostpro_composer_ui_v1:${uid}`,
@@ -294,7 +426,7 @@ export const PostComposerPage: React.FC = () => {
     } catch {
       // Ignore storage quota errors cleanly.
     }
-  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId]);
+  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots, selectedAccountId, hydratedProfile, profileScope, profileSettingsLoaded]);
 
   const visibleDraftPool: Post[] = useMemo(() => {
     if (currentUser && draftPosts.length > 0) return draftPosts;
@@ -381,7 +513,7 @@ export const PostComposerPage: React.FC = () => {
       void getExtensionSyncStatus(currentUser.id).then((status) => {
         if (cancelled || !status) return;
         setSyncStatus(status);
-        if (!initializedDelayRef.current) {
+        if (!initializedDelayRef.current && !IS_DESKTOP_APP) {
           initializedDelayRef.current = true;
           if (Number.isFinite(status.postDelayMinutes)) {
             setPostDelayMinutes(Math.max(1, Math.min(1440, status.postDelayMinutes)));
@@ -401,7 +533,7 @@ export const PostComposerPage: React.FC = () => {
       });
     };
     refreshStatus(true);
-    const poll = window.setInterval(() => refreshStatus(false), 10000);
+    const poll = window.setInterval(() => refreshStatus(false), IS_DESKTOP_APP ? 1500 : 10000);
     const onMessage = (event: MessageEvent) => {
       if (event.origin === window.location.origin && event.data?.type === 'FB_POST_PRO_SYNC_UPDATED') {
         refreshStatus(true);
@@ -491,6 +623,7 @@ export const PostComposerPage: React.FC = () => {
   const handleAccountChange = (newAccountId: string) => {
     if (!requireAuth('Đăng nhập để chọn hoặc quản lý hồ sơ Facebook.')) return;
     setSelectedAccountId(newAccountId);
+    if (IS_DESKTOP_APP && currentUser?.id) try { localStorage.setItem(`fbpostpro_last_profile_v1:${currentUser.id}`, newAccountId); } catch {}
     // Clear invalid Fanpage selections immediately when switching account
     setPageIdsByDraftId({});
   };
@@ -738,7 +871,7 @@ export const PostComposerPage: React.FC = () => {
       ? Math.max(1, Math.min(1440, Math.round(nextMinutes)))
       : 2;
     setPostDelayMinutes(safe);
-    if (!IS_DEMO_MODE && currentUser?.id) {
+    if (!IS_DEMO_MODE && !IS_DESKTOP_APP && currentUser?.id) {
       void setExtensionPostDelay(currentUser.id, safe).catch(() => {});
     }
   };
@@ -748,7 +881,7 @@ export const PostComposerPage: React.FC = () => {
     try {
       window.localStorage.setItem('fb_post_pro_anti_spam_v1', nextEnabled ? 'true' : 'false');
     } catch {}
-    if (!IS_DEMO_MODE && currentUser?.id) {
+    if (!IS_DEMO_MODE && !IS_DESKTOP_APP && currentUser?.id) {
       void setExtensionAntiSpam(currentUser.id, nextEnabled).catch(() => {});
     }
   };
@@ -1190,7 +1323,7 @@ export const PostComposerPage: React.FC = () => {
         const pending = parallelTasks.filter(task => task.status !== 'CANCELLED' && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
         const next = pending.find(task => task.id === liveQueueState?.taskId) ?? pending[0];
         if (!next) throw Error('Không còn nhóm đang chờ trong lượt đăng song song.');
-        await desktop.startQueue(next.id, { parallelTaskIds: liveQueueState?.parallelTaskIds, minutes: postDelayMinutes, antiSpamEnabled, loopEnabled: false });
+        await desktop.startQueue(next.id, { parallelTaskIds: liveQueueState?.parallelTaskIds, minutes: multiDelayMinutes, loopEnabled: multiLoopEnabled, loopDelayMinutes: multiLoopDelayMinutes });
       }
       setSyncStatus(await desktop.getRunnerStatus());
     } catch (error) { addToast('warning', 'Chưa thay đổi được lượt đăng song song', (error as Error).message); }
@@ -1308,10 +1441,10 @@ export const PostComposerPage: React.FC = () => {
     setTaskActionBusy(true);
     try {
       await stopExtensionTaskQueue(currentUser.id);
-      setLoopEnabled(false);
+      if (!IS_DESKTOP_APP) setLoopEnabled(false);
       const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
       if (nextStatus) setSyncStatus(nextStatus);
-      addToast('info', 'Đã dừng chế độ lặp', 'Extension sẽ không tự chạy vòng tiếp theo.');
+      addToast('info', 'Đã dừng hàng đợi đăng bài', 'Cấu hình hồ sơ vẫn được giữ để bạn chạy lại khi cần.');
     } catch (error) {
       addToast('error', 'Không thể dừng chế độ lặp', (error as Error).message);
     } finally {
@@ -1486,14 +1619,14 @@ export const PostComposerPage: React.FC = () => {
     <div className="space-y-4">
       {IS_DESKTOP_APP && parallelTasks.length > 0 && <section className="border border-blue-200 bg-blue-50 rounded-xl p-4 space-y-3" aria-label="Tiến trình đăng song song">
         <div className="flex flex-wrap justify-between items-center gap-3">
-          <div><p className="font-bold text-sm text-blue-950">Đăng song song · Tối đa 2 tài khoản cùng lúc</p>
-            <p className="text-xs mt-1 text-blue-800">Đã xử lý {parallelItems.length - parallelRemaining}/{parallelItems.length} nhóm · {liveQueueState?.active ? 'Đang chạy' : parallelItems.some(item => item.status === 'PROCESSING') ? 'Đang dừng…' : parallelRemaining ? 'Đã dừng' : 'Đã kết thúc'}</p></div>
+          <div><p className="font-bold text-sm text-blue-950">Đăng nhiều TK · Tối đa 2 tài khoản cùng lúc · Vòng {liveQueueState?.loopRound ?? 1}</p>
+            <p className="text-xs mt-1 text-blue-800">Đã xử lý {parallelItems.length - parallelRemaining}/{parallelItems.length} nhóm · {liveQueueState?.waitingNextRound ? 'Tất cả hồ sơ đã xong · Đang nghỉ chung, chờ vòng tiếp theo' : liveQueueState?.active ? 'Đang chạy' : parallelItems.some(item => item.status === 'PROCESSING') ? 'Đang dừng…' : parallelRemaining ? 'Đã dừng' : 'Đã kết thúc'}</p></div>
           <button type="button" disabled={taskActionBusy || (!liveQueueState?.active && (!parallelRemaining || parallelItems.some(item => item.status === 'PROCESSING')))} onClick={() => void handleParallelControl()} className="px-3 py-2 rounded-lg bg-white border border-blue-200 text-sm font-semibold disabled:opacity-40">{liveQueueState?.active ? 'Dừng cả hai tài khoản' : 'Tiếp tục đăng song song'}</button>
         </div>
         <div className="grid sm:grid-cols-2 gap-2">{parallelTasks.map(task => {
           const processing = task.items.find(item => item.status === 'PROCESSING');
           const remaining = task.items.filter(item => ['PENDING', 'WAITING_CONFIRMATION', 'PROCESSING'].includes(item.status)).length;
-          return <div key={task.id} className="rounded-lg bg-white p-3 text-xs"><p className="font-semibold">{accounts.find(account => account.id === task.facebookAccountId)?.displayName ?? 'Hồ sơ đã xóa'}</p><p className="mt-1 text-slate-600">{processing ? `Đang đăng: ${processing.destinationNameSnapshot}` : remaining ? `Còn ${remaining} nhóm · ${liveQueueState?.active ? 'Chờ lượt / giãn cách' : 'Đã dừng'}` : 'Đã xử lý hết nhóm'}</p></div>;
+          return <div key={task.id} className="rounded-lg bg-white p-3 text-xs"><p className="font-semibold">{accounts.find(account => account.id === task.facebookAccountId)?.displayName ?? 'Hồ sơ đã xóa'}</p><p className="mt-1 text-slate-600">{processing ? `Đang đăng: ${processing.destinationNameSnapshot}` : remaining ? `Còn ${remaining} nhóm · ${liveQueueState?.active ? 'Chờ lượt / giãn cách' : 'Đã dừng'}` : liveQueueState?.active ? 'Đã xong vòng này · Chờ các hồ sơ còn lại / chờ vòng mới' : 'Đã xử lý hết nhóm'}</p></div>;
         })}</div>
       </section>}
       {/* Guest Welcome Strip (Main screen showcase; login modal opens when using tools) */}
@@ -1595,7 +1728,7 @@ export const PostComposerPage: React.FC = () => {
       )}
 
       {/* Top Composer Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
+      <div inert={parallelStartBusy} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div>
             <label htmlFor="account-select" className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -1628,8 +1761,8 @@ export const PostComposerPage: React.FC = () => {
                 ))}
               </select>
               {IS_DESKTOP_APP && targetType === 'GROUP' && <button type="button" onClick={() => {
-                if (requireAuth()) setParallelModalOpen(true);
-              }} className="h-9 px-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold disabled:opacity-40">Đăng song song 2 tài khoản</button>}
+                if (requireAuth()) setMultiPanelOpen(previous => !previous);
+              }} className="h-9 px-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold disabled:opacity-40">Đăng nhiều TK</button>}
             </div>
           </div>
 
@@ -2086,8 +2219,31 @@ export const PostComposerPage: React.FC = () => {
         </section>
       )}
 
+      {IS_DESKTOP_APP && <section aria-label="Cấu hình riêng từng hồ sơ" className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap gap-2 justify-between"><div><p className="font-semibold text-sm">Đang chỉnh: {selectedAccount?.displayName} · {profileSaveError ? 'Chưa lưu được' : hydratedProfile === profileScope ? 'Tự động lưu riêng cho hồ sơ này' : 'Đang tải cấu hình…'}</p><p className="text-xs text-slate-500 mt-1">Soạn bài, thêm ảnh và chọn nhóm ngay bên dưới. Đổi hồ sơ để chuẩn bị bộ khác, rồi tick các hồ sơ muốn chạy song song.</p></div>
+          {syncStatus?.queue?.active && <button type="button" disabled={taskActionBusy} onClick={() => void handleStopWaitingLoop()} className="text-xs border border-amber-300 rounded-lg px-3 py-2 text-amber-800">Dừng hàng đợi hiện tại</button>}
+        </div>
+        {profileSaveError && <p role="alert" className="text-sm text-rose-700">{profileSaveError}</p>}
+        {!syncStatus?.queue?.active && Boolean(syncStatus?.activeAccountIds?.length) && <p role="status" className="text-sm text-amber-800">Đang dừng lượt cũ. Chờ xử lý xong trước khi bắt đầu đợt mới.</p>}
+        {multiPanelOpen && <div className="space-y-3" aria-label="Chọn tài khoản đăng nhiều TK">
+        <p className="text-xs text-slate-600">Giãn cách và lặp ở đây dùng chung cho toàn bộ đợt nhiều TK; nội dung, ảnh/video và nhóm lấy riêng từ từng hồ sơ.</p>
+        <div className="flex flex-wrap gap-3 items-end text-xs">
+          <label className="space-y-1">Giãn cách chung (phút)<input aria-label="Giãn cách chung" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiDelayMinutes} onChange={event => setMultiDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border rounded-lg p-2" /></label>
+          <label className="flex gap-2 items-center py-2"><input type="checkbox" disabled={parallelStartBusy} checked={multiLoopEnabled} onChange={event => setMultiLoopEnabled(event.target.checked)} />Lặp lại khi tất cả TK đã xong</label>
+          {multiLoopEnabled && <label className="space-y-1">Nghỉ chung giữa hai vòng (phút)<input aria-label="Nghỉ chung giữa hai vòng" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiLoopDelayMinutes} onChange={event => setMultiLoopDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border rounded-lg p-2" /></label>}
+        </div>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2">{preparedProfiles.map(profile => <div key={profile.account.id} className={`rounded-lg border p-3 text-xs ${profile.account.id === selectedAccountId ? 'border-blue-300 bg-blue-50' : 'border-slate-200'}`}>
+          <label className="flex items-center gap-2 font-semibold"><input type="checkbox" aria-label={`Chạy song song: ${profile.account.displayName}`} disabled={parallelStartBusy || (!parallelAccountIds.includes(profile.account.id) && parallelAccountIds.length >= 10)} checked={parallelAccountIds.includes(profile.account.id)} onChange={() => { parallelSelectionTouched.current = true; setParallelAccountIds(previous => previous.includes(profile.account.id) ? previous.filter(id => id !== profile.account.id) : [...previous, profile.account.id]); }} />{profile.account.displayName}</label>
+          <p className="mt-2 text-slate-600">{profile.plan ? `${new Set(profile.plan.pairs.map(pair => pair.post.id)).size} bài đã lưu · ${profile.plan.pairs.length} lượt nhóm` : profile.error}</p>
+          <button type="button" disabled={parallelStartBusy} className="mt-2 text-blue-700 font-semibold" onClick={() => { handleAccountChange(profile.account.id); setTargetType('GROUP'); }}>Chỉnh hồ sơ này</button>
+        </div>)}</div>
+        <p className="text-xs text-slate-600">Đã chọn {parallelAccountIds.length} hồ sơ · Tối đa 2 tài khoản hoạt động đồng thời. Tài khoản xong trước sẽ chờ; tất cả xong mới nghỉ chung và bắt đầu vòng mới.</p>
+        <button type="button" disabled={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} onClick={() => void handleStartPreparedParallel()} className="rounded-lg bg-blue-600 text-white px-4 py-2 font-semibold text-sm disabled:opacity-50">{parallelStartBusy ? 'Đang chuẩn bị…' : parallelBatch.current?.ids.size ? 'Tiếp tục đợt đã lưu' : 'Bắt đầu đăng nhiều TK'}</button>
+        {parallelBatch.current?.ids.size ? <button type="button" disabled={parallelStartBusy} className="text-xs text-amber-800 underline" onClick={() => { parallelBatch.current = null; addToast('info', 'Đã bỏ đợt đang chuẩn bị', 'Các tác vụ đã lưu vẫn ở Tổng quan; chưa được khởi chạy.'); }}>Bỏ đợt đang chuẩn bị ({parallelBatch.current.ids.size} tác vụ đã lưu)</button> : null}
+        </div>}
+      </section>}
       {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div inert={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: 10 Draft Slots & Editor */}
         <section className="xl:col-span-7 bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -3027,15 +3183,6 @@ export const PostComposerPage: React.FC = () => {
       </div>
 
       {/* Modals */}
-      {parallelModalOpen && <AccountParallelModal
-        posts={[...visibleDraftPool, ...savedPosts].filter(post => hasPublishableContent(post))}
-        initialDelay={postDelayMinutes} antiSpam={antiSpamEnabled}
-        onClose={() => setParallelModalOpen(false)}
-        onStarted={(taskId) => {
-          setLiveTaskId(taskId); setDismissedTaskId(null); setParallelModalOpen(false); setLoopEnabled(false);
-          void getDesktopBridge()?.getRunnerStatus().then(setSyncStatus);
-        }}
-      />}
       {facebookGroupsOpen && (
         <FacebookGroupsImportModal
           selectedAccountId={selectedAccountId || null}
