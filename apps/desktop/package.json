@@ -1,7 +1,7 @@
 {
   "name": "@fb-marketing-pro/desktop",
   "private": true,
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "FB POST PRO - Internal Windows Desktop App with per-profile Proxy and Auto-Update",
   "main": "dist/main.cjs",
   "type": "module",
