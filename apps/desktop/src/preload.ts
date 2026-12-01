@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld('fbDesktop', {
   scanGroupsForAccount: (accountId: string | null) =>
     ipcRenderer.invoke('desktop:scan-groups', accountId),
   getRunnerStatus: () => ipcRenderer.invoke('desktop:get-runner-status'),
+  getBrowsingStatuses: () => ipcRenderer.invoke('desktop:get-browsing-status'),
+  startBrowsing: (accountId: string, options: unknown) => ipcRenderer.invoke('desktop:start-browsing', { accountId, options }),
+  stopBrowsing: (accountId: string) => ipcRenderer.invoke('desktop:stop-browsing', accountId),
   setPostDelay: (minutes: number) => ipcRenderer.invoke('desktop:set-post-delay', minutes),
   setAntiSpam: (enabled: boolean) => ipcRenderer.invoke('desktop:set-anti-spam', enabled),
   setLoopConfig: (loopEnabled: boolean, loopDelayMinutes: number, taskId?: string | null) =>

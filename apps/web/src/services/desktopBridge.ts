@@ -17,6 +17,16 @@ export interface DesktopUpdateState {
   message: string | null;
 }
 
+export interface BrowsingStatus {
+  accountId: string;
+  options?: { minutes: number; mode: 'feed' | 'videos'; allowLikes: boolean };
+  status: 'starting' | 'running' | 'stopping' | 'stopped' | 'completed' | 'error';
+  endsAt: number;
+  likes: number;
+  steps: number;
+  message: string;
+}
+
 export interface DesktopRunnerEvent {
   type: 'workspace-sync' | 'runner-sync' | 'update-state';
   tasks?: any[];
@@ -50,6 +60,9 @@ export interface FbDesktopApi {
     accountId: string | null
   ) => Promise<{ groups: FacebookGroupRead[]; complete: boolean; profile: BrowserFacebookProfile | null }>;
   getRunnerStatus: () => Promise<ExtensionSyncStatus>;
+  getBrowsingStatuses: () => Promise<BrowsingStatus[]>;
+  startBrowsing: (accountId: string, options: { minutes: number; mode: 'feed' | 'videos'; allowLikes: boolean }) => Promise<BrowsingStatus>;
+  stopBrowsing: (accountId: string) => Promise<void>;
   setPostDelay: (minutes: number) => Promise<void>;
   setAntiSpam: (enabled: boolean) => Promise<void>;
   setLoopConfig: (loopEnabled: boolean, loopDelayMinutes: number, taskId?: string | null) => Promise<any>;

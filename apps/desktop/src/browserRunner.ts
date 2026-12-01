@@ -21,6 +21,8 @@ import {
 } from './fbDomScripts';
 import { parseProxyInput } from './proxy';
 import { checkProxyIp, explainProxyError } from './proxyCheck';
+import { BrowsingSessions, type BrowsingOptions } from './browsingSessions';
+import { browseFeedInPage } from './feedBrowsingDom';
 import { EMPTY_QUEUE, type DesktopQueueState, type DesktopSafetyLock, type DesktopStore } from './store';
 
 export interface DesktopRunnerEvent {
@@ -68,6 +70,58 @@ export class DesktopBrowserRunner {
   private scheduleTimer: ReturnType<typeof setInterval> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private shuttingDown = false;
+  private browsing = new BrowsingSessions({
+    canStart: (accountId) => {
+      const account = this.store.loadWorkspace()?.accounts.find(candidate => candidate.id === accountId);
+      if (!account || account.status === 'DISCONNECTED') throw new Error('Hồ sơ không tồn tại hoặc đã ngắt kết nối.');
+      if (this.shuttingDown || this.store.getRunnerSettings().queue.active || this.activeAttempts.size) {
+        throw new Error('Hãy dừng hàng đợi đăng bài trước khi lướt.');
+      }
+    },
+    open: async (accountId, mode, signal) => {
+      const ctx = await this.getOrLaunchContext(accountId);
+      const expectedUid = this.store.loadWorkspace()?.accounts.find(account => account.id === accountId)?.facebookUid;
+      const checkIdentity = async () => {
+        const uid = await this.readCookiesUid(ctx);
+        if (!uid) throw new Error('Hãy mở trình duyệt FB và đăng nhập trước khi lướt.');
+        if (expectedUid && uid !== expectedUid) throw new Error('Tài khoản đang đăng nhập khác với hồ sơ đã chọn. Hãy kiểm tra lại.');
+      };
+      await checkIdentity();
+      if (signal.aborted) throw new Error('Đã dừng');
+      const page = await this.browserPages.createWorkPage(ctx);
+      const onAbort = () => { void page.close().catch(() => {}); };
+      signal.addEventListener('abort', onAbort, { once: true });
+      const close = async () => {
+        signal.removeEventListener('abort', onAbort);
+        await page.close().catch(() => {});
+        await this.persistAuthCookies(ctx, accountId);
+      };
+      try {
+        if (signal.aborted) throw new Error('Đã dừng');
+        await page.goto(mode === 'videos' ? 'https://www.facebook.com/watch/' : 'https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await page.bringToFront();
+        let firstStep = true;
+        return {
+          step: async (like: boolean) => {
+            if (page.isClosed()) throw new Error('Cửa sổ lướt đã đóng.');
+            if (signal.aborted) throw new Error('Đã dừng');
+            await checkIdentity();
+            if (!firstStep) {
+              // Move the feed after reading/watching the current viewport.
+              await page.mouse.wheel(0, 560);
+              await page.waitForTimeout(600);
+            }
+            firstStep = false;
+            return page.evaluate(browseFeedInPage, like);
+          },
+          close,
+        };
+      } catch (error) {
+        await close();
+        throw error;
+      }
+    },
+  });
   private activeAttempts = new Map<string, { itemId: string; taskId: string; cancelled: boolean; page?: Page; facebookUid?: string }>();
   private finalizingTasks = new Set<string>();
   private get activeAttempt() { return this.activeAttempts.values().next().value ?? null; }
@@ -256,6 +310,7 @@ export class DesktopBrowserRunner {
   }
 
   async closeAccountBrowser(accountId: string): Promise<void> {
+    await this.browsing.stop(accountId);
     const key = accountId || '__default__';
     const ctx = this.contexts.get(key);
     if (ctx) {
@@ -316,6 +371,10 @@ export class DesktopBrowserRunner {
       await browser?.close().catch(() => {});
     }
   }
+
+  getBrowsingStatuses() { return this.browsing.getStatuses(); }
+  startBrowsing(accountId: string, options: BrowsingOptions) { return this.browsing.start(accountId, options); }
+  async stopBrowsing(accountId: string) { await this.browsing.stop(accountId); }
 
   private async readCookiesUid(ctx: BrowserContext): Promise<string | null> {
     try {
@@ -669,6 +728,8 @@ export class DesktopBrowserRunner {
       accountOptions,
     };
     this.store.saveRunnerSettings({ queue: nextQueue });
+    await this.browsing.stopAll();
+    if (!this.store.getRunnerSettings().queue.active || this.shuttingDown) return;
     this.emitRunnerStatus();
     if (parallelTaskIds?.length) this.dispatchAccountQueue();
     else void this.executeItem(task.id, candidate.id);
@@ -1190,6 +1251,7 @@ export class DesktopBrowserRunner {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    await this.browsing.stopAll();
     this.cancelActiveAttempts();
     if (this.startupTimer) clearTimeout(this.startupTimer);
     this.clearQueueTimer();

@@ -5,7 +5,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConnectAccountModal } from '../components/ConnectAccountModal';
 import { ExtensionGuideModal } from '../components/ExtensionGuideModal';
 import { IS_DEMO_MODE, IS_DESKTOP_APP, IS_DEV_OR_DEMO } from '../config/demoConfig';
-import { getDesktopBridge, type AccountBrowserConfig } from '../services/desktopBridge';
+import { getDesktopBridge, type AccountBrowserConfig, type BrowsingStatus } from '../services/desktopBridge';
 import { syncProfileWithExtension } from '../services/extensionBridge';
 import { useApp } from '../state/AppContext';
 import type {
@@ -92,7 +92,36 @@ export const AccountsPage: React.FC = () => {
   const [cookieOpenId, setCookieOpenId] = useState<string | null>(null);
   const [cookieInput, setCookieInput] = useState('');
   const [cookieBusy, setCookieBusy] = useState(false);
+  const [browsingPanelId, setBrowsingPanelId] = useState<string | null>(null);
+  const [browsingStatuses, setBrowsingStatuses] = useState<BrowsingStatus[]>([]);
+  const [browsingDrafts, setBrowsingDrafts] = useState<Record<string, { minutes: number; mode: 'feed' | 'videos'; allowLikes: boolean }>>({});
+  const [browsingBusy, setBrowsingBusy] = useState(false);
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const desktop = getDesktopBridge();
+    if (!desktop?.getBrowsingStatuses) return;
+    let disposed = false;
+    const refresh = () => { void desktop.getBrowsingStatuses().then(statuses => {
+      if (!disposed) setBrowsingStatuses(statuses);
+    }).catch(() => {}); };
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, []);
+
+  const handleBrowsing = async (accountId: string, stop: boolean) => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    setBrowsingBusy(true);
+    try {
+      if (stop) await desktop.stopBrowsing(accountId);
+      else await desktop.startBrowsing(accountId, browsingDrafts[accountId] ?? { minutes: 5, mode: 'feed', allowLikes: true });
+      setBrowsingStatuses(await desktop.getBrowsingStatuses());
+    } catch (error) {
+      addToast('error', 'Không thể lướt Facebook', error instanceof Error ? error.message : 'Vui lòng thử lại.');
+    } finally { setBrowsingBusy(false); }
+  };
 
   useEffect(() => {
     if (!IS_DESKTOP_APP) return;
@@ -395,6 +424,10 @@ export const AccountsPage: React.FC = () => {
             {accounts.map((acc) => {
               const st = ACCOUNT_STATUS_STYLE[acc.status];
               const accPages = pages.filter((p) => p.facebookAccountId === acc.id);
+              const browsing = browsingStatuses.find(session => session.accountId === acc.id);
+              const isBrowsing = !!browsing && ['starting', 'running', 'stopping'].includes(browsing.status);
+              const browsingOptions = (isBrowsing ? browsing?.options : undefined) ?? browsingDrafts[acc.id] ?? { minutes: 5, mode: 'feed' as const, allowLikes: true };
+              const updateBrowsingOptions = (patch: Partial<typeof browsingOptions>) => setBrowsingDrafts(previous => ({ ...previous, [acc.id]: { ...(previous[acc.id] ?? browsingOptions), ...patch } }));
               return (
                 <div key={acc.id}>
                 <div
@@ -453,6 +486,14 @@ export const AccountsPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setBrowsingPanelId(previous => previous === acc.id ? null : acc.id)}
+                          className="h-8 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <span aria-hidden="true" className="material-symbols-outlined text-[15px]">subscriptions</span>
+                          {isBrowsing ? 'Đang lướt · Xem / Dừng' : 'Lướt & xem'}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             setCookieOpenId((prev) => (prev === acc.id ? null : acc.id));
                             setCookieInput('');
@@ -506,6 +547,35 @@ export const AccountsPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
+                {IS_DESKTOP_APP && (browsingPanelId === acc.id || isBrowsing) && (
+                  <div className="px-4 py-3 border-t border-blue-100 bg-blue-50/50 space-y-2">
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
+                      <label className="inline-flex items-center gap-2">
+                        Chế độ
+                        <select aria-label="Chế độ lướt" value={browsingOptions.mode} disabled={isBrowsing || browsingBusy} onChange={e => updateBrowsingOptions({ mode: e.target.value as 'feed' | 'videos' })} className="h-8 px-2 rounded-lg border border-slate-200 bg-white">
+                          <option value="feed">Bảng tin & video</option>
+                          <option value="videos">Trang video</option>
+                        </select>
+                      </label>
+                      <label className="inline-flex items-center gap-2">
+                        Thời lượng
+                        <input aria-label="Thời lượng lướt (phút)" type="number" min={1} max={60} value={browsingOptions.minutes} disabled={isBrowsing || browsingBusy} onChange={e => updateBrowsingOptions({ minutes: Number(e.target.value) })} className="h-8 w-16 px-2 rounded-lg border border-slate-200 bg-white" />
+                        phút
+                      </label>
+                      <label className="inline-flex items-center gap-2">
+                        <input type="checkbox" checked={browsingOptions.allowLikes} disabled={isBrowsing || browsingBusy} onChange={e => updateBrowsingOptions({ allowLikes: e.target.checked })} />
+                        Thỉnh thoảng thích bài (tối đa 3/lượt)
+                      </label>
+                      <button type="button" disabled={browsingBusy || browsing?.status === 'stopping' || (!isBrowsing && (!Number.isInteger(browsingOptions.minutes) || browsingOptions.minutes < 1 || browsingOptions.minutes > 60))} onClick={() => void handleBrowsing(acc.id, isBrowsing)} className={`h-8 px-3 rounded-lg text-white text-xs font-semibold disabled:opacity-50 ${isBrowsing ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'}`}>
+                        {browsingBusy ? 'Đang xử lý…' : isBrowsing ? 'Dừng lướt' : 'Bắt đầu lướt'}
+                      </button>
+                    </div>
+                    {browsing && <p role="status" className={`text-xs ${browsing.status === 'error' ? 'text-rose-700' : 'text-blue-800'}`}>
+                      {browsing.message} · {browsing.steps} lượt · {browsing.likes} lượt thích{isBrowsing ? ` · Còn ${Math.max(0, Math.ceil((browsing.endsAt - Date.now()) / 60000))} phút` : ''}
+                    </p>}
+                    <p className="text-[11px] text-slate-500">Dùng phiên đăng nhập và proxy của hồ sơ này. Video phát không tiếng. Tự dừng khi hết giờ hoặc khi bắt đầu đăng bài.</p>
+                  </div>
+                )}
                 {IS_DESKTOP_APP && (
                   <div className="px-4 pb-3.5 pt-1 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">

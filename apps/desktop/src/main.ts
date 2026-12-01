@@ -139,6 +139,11 @@ app.whenReady().then(async () => {
   );
 
   ipcMain.handle('desktop:get-runner-status', () => runner.getSyncStatus());
+  ipcMain.handle('desktop:get-browsing-status', () => runner.getBrowsingStatuses());
+  ipcMain.handle('desktop:start-browsing', (_e, p: { accountId: string; options: import('./browsingSessions').BrowsingOptions }) =>
+    runner.startBrowsing(p.accountId, p.options)
+  );
+  ipcMain.handle('desktop:stop-browsing', (_e, accountId: string) => runner.stopBrowsing(accountId));
   ipcMain.handle('desktop:set-post-delay', (_e, minutes: number) => runner.setPostDelay(minutes));
   ipcMain.handle('desktop:set-anti-spam', (_e, enabled: boolean) => runner.setAntiSpam(enabled));
   ipcMain.handle('desktop:set-loop-config', (_e, p: { loopEnabled: boolean; loopDelayMinutes: number; taskId?: string | null }) =>

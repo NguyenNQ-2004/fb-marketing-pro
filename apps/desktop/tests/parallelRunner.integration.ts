@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DesktopStore } from '../src/store';
 import { DesktopBrowserRunner } from '../src/browserRunner';
+import { BrowsingSessions } from '../src/browsingSessions';
 
 async function until(predicate: () => boolean) {
   for (let index = 0; index < 100; index++) {
@@ -57,6 +58,27 @@ function fixture() {
     },
   };
 }
+
+test('posting stops browsing first, and browsing cannot start during posting', async () => {
+  const f = fixture();
+  const original = f.runner.browsing;
+  let closed = false;
+  try {
+    const sessions = new BrowsingSessions({
+      canStart: () => {},
+      open: async () => ({ step: async () => ({ liked: false, watching: false }), close: async () => { closed = true; } }),
+    });
+    f.runner.browsing = sessions;
+    sessions.start('A', { minutes: 5, mode: 'feed', allowLikes: false });
+    await until(() => sessions.getStatuses()[0].steps > 0);
+    await f.runner.startQueue('A');
+    await until(() => f.calls.length === 1);
+    expect(closed).toBe(true);
+    expect(sessions.getStatuses()[0].status).toBe('stopped');
+    f.runner.browsing = original;
+    expect(() => f.runner.startBrowsing('A', { minutes: 5, mode: 'feed', allowLikes: false })).toThrow('Hãy dừng hàng đợi');
+  } finally { f.runner.browsing = original; await f.cleanup(); }
+});
 
 test('runs only two accounts, keeps payloads isolated, and fills a freed slot fairly', async () => {
   const f = fixture();
