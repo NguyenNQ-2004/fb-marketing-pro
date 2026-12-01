@@ -20,6 +20,7 @@ import {
   type SerializedMediaInput,
 } from './fbDomScripts';
 import { parseProxyInput } from './proxy';
+import { checkProxyIp, explainProxyError } from './proxyCheck';
 import { EMPTY_QUEUE, type DesktopQueueState, type DesktopSafetyLock, type DesktopStore } from './store';
 
 export interface DesktopRunnerEvent {
@@ -275,38 +276,44 @@ export class DesktopBrowserRunner {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Proxy không hợp lệ.' };
     }
-    const browser = await chromium.launch({
-      executablePath: browserBin.executablePath,
-      headless: true,
-      ...(parsed
-        ? {
-            proxy: {
-              server: parsed.server,
-              ...(parsed.username ? { username: parsed.username } : {}),
-              ...(parsed.password ? { password: parsed.password } : {}),
-            },
-          }
-        : {}),
-    });
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
     try {
+      browser = await chromium.launch({
+        executablePath: browserBin.executablePath,
+        headless: true,
+        ...(parsed
+          ? {
+              proxy: {
+                server: parsed.server,
+                ...(parsed.username ? { username: parsed.username } : {}),
+                ...(parsed.password ? { password: parsed.password } : {}),
+              },
+            }
+          : {}),
+      });
       const page = await browser.newPage();
-      const resp = await page.goto('https://api.ipify.org?format=json', { timeout: 15000 });
-      const text = await resp?.text();
-      const json = text ? (JSON.parse(text) as { ip?: string }) : {};
-      if (!json.ip) throw new Error('Không đọc được IP đầu ra.');
+      let ip: string;
+      try {
+        ip = await checkProxyIp(async (url) => {
+          const response = await page.goto(url, { timeout: 15000, waitUntil: 'domcontentloaded' });
+          return { status: response?.status() ?? 0, body: await response?.text() ?? '' };
+        });
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : explainProxyError(error) };
+      }
       this.store.setAccountConfig(accountId, {
         ...(overrideProxyUrl !== undefined ? { proxyUrl: parsed?.normalized ?? null } : {}),
-        lastTestedIp: json.ip,
+        lastTestedIp: ip,
         lastTestedAt: new Date().toISOString(),
       });
-      return { ok: true, ip: json.ip };
+      return { ok: true, ip };
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? `Proxy lỗi kết nối: ${err.message}` : 'Không kết nối được qua Proxy này.',
+        error: explainProxyError(err),
       };
     } finally {
-      await browser.close().catch(() => {});
+      await browser?.close().catch(() => {});
     }
   }
 
