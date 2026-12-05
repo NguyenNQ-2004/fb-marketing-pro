@@ -25,6 +25,8 @@ interface ConfirmPublishModalProps {
   initialPairs: PreviewPublishPair[];
   postDelayMinutes?: number;
   onPostDelayChange?: (minutes: number) => void;
+  groupsPerBatch?: number;
+  onGroupsPerBatchChange?: (count: number) => void;
   antiSpamEnabled?: boolean;
   onAntiSpamChange?: (enabled: boolean) => void;
   autoStartExtension?: boolean;
@@ -46,6 +48,8 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
   initialPairs,
   postDelayMinutes = 2,
   onPostDelayChange,
+  groupsPerBatch = 1,
+  onGroupsPerBatchChange,
   antiSpamEnabled = true,
   onAntiSpamChange,
   autoStartExtension = true,
@@ -204,7 +208,7 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
               {onPostDelayChange && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="confirm-post-delay" className="font-semibold text-slate-800">
-                    Khoảng cách giữa các lần đăng (phút):
+                    {groupsPerBatch > 1 ? 'Khoảng cách nghỉ giữa các cụm nhóm (phút):' : 'Khoảng cách giữa các lần đăng (phút):'}
                   </label>
                   <input
                     id="confirm-post-delay"
@@ -215,6 +219,25 @@ export const ConfirmPublishModal: React.FC<ConfirmPublishModalProps> = ({
                     onChange={(e) => {
                       const val = Number.parseInt(e.target.value, 10);
                       onPostDelayChange(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                    }}
+                    className="w-24 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-slate-900"
+                  />
+                </div>
+              )}
+              {onGroupsPerBatchChange && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="confirm-groups-per-batch" className="font-semibold text-slate-800">
+                    Số nhóm mở đăng cùng lúc mỗi cụm (1–10):
+                  </label>
+                  <input
+                    id="confirm-groups-per-batch"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={groupsPerBatch}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      onGroupsPerBatchChange(Number.isFinite(val) ? Math.max(1, Math.min(10, val)) : 1);
                     }}
                     className="w-24 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-slate-900"
                   />

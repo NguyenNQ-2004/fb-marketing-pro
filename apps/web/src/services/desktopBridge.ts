@@ -64,6 +64,7 @@ export interface FbDesktopApi {
   startBrowsing: (accountId: string, options: { minutes: number; mode: 'feed' | 'videos'; allowLikes: boolean }) => Promise<BrowsingStatus>;
   stopBrowsing: (accountId: string) => Promise<void>;
   setPostDelay: (minutes: number) => Promise<void>;
+  setGroupsPerBatch: (count: number) => Promise<void>;
   setAntiSpam: (enabled: boolean) => Promise<void>;
   setLoopConfig: (loopEnabled: boolean, loopDelayMinutes: number, taskId?: string | null) => Promise<any>;
   startQueue: (taskId: string, options: Record<string, unknown>) => Promise<void>;

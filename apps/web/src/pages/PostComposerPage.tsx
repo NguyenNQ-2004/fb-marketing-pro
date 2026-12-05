@@ -21,6 +21,7 @@ import {
   openFacebookGroupsJoins,
   scanGroupsWithMeta,
   setExtensionAntiSpam,
+  setExtensionGroupsPerBatch,
   setExtensionLoopConfig,
   setExtensionPostDelay,
   startExtensionTaskQueue,
@@ -70,6 +71,7 @@ export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
   const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
+  const [groupsPerBatch, setGroupsPerBatch] = useState<number>(1);
   const [antiSpamEnabled, setAntiSpamEnabled] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('fb_post_pro_anti_spam_v1') !== 'false';
@@ -196,7 +198,7 @@ export const PostComposerPage: React.FC = () => {
 
   const { openAuthModal } = useAuthModal();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const currentProfileSettings: ProfileComposerSettings = { activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots };
+  const currentProfileSettings: ProfileComposerSettings = { activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, groupsPerBatch, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots };
 
   useEffect(() => {
     if (!IS_DESKTOP_APP || !workspaceLoaded) return;
@@ -335,7 +337,7 @@ export const PostComposerPage: React.FC = () => {
       initializedUserRef.current = profileScope;
       setActiveSlotNumber(settings.activeSlotNumber); setSelectedDraftIds(settings.selectedDraftIds);
       setGroupIdsByDraftId(settings.groupIdsByDraftId); setPageIdsByDraftId(settings.pageIdsByDraftId);
-      setPostDelayMinutes(settings.postDelayMinutes); setAntiSpamEnabled(settings.antiSpamEnabled);
+      setPostDelayMinutes(settings.postDelayMinutes); setGroupsPerBatch(settings.groupsPerBatch ?? 1); setAntiSpamEnabled(settings.antiSpamEnabled);
       setLoopEnabled(settings.loopEnabled); setLoopDelayMinutes(settings.loopDelayMinutes);
       setGroupSearch(settings.groupSearch); setActiveCollectionId(settings.activeCollectionId);
       setApprovalFilter(settings.approvalFilter); setShowExtraSlots(settings.showExtraSlots);
@@ -426,7 +428,7 @@ export const PostComposerPage: React.FC = () => {
     } catch {
       // Ignore storage quota errors cleanly.
     }
-  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots, selectedAccountId, hydratedProfile, profileScope, profileSettingsLoaded]);
+  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, groupsPerBatch, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots, selectedAccountId, hydratedProfile, profileScope, profileSettingsLoaded]);
 
   const visibleDraftPool: Post[] = useMemo(() => {
     if (currentUser && draftPosts.length > 0) return draftPosts;
@@ -876,6 +878,16 @@ export const PostComposerPage: React.FC = () => {
     }
   };
 
+  const handleGroupsPerBatchChange = (nextCount: number) => {
+    const safe = Number.isFinite(nextCount)
+      ? Math.max(1, Math.min(10, Math.round(nextCount)))
+      : 1;
+    setGroupsPerBatch(safe);
+    if (IS_DESKTOP_APP) {
+      void setExtensionGroupsPerBatch(safe).catch(() => {});
+    }
+  };
+
   const handleAntiSpamChange = (nextEnabled: boolean) => {
     setAntiSpamEnabled(nextEnabled);
     try {
@@ -1282,17 +1294,25 @@ export const PostComposerPage: React.FC = () => {
 
     if (!IS_DEMO_MODE && targetType === 'GROUP' && autoStartExtension && res.data && currentUser) {
       const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+      const safeBatchSize = IS_DESKTOP_APP ? Math.max(1, Math.min(10, Math.round(groupsPerBatch) || 1)) : 1;
       const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
       void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay, {
         loopEnabled,
         loopDelayMinutes: safeLoopDelay,
         antiSpamEnabled,
+        ...(IS_DESKTOP_APP ? { groupsPerBatch: safeBatchSize } : {}),
       })
         .then(async () => {
           addToast(
             'success',
-            loopEnabled ? 'Extension đã bắt đầu đăng lặp tuần tự' : 'Extension đã bắt đầu đăng tuần tự',
-            loopEnabled
+            safeBatchSize > 1
+              ? `Đã bắt đầu đăng cụm ${safeBatchSize} nhóm cùng lúc`
+              : loopEnabled
+              ? 'Extension đã bắt đầu đăng lặp tuần tự'
+              : 'Extension đã bắt đầu đăng tuần tự',
+            safeBatchSize > 1
+              ? `Mở ${safeBatchSize} nhóm/đợt, xong cụm nghỉ ${safeDelay} phút rồi sang cụm tiếp theo.`
+              : loopEnabled
               ? `Giãn cách ${safeDelay} phút/nhóm · Tự lặp vòng mới sau ${safeLoopDelay} phút nghỉ.`
               : `Khoảng cách giữa các nhóm: ${safeDelay} phút.`
           );
@@ -1492,6 +1512,7 @@ export const PostComposerPage: React.FC = () => {
       }
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+        const safeBatchSize = IS_DESKTOP_APP ? Math.max(1, Math.min(10, Math.round(groupsPerBatch) || 1)) : 1;
         const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
         await setExtensionAntiSpam(currentUser.id, antiSpamEnabled).catch(() => {});
@@ -1500,13 +1521,16 @@ export const PostComposerPage: React.FC = () => {
             loopEnabled,
             loopDelayMinutes: safeLoopDelay,
             antiSpamEnabled,
+            ...(IS_DESKTOP_APP ? { groupsPerBatch: safeBatchSize } : {}),
           });
           const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
           if (nextStatus) setSyncStatus(nextStatus);
           addToast(
             'success',
-            loopEnabled ? 'Đã tiếp tục đăng lặp tuần tự' : 'Đã tiếp tục đăng tuần tự',
-            loopEnabled
+            safeBatchSize > 1 ? `Đã tiếp tục đăng cụm ${safeBatchSize} nhóm` : loopEnabled ? 'Đã tiếp tục đăng lặp tuần tự' : 'Đã tiếp tục đăng tuần tự',
+            safeBatchSize > 1
+              ? `Đang chạy ${safeBatchSize} nhóm/đợt, xong cụm nghỉ ${safeDelay} phút.`
+              : loopEnabled
               ? `Extension đang xử lý (${safeDelay} phút/nhóm) và sẽ tự lặp sau ${safeLoopDelay} phút.`
               : `Extension đang xử lý các nhóm còn lại (giãn cách ${safeDelay} phút).`
           );
@@ -1536,6 +1560,7 @@ export const PostComposerPage: React.FC = () => {
       }
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
+        const safeBatchSize = IS_DESKTOP_APP ? Math.max(1, Math.min(10, Math.round(groupsPerBatch) || 1)) : 1;
         const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
         await setExtensionAntiSpam(currentUser.id, antiSpamEnabled).catch(() => {});
@@ -1544,6 +1569,7 @@ export const PostComposerPage: React.FC = () => {
             loopEnabled,
             loopDelayMinutes: safeLoopDelay,
             antiSpamEnabled,
+            ...(IS_DESKTOP_APP ? { groupsPerBatch: safeBatchSize } : {}),
           });
           const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
           if (nextStatus) setSyncStatus(nextStatus);
@@ -1837,7 +1863,7 @@ export const PostComposerPage: React.FC = () => {
             <>
               <div>
                 <label htmlFor="post-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Giãn cách (phút)
+                  {IS_DESKTOP_APP && groupsPerBatch > 1 ? 'Nghỉ giữa 2 cụm (phút)' : 'Giãn cách (phút)'}
                 </label>
                 <input
                   id="post-delay-input"
@@ -1852,6 +1878,41 @@ export const PostComposerPage: React.FC = () => {
                   className="w-20 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
                 />
               </div>
+
+              {IS_DESKTOP_APP && (
+                <div>
+                  <label htmlFor="groups-per-batch-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    Cùng lúc (1–10 nhóm)
+                  </label>
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      id="groups-per-batch-input"
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={groupsPerBatch}
+                      onChange={(e) => {
+                        const val = Number.parseInt(e.target.value, 10);
+                        handleGroupsPerBatchChange(Number.isFinite(val) ? val : 1);
+                      }}
+                      title="Số tab nhóm mở đăng cùng lúc cho 1 hồ sơ (tối đa 10 nhóm/đợt)"
+                      className="w-16 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleGroupsPerBatchChange(groupsPerBatch === 10 ? 1 : 10)}
+                      title="Bấm nhanh để chuyển giữa 10 nhóm/đợt và 1 nhóm/lượt"
+                      className={`h-9 px-2 rounded-lg border text-[11px] font-semibold transition-colors ${
+                        groupsPerBatch === 10
+                          ? 'border-blue-300 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      10 nhóm
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <span className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -1950,11 +2011,19 @@ export const PostComposerPage: React.FC = () => {
             )}
           </button>
         </div>
-        {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (postDelayMinutes < 4 || (loopEnabled && loopDelayMinutes < 60)) && (
+        {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (postDelayMinutes < 4 || groupsPerBatch > 3 || (loopEnabled && loopDelayMinutes < 60)) && (
           <div className="w-full mt-1 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 flex items-center gap-1.5">
             <span className="material-symbols-outlined text-[15px] text-amber-600 shrink-0">warning</span>
             <span>
-              Khuyến nghị đặt <strong>Giãn cách ≥ 5 phút</strong> và <strong>Nghỉ vòng ≥ 120 phút</strong> (kèm bật <strong>Chống spam</strong> &amp; chọn 2–3 bài biến thể) để hạn chế Facebook khóa đăng nhóm.
+              {groupsPerBatch > 1 ? (
+                <>
+                  Đang bật đăng <strong>{groupsPerBatch} nhóm cùng lúc/cụm</strong>. Khuyến nghị bật <strong>Chống spam</strong>, chọn nhiều bài biến thể và đặt nghỉ giữa các cụm <strong>≥ 5 phút</strong> để giảm nguy cơ Facebook khóa đăng nhóm.
+                </>
+              ) : (
+                <>
+                  Khuyến nghị đặt <strong>Giãn cách ≥ 5 phút</strong> và <strong>Nghỉ vòng ≥ 120 phút</strong> (kèm bật <strong>Chống spam</strong> &amp; chọn 2–3 bài biến thể) để hạn chế Facebook khóa đăng nhóm.
+                </>
+              )}
             </span>
           </div>
         )}
@@ -2155,6 +2224,8 @@ export const PostComposerPage: React.FC = () => {
               <span className="font-semibold">
                 {liveQueueState.waitingNextRound
                   ? `Đã xong vòng vừa rồi — nghỉ ${liveQueueState.loopDelayMinutes} phút, tự quay lại Vòng #${liveQueueState.loopRound} sau ${queueCountdownText}`
+                  : (liveQueueState.groupsPerBatch ?? 1) > 1
+                  ? `Đã xong cụm vừa rồi — nghỉ trước cụm ${liveQueueState.groupsPerBatch} nhóm kế tiếp sau ${queueCountdownText}`
                   : `Đang chờ giãn cách giữa 2 nhóm — nhóm kế tiếp sau ${queueCountdownText}`}
               </span>
               {liveQueueState.loopEnabled && !liveQueueState.waitingNextRound && (
@@ -3255,6 +3326,8 @@ export const PostComposerPage: React.FC = () => {
         initialPairs={pendingPairs}
         postDelayMinutes={postDelayMinutes}
         onPostDelayChange={handlePostDelayChange}
+        groupsPerBatch={groupsPerBatch}
+        onGroupsPerBatchChange={IS_DESKTOP_APP ? handleGroupsPerBatchChange : undefined}
         antiSpamEnabled={antiSpamEnabled}
         onAntiSpamChange={handleAntiSpamChange}
         autoStartExtension={autoStartExtension}

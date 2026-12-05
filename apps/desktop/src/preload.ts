@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('fbDesktop', {
   startBrowsing: (accountId: string, options: unknown) => ipcRenderer.invoke('desktop:start-browsing', { accountId, options }),
   stopBrowsing: (accountId: string) => ipcRenderer.invoke('desktop:stop-browsing', accountId),
   setPostDelay: (minutes: number) => ipcRenderer.invoke('desktop:set-post-delay', minutes),
+  setGroupsPerBatch: (count: number) => ipcRenderer.invoke('desktop:set-groups-per-batch', count),
   setAntiSpam: (enabled: boolean) => ipcRenderer.invoke('desktop:set-anti-spam', enabled),
   setLoopConfig: (loopEnabled: boolean, loopDelayMinutes: number, taskId?: string | null) =>
     ipcRenderer.invoke('desktop:set-loop-config', { loopEnabled, loopDelayMinutes, taskId }),

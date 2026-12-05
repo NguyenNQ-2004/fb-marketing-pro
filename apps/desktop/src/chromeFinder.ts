@@ -28,14 +28,6 @@ export function findInstalledBrowser(): BrowserBinary | null {
           },
         ]
       : []),
-    {
-      name: 'Microsoft Edge',
-      executablePath: path.join(programFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-    },
-    {
-      name: 'Microsoft Edge (x64)',
-      executablePath: path.join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-    },
   ];
 
   for (const item of candidates) {
