@@ -1,4 +1,4 @@
-param([switch]$Publish, [string]$Notes = '')
+﻿param([switch]$Publish, [string]$Notes = '')
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -15,7 +15,12 @@ foreach ($name in $assetNames) {
 }
 $metadata = Get-Content (Join-Path $releaseDir 'latest.yml') -Raw
 if ($metadata -notmatch "(?m)^version: $([regex]::Escape($version))\s*$") { throw 'Update metadata has the wrong version.' }
-$sha = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes((Join-Path $releaseDir $installerName))))
+$hasher = [System.Security.Cryptography.SHA512]::Create()
+try {
+  $sha = [Convert]::ToBase64String($hasher.ComputeHash([IO.File]::ReadAllBytes((Join-Path $releaseDir $installerName))))
+} finally {
+  $hasher.Dispose()
+}
 if (-not $metadata.Contains("sha512: $sha")) { throw 'Installer does not match the update metadata checksum.' }
 
 # Keep the credential in memory. Never write it to release artifacts or logs.
