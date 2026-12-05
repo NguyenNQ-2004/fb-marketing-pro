@@ -326,9 +326,19 @@ export const PostComposerPage: React.FC = () => {
   // Restore user's last active draft slot, selection & destinations (or default to first valid draft)
   useEffect(() => {
     const uid = currentUser?.id ?? null;
-    if (!uid || draftPosts.length === 0) return;
+    if (!uid) return;
     if (IS_DESKTOP_APP) {
-      if (!profileSettingsLoaded || initializedUserRef.current === profileScope) return;
+      if (!profileSettingsLoaded || !workspaceLoaded || initializedUserRef.current === profileScope) return;
+      if (!selectedAccountId) {
+        initializedUserRef.current = profileScope;
+        setSelectedDraftIds([]);
+        setGroupIdsByDraftId({});
+        setPageIdsByDraftId({});
+        setHydratedProfile(profileScope);
+        setProfileSaveError('');
+        return;
+      }
+      if (draftPosts.length === 0) return;
       const settings = readProfileComposer(localStorage, uid, selectedAccountId, draftPosts, allDraftPosts.filter(post => !post.facebookAccountId), profileSettings[selectedAccountId]);
       const allowedGroups = new Set(groups.filter(group => !group.facebookAccountId || group.facebookAccountId === selectedAccountId).map(group => group.id));
       settings.groupIdsByDraftId = Object.fromEntries(Object.entries(settings.groupIdsByDraftId).map(([id, ids]) => [id, ids.filter(groupId => allowedGroups.has(groupId))]));
@@ -403,7 +413,7 @@ export const PostComposerPage: React.FC = () => {
     const uid = currentUser?.id ?? null;
     if (!uid) return;
     if (IS_DESKTOP_APP) {
-      if (hydratedProfile !== profileScope || !profileSettingsLoaded) return;
+      if (!selectedAccountId || hydratedProfile !== profileScope || !profileSettingsLoaded) return;
       const settings = currentProfileSettings;
       setProfileSettings(previous => ({ ...previous, [selectedAccountId]: settings }));
       const generation = ++saveGeneration.current;
@@ -1757,7 +1767,16 @@ export const PostComposerPage: React.FC = () => {
                 </option>
               ))}
             </select>
-            {IS_DESKTOP_APP && targetType === 'GROUP' && (
+            {IS_DESKTOP_APP && accounts.length === 0 && (
+              <Link
+                to="/accounts"
+                className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[15px]">person_add</span>
+                Thêm hồ sơ FB
+              </Link>
+            )}
+            {IS_DESKTOP_APP && targetType === 'GROUP' && accounts.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1773,7 +1792,7 @@ export const PostComposerPage: React.FC = () => {
                 Đăng nhiều TK
               </button>
             )}
-            {IS_DESKTOP_APP && (
+            {IS_DESKTOP_APP && Boolean(selectedAccountId) && (
               <span
                 className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium ${
                   profileSaveError
@@ -2270,7 +2289,7 @@ export const PostComposerPage: React.FC = () => {
         </section>
       )}
       {/* Main 2-Column Workspace */}
-      <div inert={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div inert={parallelStartBusy} className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: 10 Draft Slots & Editor */}
         <section className="xl:col-span-7 bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
