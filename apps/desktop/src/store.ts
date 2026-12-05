@@ -18,7 +18,6 @@ export interface DesktopQueueState {
   taskId: string | null;
   sourceTaskId: string | null;
   nextDueAt: number | null;
-  groupsPerBatch?: number;
   loopEnabled: boolean;
   loopDelayMinutes: number;
   loopRound: number;
@@ -41,7 +40,6 @@ export interface DesktopSafetyLock {
 
 export interface DesktopRunnerSettings {
   postDelayMinutes: number;
-  groupsPerBatch: number;
   antiSpamEnabled: boolean;
   queue: DesktopQueueState;
   safetyLock: DesktopSafetyLock | null;
@@ -69,7 +67,6 @@ export const EMPTY_QUEUE: DesktopQueueState = {
   taskId: null,
   sourceTaskId: null,
   nextDueAt: null,
-  groupsPerBatch: 1,
   loopEnabled: false,
   loopDelayMinutes: 10,
   loopRound: 1,
@@ -186,10 +183,8 @@ export class DesktopStore {
   getRunnerSettings(): DesktopRunnerSettings {
     const raw = readJsonOrNull<Partial<DesktopRunnerSettings>>(this.runnerSettingsPath);
     const delay = Number(raw?.postDelayMinutes);
-    const batch = Number(raw?.groupsPerBatch);
     return {
       postDelayMinutes: Number.isInteger(delay) && delay >= 1 && delay <= 1440 ? delay : 3,
-      groupsPerBatch: Number.isFinite(batch) ? Math.max(1, Math.min(10, Math.round(batch))) : 1,
       antiSpamEnabled: raw?.antiSpamEnabled !== false,
       queue: { ...EMPTY_QUEUE, ...(raw?.queue ?? {}) },
       safetyLock: raw?.safetyLock?.locked ? raw.safetyLock : null,

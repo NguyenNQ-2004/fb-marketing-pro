@@ -21,7 +21,6 @@ import {
   openFacebookGroupsJoins,
   scanGroupsWithMeta,
   setExtensionAntiSpam,
-  setExtensionGroupsPerBatch,
   setExtensionLoopConfig,
   setExtensionPostDelay,
   startExtensionTaskQueue,
@@ -71,7 +70,6 @@ export const PostComposerPage: React.FC = () => {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [facebookGroupsOpen, setFacebookGroupsOpen] = useState(false);
   const [postDelayMinutes, setPostDelayMinutes] = useState<number>(2);
-  const [groupsPerBatch, setGroupsPerBatch] = useState<number>(1);
   const [antiSpamEnabled, setAntiSpamEnabled] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('fb_post_pro_anti_spam_v1') !== 'false';
@@ -198,7 +196,7 @@ export const PostComposerPage: React.FC = () => {
 
   const { openAuthModal } = useAuthModal();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const currentProfileSettings: ProfileComposerSettings = { activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, groupsPerBatch, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots };
+  const currentProfileSettings: ProfileComposerSettings = { activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots };
 
   useEffect(() => {
     if (!IS_DESKTOP_APP || !workspaceLoaded) return;
@@ -337,7 +335,7 @@ export const PostComposerPage: React.FC = () => {
       initializedUserRef.current = profileScope;
       setActiveSlotNumber(settings.activeSlotNumber); setSelectedDraftIds(settings.selectedDraftIds);
       setGroupIdsByDraftId(settings.groupIdsByDraftId); setPageIdsByDraftId(settings.pageIdsByDraftId);
-      setPostDelayMinutes(settings.postDelayMinutes); setGroupsPerBatch(settings.groupsPerBatch ?? 1); setAntiSpamEnabled(settings.antiSpamEnabled);
+      setPostDelayMinutes(settings.postDelayMinutes); setAntiSpamEnabled(settings.antiSpamEnabled);
       setLoopEnabled(settings.loopEnabled); setLoopDelayMinutes(settings.loopDelayMinutes);
       setGroupSearch(settings.groupSearch); setActiveCollectionId(settings.activeCollectionId);
       setApprovalFilter(settings.approvalFilter); setShowExtraSlots(settings.showExtraSlots);
@@ -428,7 +426,7 @@ export const PostComposerPage: React.FC = () => {
     } catch {
       // Ignore storage quota errors cleanly.
     }
-  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, groupsPerBatch, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots, selectedAccountId, hydratedProfile, profileScope, profileSettingsLoaded]);
+  }, [currentUser?.id, activeSlotNumber, selectedDraftIds, groupIdsByDraftId, pageIdsByDraftId, postDelayMinutes, antiSpamEnabled, loopEnabled, loopDelayMinutes, groupSearch, activeCollectionId, approvalFilter, showExtraSlots, selectedAccountId, hydratedProfile, profileScope, profileSettingsLoaded]);
 
   const visibleDraftPool: Post[] = useMemo(() => {
     if (currentUser && draftPosts.length > 0) return draftPosts;
@@ -878,16 +876,6 @@ export const PostComposerPage: React.FC = () => {
     }
   };
 
-  const handleGroupsPerBatchChange = (nextCount: number) => {
-    const safe = Number.isFinite(nextCount)
-      ? Math.max(1, Math.min(10, Math.round(nextCount)))
-      : 1;
-    setGroupsPerBatch(safe);
-    if (IS_DESKTOP_APP) {
-      void setExtensionGroupsPerBatch(safe).catch(() => {});
-    }
-  };
-
   const handleAntiSpamChange = (nextEnabled: boolean) => {
     setAntiSpamEnabled(nextEnabled);
     try {
@@ -1294,25 +1282,17 @@ export const PostComposerPage: React.FC = () => {
 
     if (!IS_DEMO_MODE && targetType === 'GROUP' && autoStartExtension && res.data && currentUser) {
       const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
-      const safeBatchSize = IS_DESKTOP_APP ? Math.max(1, Math.min(10, Math.round(groupsPerBatch) || 1)) : 1;
       const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
       void startExtensionTaskQueue(currentUser.id, res.data.id, safeDelay, {
         loopEnabled,
         loopDelayMinutes: safeLoopDelay,
         antiSpamEnabled,
-        ...(IS_DESKTOP_APP ? { groupsPerBatch: safeBatchSize } : {}),
       })
         .then(async () => {
           addToast(
             'success',
-            safeBatchSize > 1
-              ? `Đã bắt đầu đăng cụm ${safeBatchSize} nhóm cùng lúc`
-              : loopEnabled
-              ? 'Extension đã bắt đầu đăng lặp tuần tự'
-              : 'Extension đã bắt đầu đăng tuần tự',
-            safeBatchSize > 1
-              ? `Mở ${safeBatchSize} nhóm/đợt, xong cụm nghỉ ${safeDelay} phút rồi sang cụm tiếp theo.`
-              : loopEnabled
+            loopEnabled ? 'Extension đã bắt đầu đăng lặp tuần tự' : 'Extension đã bắt đầu đăng tuần tự',
+            loopEnabled
               ? `Giãn cách ${safeDelay} phút/nhóm · Tự lặp vòng mới sau ${safeLoopDelay} phút nghỉ.`
               : `Khoảng cách giữa các nhóm: ${safeDelay} phút.`
           );
@@ -1512,7 +1492,6 @@ export const PostComposerPage: React.FC = () => {
       }
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
-        const safeBatchSize = IS_DESKTOP_APP ? Math.max(1, Math.min(10, Math.round(groupsPerBatch) || 1)) : 1;
         const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
         await setExtensionAntiSpam(currentUser.id, antiSpamEnabled).catch(() => {});
@@ -1521,16 +1500,13 @@ export const PostComposerPage: React.FC = () => {
             loopEnabled,
             loopDelayMinutes: safeLoopDelay,
             antiSpamEnabled,
-            ...(IS_DESKTOP_APP ? { groupsPerBatch: safeBatchSize } : {}),
           });
           const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
           if (nextStatus) setSyncStatus(nextStatus);
           addToast(
             'success',
-            safeBatchSize > 1 ? `Đã tiếp tục đăng cụm ${safeBatchSize} nhóm` : loopEnabled ? 'Đã tiếp tục đăng lặp tuần tự' : 'Đã tiếp tục đăng tuần tự',
-            safeBatchSize > 1
-              ? `Đang chạy ${safeBatchSize} nhóm/đợt, xong cụm nghỉ ${safeDelay} phút.`
-              : loopEnabled
+            loopEnabled ? 'Đã tiếp tục đăng lặp tuần tự' : 'Đã tiếp tục đăng tuần tự',
+            loopEnabled
               ? `Extension đang xử lý (${safeDelay} phút/nhóm) và sẽ tự lặp sau ${safeLoopDelay} phút.`
               : `Extension đang xử lý các nhóm còn lại (giãn cách ${safeDelay} phút).`
           );
@@ -1560,7 +1536,6 @@ export const PostComposerPage: React.FC = () => {
       }
       if (!IS_DEMO_MODE && currentUser && task.executionMode === 'MANUAL_GROUP') {
         const safeDelay = Math.max(1, Math.min(1440, Math.round(postDelayMinutes) || 2));
-        const safeBatchSize = IS_DESKTOP_APP ? Math.max(1, Math.min(10, Math.round(groupsPerBatch) || 1)) : 1;
         const safeLoopDelay = Math.max(1, Math.min(1440, Math.round(loopDelayMinutes) || 10));
         await setExtensionPostDelay(currentUser.id, safeDelay).catch(() => {});
         await setExtensionAntiSpam(currentUser.id, antiSpamEnabled).catch(() => {});
@@ -1569,7 +1544,6 @@ export const PostComposerPage: React.FC = () => {
             loopEnabled,
             loopDelayMinutes: safeLoopDelay,
             antiSpamEnabled,
-            ...(IS_DESKTOP_APP ? { groupsPerBatch: safeBatchSize } : {}),
           });
           const nextStatus = await getExtensionSyncStatus(currentUser.id).catch(() => null);
           if (nextStatus) setSyncStatus(nextStatus);
@@ -1754,92 +1728,107 @@ export const PostComposerPage: React.FC = () => {
       )}
 
       {/* Top Composer Bar */}
-      <div inert={parallelStartBusy} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
-            <label htmlFor="account-select" className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Hồ sơ Facebook thực hiện
-            </label>
-            <div className="flex items-center gap-2">
-              {selectedAccount && (
-                <AvatarImage
-                  src={selectedAccount.avatarUrl}
-                  alt={selectedAccount.displayName}
-                  className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
-                  fallback={
-                    <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-700 font-bold text-xs flex items-center justify-center border border-slate-200 shrink-0">
-                      {selectedAccount.displayName.slice(0, 2).toUpperCase()}
-                    </div>
-                  }
-                />
-              )}
-              <select
-                id="account-select"
-                value={selectedAccountId}
-                onChange={(e) => handleAccountChange(e.target.value)}
-                className="h-9 min-w-[230px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-              >
-                {accounts.length === 0 && <option value="">Chưa có hồ sơ Facebook nào</option>}
-                {accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.displayName} ({acc.connectionType === 'META_OAUTH' ? 'Meta OAuth' : 'Thủ công'} — {acc.status})
-                  </option>
-                ))}
-              </select>
-              {IS_DESKTOP_APP && targetType === 'GROUP' && <button type="button" onClick={() => {
-                if (requireAuth()) setMultiPanelOpen(previous => !previous);
-              }} className="h-9 px-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold disabled:opacity-40">Đăng nhiều TK</button>}
-            </div>
-          </div>
-
-          <div>
-            <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Đích đăng bài
-            </span>
-            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
-              <button
-                type="button"
-                onClick={() => setTargetType('GROUP')}
-                className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors ${
-                  targetType === 'GROUP'
-                    ? 'bg-white text-blue-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Nhóm Facebook ({profileGroups.length})
-              </button>
+      <div inert={parallelStartBusy} className="bg-white rounded-2xl border border-slate-200/85 shadow-2xs p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {selectedAccount && (
+              <AvatarImage
+                src={selectedAccount.avatarUrl}
+                alt={selectedAccount.displayName}
+                className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+                fallback={
+                  <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 font-bold text-xs flex items-center justify-center border border-slate-200 shrink-0">
+                    {selectedAccount.displayName.slice(0, 2).toUpperCase()}
+                  </div>
+                }
+              />
+            )}
+            <select
+              id="account-select"
+              aria-label="Hồ sơ Facebook thực hiện"
+              value={selectedAccountId}
+              onChange={(e) => handleAccountChange(e.target.value)}
+              className="h-9 min-w-[230px] px-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:bg-white"
+            >
+              {accounts.length === 0 && <option value="">Chưa có hồ sơ Facebook nào</option>}
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.displayName}{IS_DESKTOP_APP ? '' : ` (${acc.connectionType === 'META_OAUTH' ? 'Meta OAuth' : 'Thủ công'} — ${acc.status})`}
+                </option>
+              ))}
+            </select>
+            {IS_DESKTOP_APP && targetType === 'GROUP' && (
               <button
                 type="button"
                 onClick={() => {
-                  if (requireAuth('Đăng nhập để kết nối và chọn Fanpage.')) {
-                    setTargetType('PAGE');
-                  }
+                  if (requireAuth()) setMultiPanelOpen(previous => !previous);
                 }}
-                className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors ${
-                  targetType === 'PAGE'
-                    ? 'bg-white text-blue-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                className={`h-9 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 ${
+                  multiPanelOpen
+                    ? 'bg-blue-600 border-blue-600 text-white'
+                    : 'bg-blue-50/80 border-blue-200/80 text-blue-700 hover:bg-blue-100/80'
                 }`}
               >
-                Fanpage ({accountPages.length})
+                <span aria-hidden="true" className="material-symbols-outlined text-[15px]">group_work</span>
+                Đăng nhiều TK
               </button>
-            </div>
+            )}
+            {IS_DESKTOP_APP && (
+              <span
+                className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                  profileSaveError
+                    ? 'bg-rose-50 text-rose-700'
+                    : hydratedProfile === profileScope
+                    ? 'bg-emerald-50/80 text-emerald-700'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${profileSaveError ? 'bg-rose-500' : hydratedProfile === profileScope ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                {profileSaveError ? 'Chưa lưu' : hydratedProfile === profileScope ? 'Đã lưu riêng' : 'Đang tải…'}
+              </span>
+            )}
+          </div>
+
+          <div className="inline-flex rounded-xl border border-slate-200/90 p-0.5 bg-slate-100/70">
+            <button
+              type="button"
+              onClick={() => setTargetType('GROUP')}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-all ${
+                targetType === 'GROUP'
+                  ? 'bg-white text-blue-700 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Nhóm Facebook ({profileGroups.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (requireAuth('Đăng nhập để kết nối và chọn Fanpage.')) {
+                  setTargetType('PAGE');
+                }
+              }}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-all ${
+                targetType === 'PAGE'
+                  ? 'bg-white text-blue-700 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Fanpage ({accountPages.length})
+            </button>
           </div>
         </div>
 
         {/* Publish Mode & Submit CTA */}
-        <div className="flex flex-wrap items-end gap-2.5">
-          <div>
-            <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Thời điểm đăng
-            </span>
-            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex rounded-xl border border-slate-200/90 p-0.5 bg-slate-100/70">
               <button
                 type="button"
                 onClick={() => setPublishMode('NOW')}
-                className={`h-8 px-3 rounded-md text-xs font-semibold ${
+                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-all ${
                   publishMode === 'NOW'
-                    ? 'bg-white text-blue-700 shadow-xs'
+                    ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -1848,77 +1837,40 @@ export const PostComposerPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPublishMode('SCHEDULE')}
-                className={`h-8 px-3 rounded-md text-xs font-semibold ${
+                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-all ${
                   publishMode === 'SCHEDULE'
-                    ? 'bg-white text-blue-700 shadow-xs'
+                    ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Lên lịch (GMT+7)
               </button>
             </div>
-          </div>
 
-          {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (
-            <>
-              <div>
-                <label htmlFor="post-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  {IS_DESKTOP_APP && groupsPerBatch > 1 ? 'Nghỉ giữa 2 cụm (phút)' : 'Giãn cách (phút)'}
+            {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (
+              <>
+                <label htmlFor="post-delay-input" className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50/70 inline-flex items-center gap-2 text-xs text-slate-600 font-medium">
+                  <span>Giãn cách</span>
+                  <input
+                    id="post-delay-input"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={postDelayMinutes}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      handlePostDelayChange(Number.isFinite(val) ? val : 1);
+                    }}
+                    className="w-14 h-7 px-1.5 rounded-lg border border-slate-200 bg-white text-center text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                  />
+                  <span>phút</span>
                 </label>
-                <input
-                  id="post-delay-input"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={postDelayMinutes}
-                  onChange={(e) => {
-                    const val = Number.parseInt(e.target.value, 10);
-                    handlePostDelayChange(Number.isFinite(val) ? val : 1);
-                  }}
-                  className="w-20 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-                />
-              </div>
 
-              {IS_DESKTOP_APP && (
-                <div>
-                  <label htmlFor="groups-per-batch-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    Cùng lúc (1–10 nhóm)
-                  </label>
-                  <div className="inline-flex items-center gap-1">
-                    <input
-                      id="groups-per-batch-input"
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={groupsPerBatch}
-                      onChange={(e) => {
-                        const val = Number.parseInt(e.target.value, 10);
-                        handleGroupsPerBatchChange(Number.isFinite(val) ? val : 1);
-                      }}
-                      title="Số tab nhóm mở đăng cùng lúc cho 1 hồ sơ (tối đa 10 nhóm/đợt)"
-                      className="w-16 h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleGroupsPerBatchChange(groupsPerBatch === 10 ? 1 : 10)}
-                      title="Bấm nhanh để chuyển giữa 10 nhóm/đợt và 1 nhóm/lượt"
-                      className={`h-9 px-2 rounded-lg border text-[11px] font-semibold transition-colors ${
-                        groupsPerBatch === 10
-                          ? 'border-blue-300 bg-blue-50 text-blue-700'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                      }`}
-                    >
-                      10 nhóm
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Lặp liên tục
-                </span>
-                <label className="h-9 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100/70 inline-flex items-center gap-1.5 cursor-pointer select-none text-xs font-semibold text-slate-700">
+                <label className={`h-9 px-3 rounded-xl border inline-flex items-center gap-1.5 cursor-pointer select-none text-xs font-semibold transition-colors ${
+                  loopEnabled
+                    ? 'border-blue-300 bg-blue-50/80 text-blue-800'
+                    : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/70 text-slate-700'
+                }`}>
                   <input
                     type="checkbox"
                     checked={loopEnabled}
@@ -1927,39 +1879,34 @@ export const PostComposerPage: React.FC = () => {
                   />
                   <span>Hết lượt quay lại</span>
                 </label>
-              </div>
 
-              {loopEnabled && (
-                <div>
-                  <label htmlFor="loop-delay-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
-                    Nghỉ vòng (phút)
+                {loopEnabled && (
+                  <label htmlFor="loop-delay-input" className="h-9 px-3 rounded-xl border border-blue-200 bg-blue-50/50 inline-flex items-center gap-2 text-xs font-medium text-blue-900">
+                    <span>Nghỉ vòng</span>
+                    <input
+                      id="loop-delay-input"
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={loopDelayMinutes}
+                      onChange={(e) => {
+                        const val = Number.parseInt(e.target.value, 10);
+                        setLoopDelayMinutes(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
+                      }}
+                      className="w-16 h-7 px-1.5 rounded-lg border border-blue-200 bg-white text-center text-xs font-bold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                    />
+                    <span>phút</span>
                   </label>
-                  <input
-                    id="loop-delay-input"
-                    type="number"
-                    min={1}
-                    max={1440}
-                    value={loopDelayMinutes}
-                    onChange={(e) => {
-                      const val = Number.parseInt(e.target.value, 10);
-                      setLoopDelayMinutes(Number.isFinite(val) ? Math.max(1, Math.min(1440, val)) : 1);
-                    }}
-                    className="w-20 h-9 px-2.5 rounded-lg border border-blue-200 bg-blue-50/40 text-xs font-semibold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-                  />
-                </div>
-              )}
-              <div>
-                <span className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  An toàn tài khoản
-                </span>
+                )}
+
                 <button
                   type="button"
                   onClick={() => handleAntiSpamChange(!antiSpamEnabled)}
                   title="Tự xoay vòng các bài đã chọn, xáo trộn thứ tự nhóm & ảnh, đổi mã hash ảnh mỗi lượt đăng và thêm độ trễ ngẫu nhiên"
-                  className={`h-9 px-3 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
+                  className={`h-9 px-3 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
                     antiSpamEnabled
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      ? 'border-emerald-300 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100/80'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   <span className="material-symbols-outlined text-[16px]">
@@ -1967,30 +1914,30 @@ export const PostComposerPage: React.FC = () => {
                   </span>
                   <span>Chống spam {antiSpamEnabled ? '(Bật)' : '(Tắt)'}</span>
                 </button>
-              </div>
-            </>
-          )}
+              </>
+            )}
 
-          {publishMode === 'SCHEDULE' && (
-            <div>
-              <label htmlFor="schedule-input" className="block text-[11px] font-semibold text-slate-500 mb-1">
-                Ngày giờ (GMT+7) · Lịch chờ: {usageSummary.scheduledTasksUsed}/{usageSummary.scheduledTasksLimit}
-              </label>
-              <input
-                id="schedule-input"
-                type="datetime-local"
-                value={scheduleLocal}
-                onChange={(e) => setScheduleLocal(e.target.value)}
-                className="h-9 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
-              />
-            </div>
-          )}
+            {publishMode === 'SCHEDULE' && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="schedule-input" className="text-[11px] font-semibold text-slate-500">
+                  Lịch ({usageSummary.scheduledTasksUsed}/{usageSummary.scheduledTasksLimit}):
+                </label>
+                <input
+                  id="schedule-input"
+                  type="datetime-local"
+                  value={scheduleLocal}
+                  onChange={(e) => setScheduleLocal(e.target.value)}
+                  className="h-9 px-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                />
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             disabled={Boolean(currentUser && (!workspaceLoaded || !usageSummary.isActive))}
             onClick={handleOpenPublishConfirmation}
-            className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs"
+            className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors ml-auto"
           >
             <span className="material-symbols-outlined text-[17px]">
               {!currentUser ? 'login' : publishMode === 'SCHEDULE' ? 'schedule_send' : 'send'}
@@ -2005,25 +1952,18 @@ export const PostComposerPage: React.FC = () => {
               ? 'Lên lịch tác vụ'
               : 'Tạo tác vụ đăng'}
             {totalAssignedPairsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-blue-500 text-[10px]">
+              <span className="px-1.5 py-0.5 rounded-md bg-blue-500 text-[10px]">
                 {totalAssignedPairsCount} mục
               </span>
             )}
           </button>
         </div>
-        {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (postDelayMinutes < 4 || groupsPerBatch > 3 || (loopEnabled && loopDelayMinutes < 60)) && (
-          <div className="w-full mt-1 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 flex items-center gap-1.5">
+
+        {!IS_DEMO_MODE && targetType === 'GROUP' && publishMode === 'NOW' && (postDelayMinutes < 3 || !antiSpamEnabled || (loopEnabled && loopDelayMinutes < 60)) && (
+          <div className="px-3 py-1.5 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-800 flex items-center gap-1.5">
             <span className="material-symbols-outlined text-[15px] text-amber-600 shrink-0">warning</span>
             <span>
-              {groupsPerBatch > 1 ? (
-                <>
-                  Đang bật đăng <strong>{groupsPerBatch} nhóm cùng lúc/cụm</strong>. Khuyến nghị bật <strong>Chống spam</strong>, chọn nhiều bài biến thể và đặt nghỉ giữa các cụm <strong>≥ 5 phút</strong> để giảm nguy cơ Facebook khóa đăng nhóm.
-                </>
-              ) : (
-                <>
-                  Khuyến nghị đặt <strong>Giãn cách ≥ 5 phút</strong> và <strong>Nghỉ vòng ≥ 120 phút</strong> (kèm bật <strong>Chống spam</strong> &amp; chọn 2–3 bài biến thể) để hạn chế Facebook khóa đăng nhóm.
-                </>
-              )}
+              Khuyến nghị đặt <strong>Giãn cách ≥ 5 phút</strong> và <strong>Nghỉ vòng ≥ 120 phút</strong> (kèm bật <strong>Chống spam</strong> &amp; chọn 2–3 bài biến thể) để hạn chế Facebook khóa đăng nhóm.
             </span>
           </div>
         )}
@@ -2224,8 +2164,6 @@ export const PostComposerPage: React.FC = () => {
               <span className="font-semibold">
                 {liveQueueState.waitingNextRound
                   ? `Đã xong vòng vừa rồi — nghỉ ${liveQueueState.loopDelayMinutes} phút, tự quay lại Vòng #${liveQueueState.loopRound} sau ${queueCountdownText}`
-                  : (liveQueueState.groupsPerBatch ?? 1) > 1
-                  ? `Đã xong cụm vừa rồi — nghỉ trước cụm ${liveQueueState.groupsPerBatch} nhóm kế tiếp sau ${queueCountdownText}`
                   : `Đang chờ giãn cách giữa 2 nhóm — nhóm kế tiếp sau ${queueCountdownText}`}
               </span>
               {liveQueueState.loopEnabled && !liveQueueState.waitingNextRound && (
@@ -2290,33 +2228,51 @@ export const PostComposerPage: React.FC = () => {
         </section>
       )}
 
-      {IS_DESKTOP_APP && <section aria-label="Cấu hình riêng từng hồ sơ" className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-        <div className="flex flex-wrap gap-2 justify-between"><div><p className="font-semibold text-sm">Đang chỉnh: {selectedAccount?.displayName} · {profileSaveError ? 'Chưa lưu được' : hydratedProfile === profileScope ? 'Tự động lưu riêng cho hồ sơ này' : 'Đang tải cấu hình…'}</p><p className="text-xs text-slate-500 mt-1">Soạn bài, thêm ảnh và chọn nhóm ngay bên dưới. Đổi hồ sơ để chuẩn bị bộ khác, rồi tick các hồ sơ muốn chạy song song.</p></div>
-          {syncStatus?.queue?.active && <button type="button" disabled={taskActionBusy} onClick={() => void handleStopWaitingLoop()} className="text-xs border border-amber-300 rounded-lg px-3 py-2 text-amber-800">Dừng hàng đợi hiện tại</button>}
-        </div>
-        {profileSaveError && <p role="alert" className="text-sm text-rose-700">{profileSaveError}</p>}
-        {!syncStatus?.queue?.active && Boolean(syncStatus?.activeAccountIds?.length) && <p role="status" className="text-sm text-amber-800">Đang dừng lượt cũ. Chờ xử lý xong trước khi bắt đầu đợt mới.</p>}
-        {multiPanelOpen && <div className="space-y-3" aria-label="Chọn tài khoản đăng nhiều TK">
-        <p className="text-xs text-slate-600">Giãn cách và lặp ở đây dùng chung cho toàn bộ đợt nhiều TK; nội dung, ảnh/video và nhóm lấy riêng từ từng hồ sơ.</p>
-        <div className="flex flex-wrap gap-3 items-end text-xs">
-          <label className="space-y-1">Giãn cách chung (phút)<input aria-label="Giãn cách chung" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiDelayMinutes} onChange={event => setMultiDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border rounded-lg p-2" /></label>
-          <label className="flex gap-2 items-center py-2"><input type="checkbox" disabled={parallelStartBusy} checked={multiLoopEnabled} onChange={event => setMultiLoopEnabled(event.target.checked)} />Lặp lại khi tất cả TK đã xong</label>
-          {multiLoopEnabled && <label className="space-y-1">Nghỉ chung giữa hai vòng (phút)<input aria-label="Nghỉ chung giữa hai vòng" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiLoopDelayMinutes} onChange={event => setMultiLoopDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border rounded-lg p-2" /></label>}
-        </div>
-        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2">{preparedProfiles.map(profile => <div key={profile.account.id} className={`rounded-lg border p-3 text-xs ${profile.account.id === selectedAccountId ? 'border-blue-300 bg-blue-50' : 'border-slate-200'}`}>
-          <label className="flex items-center gap-2 font-semibold"><input type="checkbox" aria-label={`Chạy song song: ${profile.account.displayName}`} disabled={parallelStartBusy || (!parallelAccountIds.includes(profile.account.id) && parallelAccountIds.length >= 10)} checked={parallelAccountIds.includes(profile.account.id)} onChange={() => { parallelSelectionTouched.current = true; setParallelAccountIds(previous => previous.includes(profile.account.id) ? previous.filter(id => id !== profile.account.id) : [...previous, profile.account.id]); }} />{profile.account.displayName}</label>
-          <p className="mt-2 text-slate-600">{profile.plan ? `${new Set(profile.plan.pairs.map(pair => pair.post.id)).size} bài đã lưu · ${profile.plan.pairs.length} lượt nhóm` : profile.error}</p>
-          <button type="button" disabled={parallelStartBusy} className="mt-2 text-blue-700 font-semibold" onClick={() => { handleAccountChange(profile.account.id); setTargetType('GROUP'); }}>Chỉnh hồ sơ này</button>
-        </div>)}</div>
-        <p className="text-xs text-slate-600">Đã chọn {parallelAccountIds.length} hồ sơ · Tối đa 2 tài khoản hoạt động đồng thời. Tài khoản xong trước sẽ chờ; tất cả xong mới nghỉ chung và bắt đầu vòng mới.</p>
-        <button type="button" disabled={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} onClick={() => void handleStartPreparedParallel()} className="rounded-lg bg-blue-600 text-white px-4 py-2 font-semibold text-sm disabled:opacity-50">{parallelStartBusy ? 'Đang chuẩn bị…' : parallelBatch.current?.ids.size ? 'Tiếp tục đợt đã lưu' : 'Bắt đầu đăng nhiều TK'}</button>
-        {parallelBatch.current?.ids.size ? <button type="button" disabled={parallelStartBusy} className="text-xs text-amber-800 underline" onClick={() => { parallelBatch.current = null; addToast('info', 'Đã bỏ đợt đang chuẩn bị', 'Các tác vụ đã lưu vẫn ở Tổng quan; chưa được khởi chạy.'); }}>Bỏ đợt đang chuẩn bị ({parallelBatch.current.ids.size} tác vụ đã lưu)</button> : null}
-        </div>}
-      </section>}
+      {IS_DESKTOP_APP && (multiPanelOpen || Boolean(syncStatus?.queue?.active) || Boolean(syncStatus?.activeAccountIds?.length) || Boolean(profileSaveError)) && (
+        <section aria-label="Cấu hình riêng từng hồ sơ" className="bg-white border border-slate-200/85 shadow-2xs rounded-2xl p-4 space-y-3">
+          {(Boolean(syncStatus?.queue?.active) || Boolean(profileSaveError) || Boolean(!syncStatus?.queue?.active && syncStatus?.activeAccountIds?.length)) && (
+            <div className="flex flex-wrap items-center gap-2 justify-between">
+              <div className="text-xs text-slate-600">
+                {profileSaveError && <p role="alert" className="text-sm font-medium text-rose-700">{profileSaveError}</p>}
+                {!syncStatus?.queue?.active && Boolean(syncStatus?.activeAccountIds?.length) && <p role="status" className="text-sm text-amber-800">Đang dừng lượt cũ. Chờ xử lý xong trước khi bắt đầu đợt mới.</p>}
+              </div>
+              {syncStatus?.queue?.active && <button type="button" disabled={taskActionBusy} onClick={() => void handleStopWaitingLoop()} className="text-xs font-semibold border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-xl px-3 py-1.5 text-amber-800">Dừng hàng đợi hiện tại</button>}
+            </div>
+          )}
+          {multiPanelOpen && (
+            <div className="space-y-3" aria-label="Chọn tài khoản đăng nhiều TK">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-bold text-sm text-slate-900">Đăng song song nhiều tài khoản</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Mỗi hồ sơ tự dùng bài, ảnh và nhóm đã lưu riêng bên dưới; tối đa 2 tài khoản chạy đồng thời.</p>
+                </div>
+                <button type="button" onClick={() => setMultiPanelOpen(false)} className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg hover:bg-slate-100">Thu gọn</button>
+              </div>
+              <div className="flex flex-wrap gap-3 items-end text-xs">
+                <label className="space-y-1 font-medium text-slate-700">Giãn cách chung (phút)<input aria-label="Giãn cách chung" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiDelayMinutes} onChange={event => setMultiDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border border-slate-200 rounded-xl p-2 bg-white" /></label>
+                <label className="flex gap-2 items-center py-2 font-medium text-slate-700"><input type="checkbox" disabled={parallelStartBusy} checked={multiLoopEnabled} onChange={event => setMultiLoopEnabled(event.target.checked)} />Lặp lại khi tất cả TK đã xong</label>
+                {multiLoopEnabled && <label className="space-y-1 font-medium text-slate-700">Nghỉ chung giữa hai vòng (phút)<input aria-label="Nghỉ chung giữa hai vòng" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiLoopDelayMinutes} onChange={event => setMultiLoopDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border border-slate-200 rounded-xl p-2 bg-white" /></label>}
+              </div>
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5">{preparedProfiles.map(profile => <div key={profile.account.id} className={`rounded-xl border p-3 text-xs transition-colors ${profile.account.id === selectedAccountId ? 'border-blue-300 bg-blue-50/70' : 'border-slate-200 bg-slate-50/40'}`}>
+                <label className="flex items-center gap-2 font-semibold text-slate-900"><input type="checkbox" aria-label={`Chạy song song: ${profile.account.displayName}`} disabled={parallelStartBusy || (!parallelAccountIds.includes(profile.account.id) && parallelAccountIds.length >= 10)} checked={parallelAccountIds.includes(profile.account.id)} onChange={() => { parallelSelectionTouched.current = true; setParallelAccountIds(previous => previous.includes(profile.account.id) ? previous.filter(id => id !== profile.account.id) : [...previous, profile.account.id]); }} />{profile.account.displayName}</label>
+                <p className="mt-1.5 text-slate-600">{profile.plan ? `${new Set(profile.plan.pairs.map(pair => pair.post.id)).size} bài đã lưu · ${profile.plan.pairs.length} lượt nhóm` : profile.error}</p>
+                <button type="button" disabled={parallelStartBusy} className="mt-2 text-blue-700 font-semibold hover:underline" onClick={() => { handleAccountChange(profile.account.id); setTargetType('GROUP'); }}>Chỉnh hồ sơ này</button>
+              </div>)}</div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-slate-500">Đã chọn {parallelAccountIds.length} hồ sơ · Tài khoản xong trước sẽ chờ, tất cả xong mới nghỉ chung và bắt đầu vòng mới.</p>
+                <div className="flex items-center gap-2">
+                  {parallelBatch.current?.ids.size ? <button type="button" disabled={parallelStartBusy} className="text-xs text-amber-800 underline" onClick={() => { parallelBatch.current = null; addToast('info', 'Đã bỏ đợt đang chuẩn bị', 'Các tác vụ đã lưu vẫn ở Tổng quan; chưa được khởi chạy.'); }}>Bỏ đợt đang chuẩn bị ({parallelBatch.current.ids.size} tác vụ đã lưu)</button> : null}
+                  <button type="button" disabled={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} onClick={() => void handleStartPreparedParallel()} className="rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 font-semibold text-xs disabled:opacity-50">{parallelStartBusy ? 'Đang chuẩn bị…' : parallelBatch.current?.ids.size ? 'Tiếp tục đợt đã lưu' : 'Bắt đầu đăng nhiều TK'}</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
       {/* Main 2-Column Workspace */}
       <div inert={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: 10 Draft Slots & Editor */}
-        <section className="xl:col-span-7 bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <section className="xl:col-span-7 bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h1 className="text-sm font-bold text-slate-900">
@@ -2541,7 +2497,7 @@ export const PostComposerPage: React.FC = () => {
                     await updateDraftSlot(activeSlotNumber, { content: nextVal });
                   }}
                   placeholder="Nhập nội dung bài viết Facebook của bạn tại đây..."
-                  className="w-full p-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 resize-y"
+                  className="w-full p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 resize-y transition-colors"
                 />
                 <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
                   <span>{activeDraft.content.length} ký tự</span>
@@ -2766,7 +2722,7 @@ export const PostComposerPage: React.FC = () => {
         </section>
 
         {/* RIGHT COLUMN: Groups OR Fanpages Selector */}
-        <section className="xl:col-span-5 bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <section className="xl:col-span-5 bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden">
           {targetType === 'GROUP' ? (
             <>
               <div className="px-5 py-3.5 border-b border-slate-100 space-y-3">
@@ -3326,8 +3282,6 @@ export const PostComposerPage: React.FC = () => {
         initialPairs={pendingPairs}
         postDelayMinutes={postDelayMinutes}
         onPostDelayChange={handlePostDelayChange}
-        groupsPerBatch={groupsPerBatch}
-        onGroupsPerBatchChange={IS_DESKTOP_APP ? handleGroupsPerBatchChange : undefined}
         antiSpamEnabled={antiSpamEnabled}
         onAntiSpamChange={handleAntiSpamChange}
         autoStartExtension={autoStartExtension}

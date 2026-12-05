@@ -121,7 +121,6 @@ export interface ProfileComposerSettings {
   groupIdsByDraftId: Record<string, string[]>;
   pageIdsByDraftId: Record<string, string[]>;
   postDelayMinutes: number;
-  groupsPerBatch?: number;
   antiSpamEnabled: boolean;
   loopEnabled: boolean;
   loopDelayMinutes: number;

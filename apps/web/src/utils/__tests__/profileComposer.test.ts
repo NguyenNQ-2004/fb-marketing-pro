@@ -32,12 +32,3 @@ test('allows different accounts to select the same group with their own posts', 
   assert.equal(plans[0].pairs[0].post.media[0].id, 'image-A');
   assert.equal(plans[1].pairs[0].post.media[0].id, 'image-B');
 });
-
-test('clamps groupsPerBatch between 1 and 10 when reading saved profile settings', () => {
-  const storeMax = { getItem: () => JSON.stringify({ groupsPerBatch: 99 }) };
-  const storeZero = { getItem: () => JSON.stringify({ groupsPerBatch: 0 }) };
-  const storeTen = { getItem: () => JSON.stringify({ groupsPerBatch: 10 }) };
-  assert.equal(readProfileComposer(storeMax, 'u', 'A', posts).groupsPerBatch, 10);
-  assert.equal(readProfileComposer(storeZero, 'u', 'A', posts).groupsPerBatch, 1);
-  assert.equal(readProfileComposer(storeTen, 'u', 'A', posts).groupsPerBatch, 10);
-});

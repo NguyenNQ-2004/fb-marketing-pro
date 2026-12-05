@@ -400,27 +400,29 @@ export const AccountsPage: React.FC = () => {
       </div>
 
       {/* Section 1: Facebook Accounts */}
-      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between px-1">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
               Hồ sơ Facebook ({accounts.length})
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Phân biệt rõ hồ sơ Meta OAuth (đăng Fanpage) và hồ sơ thủ công (nhóm Facebook).
-            </p>
+            {!IS_DESKTOP_APP && (
+              <p className="text-xs text-slate-500 mt-0.5">
+                Phân biệt rõ hồ sơ Meta OAuth (đăng Fanpage) và hồ sơ thủ công (nhóm Facebook).
+              </p>
+            )}
           </div>
         </div>
 
         {accounts.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500 space-y-2">
+          <div className="bg-white rounded-2xl border border-slate-200/85 shadow-2xs p-10 text-center text-xs text-slate-500 space-y-2">
             <span className="material-symbols-outlined text-[34px] text-slate-300">
               account_circle
             </span>
             <p>Chưa có hồ sơ Facebook nào được thêm.</p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="space-y-3.5">
             {accounts.map((acc) => {
               const st = ACCOUNT_STATUS_STYLE[acc.status];
               const accPages = pages.filter((p) => p.facebookAccountId === acc.id);
@@ -429,32 +431,34 @@ export const AccountsPage: React.FC = () => {
               const browsingOptions = (isBrowsing ? browsing?.options : undefined) ?? browsingDrafts[acc.id] ?? { minutes: 5, mode: 'feed' as const, allowLikes: true };
               const updateBrowsingOptions = (patch: Partial<typeof browsingOptions>) => setBrowsingDrafts(previous => ({ ...previous, [acc.id]: { ...(previous[acc.id] ?? browsingOptions), ...patch } }));
               return (
-                <div key={acc.id}>
+                <div key={acc.id} className="bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden transition-shadow hover:shadow-xs">
                 <div
-                  className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5"
                 >
-                  <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <AvatarImage
                       src={acc.avatarUrl}
                       alt={acc.displayName}
-                      className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0"
+                      className="w-11 h-11 rounded-2xl object-cover border border-slate-200/90 shrink-0"
                       fallback={
-                        <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center shrink-0">
+                        <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center shrink-0">
                           {acc.displayName.slice(0, 2).toUpperCase()}
                         </div>
                       }
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-bold text-slate-900">{acc.displayName}</p>
+                        <p className="text-[15px] font-bold text-slate-900 truncate">{acc.displayName}</p>
                         <span
                           className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${st.badgeClass}`}
                         >
                           {st.label}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
-                          {acc.connectionType === 'META_OAUTH' ? 'Meta OAuth' : 'Hồ sơ thủ công'}
-                        </span>
+                        {!IS_DESKTOP_APP && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                            {acc.connectionType === 'META_OAUTH' ? 'Meta OAuth' : 'Hồ sơ thủ công'}
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 mt-1">
                         <span>
@@ -463,7 +467,9 @@ export const AccountsPage: React.FC = () => {
                             {acc.facebookUid ?? 'Chưa xác định'}
                           </code>
                         </span>
-                        <span>Fanpage liên kết: {accPages.length}</span>
+                        {(!IS_DESKTOP_APP || accPages.length > 0) && (
+                          <span>Fanpage liên kết: {accPages.length}</span>
+                        )}
                         <span>
                           Kết nối gần nhất:{' '}
                           {acc.lastConnectedAt ? formatVietnamDateTime(acc.lastConnectedAt) : 'Chưa kết nối'}
@@ -479,29 +485,22 @@ export const AccountsPage: React.FC = () => {
                           type="button"
                           disabled={openingBrowserId === acc.id}
                           onClick={() => void handleOpenProfileBrowser(acc)}
-                          className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1"
+                          className="h-8.5 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
                         >
-                          <span className="material-symbols-outlined text-[15px]">open_in_browser</span>
+                          <span className="material-symbols-outlined text-[16px]">open_in_browser</span>
                           {openingBrowserId === acc.id ? 'Đang mở...' : 'Mở trình duyệt FB'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setBrowsingPanelId(previous => previous === acc.id ? null : acc.id)}
-                          className="h-8 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold inline-flex items-center gap-1"
+                          className={`h-8.5 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                            isBrowsing || browsingPanelId === acc.id
+                              ? 'border-blue-300 bg-blue-100 text-blue-800'
+                              : 'border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-blue-700'
+                          }`}
                         >
-                          <span aria-hidden="true" className="material-symbols-outlined text-[15px]">subscriptions</span>
+                          <span aria-hidden="true" className="material-symbols-outlined text-[16px]">subscriptions</span>
                           {isBrowsing ? 'Đang lướt · Xem / Dừng' : 'Lướt & xem'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCookieOpenId((prev) => (prev === acc.id ? null : acc.id));
-                            setCookieInput('');
-                          }}
-                          className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <span className="material-symbols-outlined text-[15px]">cookie</span>
-                          Nạp Cookie
                         </button>
                       </>
                     )}
@@ -510,7 +509,7 @@ export const AccountsPage: React.FC = () => {
                         type="button"
                         disabled={syncingAccountId === acc.id}
                         onClick={() => handleRefreshAccount(acc)}
-                        className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold"
+                        className="h-8.5 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold"
                       >
                         {syncingAccountId === acc.id
                           ? 'Đang cập nhật...'
@@ -523,16 +522,33 @@ export const AccountsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleSyncPages(acc)}
-                        className="h-8 px-3 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold"
+                        className="h-8.5 px-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold"
                       >
                         Đồng bộ Fanpage
+                      </button>
+                    )}
+                    {IS_DESKTOP_APP && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCookieOpenId((prev) => (prev === acc.id ? null : acc.id));
+                          setCookieInput('');
+                        }}
+                        className={`h-8.5 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                          cookieOpenId === acc.id
+                            ? 'border-amber-300 bg-amber-50 text-amber-800'
+                            : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[15px]">cookie</span>
+                        Nạp Cookie
                       </button>
                     )}
                     {acc.status !== 'DISCONNECTED' && (
                       <button
                         type="button"
                         onClick={() => setDisconnectTarget(acc)}
-                        className="h-8 px-3 rounded-lg border border-amber-200 bg-white hover:bg-amber-50 text-amber-800 text-xs font-semibold"
+                        className="h-8.5 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-200 hover:text-amber-800 text-slate-600 text-xs font-semibold"
                       >
                         Ngắt kết nối
                       </button>
@@ -540,7 +556,7 @@ export const AccountsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(acc)}
-                      className="h-8 px-3 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1"
+                      className="h-8.5 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <span className="material-symbols-outlined text-[15px]">delete</span>
                       Xóa hồ sơ
@@ -548,11 +564,11 @@ export const AccountsPage: React.FC = () => {
                   </div>
                 </div>
                 {IS_DESKTOP_APP && (browsingPanelId === acc.id || isBrowsing) && (
-                  <div className="px-4 py-3 border-t border-blue-100 bg-blue-50/50 space-y-2">
+                  <div className="mx-4 mb-3 px-4 py-3 rounded-xl border border-blue-200/70 bg-blue-50/50 space-y-2">
                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
                       <label className="inline-flex items-center gap-2">
                         Chế độ
-                        <select aria-label="Chế độ lướt" value={browsingOptions.mode} disabled={isBrowsing || browsingBusy} onChange={e => updateBrowsingOptions({ mode: e.target.value as 'feed' | 'videos' })} className="h-8 px-2 rounded-lg border border-slate-200 bg-white">
+                        <select aria-label="Chế độ lướt" value={browsingOptions.mode} disabled={isBrowsing || browsingBusy} onChange={e => updateBrowsingOptions({ mode: e.target.value as 'feed' | 'videos' })} className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white">
                           <option value="feed">Bảng tin & video</option>
                           <option value="videos">Trang video</option>
                         </select>
@@ -566,7 +582,7 @@ export const AccountsPage: React.FC = () => {
                         <input type="checkbox" checked={browsingOptions.allowLikes} disabled={isBrowsing || browsingBusy} onChange={e => updateBrowsingOptions({ allowLikes: e.target.checked })} />
                         Thỉnh thoảng thích bài (tối đa 3/lượt)
                       </label>
-                      <button type="button" disabled={browsingBusy || browsing?.status === 'stopping' || (!isBrowsing && (!Number.isInteger(browsingOptions.minutes) || browsingOptions.minutes < 1 || browsingOptions.minutes > 60))} onClick={() => void handleBrowsing(acc.id, isBrowsing)} className={`h-8 px-3 rounded-lg text-white text-xs font-semibold disabled:opacity-50 ${isBrowsing ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'}`}>
+                      <button type="button" disabled={browsingBusy || browsing?.status === 'stopping' || (!isBrowsing && (!Number.isInteger(browsingOptions.minutes) || browsingOptions.minutes < 1 || browsingOptions.minutes > 60))} onClick={() => void handleBrowsing(acc.id, isBrowsing)} className={`h-8 px-3.5 rounded-lg text-white text-xs font-semibold disabled:opacity-50 ${isBrowsing ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'}`}>
                         {browsingBusy ? 'Đang xử lý…' : isBrowsing ? 'Dừng lướt' : 'Bắt đầu lướt'}
                       </button>
                     </div>
@@ -577,7 +593,7 @@ export const AccountsPage: React.FC = () => {
                   </div>
                 )}
                 {IS_DESKTOP_APP && (
-                  <div className="px-4 pb-3.5 pt-1 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                  <div className="mx-4 mb-3.5 px-3 py-2.5 rounded-xl bg-slate-50/90 border border-slate-200/70 flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
                       <span className="material-symbols-outlined text-[14px] text-slate-400">vpn_key</span>
                       Proxy riêng:
@@ -587,7 +603,7 @@ export const AccountsPage: React.FC = () => {
                       value={proxyDrafts[acc.id] ?? ''}
                       onChange={(e) => setProxyDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))}
                       placeholder="Để trống = mạng máy · Hoặc nhập http://user:pass@ip:port / ip:port:user:pass"
-                      className="flex-1 min-w-[240px] h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                      className="flex-1 min-w-[220px] h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
                     />
                     <button
                       type="button"
@@ -606,7 +622,7 @@ export const AccountsPage: React.FC = () => {
                       {proxyBusyId === acc.id ? 'Đang test...' : 'Kiểm tra IP'}
                     </button>
                     {accountConfigs[acc.id]?.lastTestedIp && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-mono text-emerald-700">
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-mono text-emerald-700">
                         IP: {accountConfigs[acc.id].lastTestedIp}
                       </span>
                     )}
@@ -650,7 +666,8 @@ export const AccountsPage: React.FC = () => {
       </section>
 
       {/* Section 2: Fanpages */}
-      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      {(!IS_DESKTOP_APP || pages.length > 0) && (
+      <section className="bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100">
           <h2 className="text-sm font-bold text-slate-900">
             Fanpage đã đồng bộ ({pages.length})
@@ -715,6 +732,7 @@ export const AccountsPage: React.FC = () => {
           </div>
         )}
       </section>
+      )}
 
       {/* Section 3: Extension Devices */}
       {!IS_DESKTOP_APP && (
@@ -806,7 +824,7 @@ export const AccountsPage: React.FC = () => {
       )}
 
       {/* Personal Backup & Restore (User-Owned Storage) */}
-      <section className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <section className="bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden">
         <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900">

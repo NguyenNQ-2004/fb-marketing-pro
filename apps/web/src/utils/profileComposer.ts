@@ -5,7 +5,7 @@ import { validatePostForPublish } from './validation';
 
 export const defaultProfileComposer = (): ProfileComposerSettings => ({
   activeSlotNumber: 1, selectedDraftIds: [], groupIdsByDraftId: {}, pageIdsByDraftId: {},
-  postDelayMinutes: 2, groupsPerBatch: 1, antiSpamEnabled: true, loopEnabled: false, loopDelayMinutes: 10,
+  postDelayMinutes: 2, antiSpamEnabled: true, loopEnabled: false, loopDelayMinutes: 10,
   groupSearch: '', activeCollectionId: 'ALL', approvalFilter: 'ALL', showExtraSlots: false,
 });
 
@@ -29,13 +29,12 @@ export function readProfileComposer(storage: Pick<Storage, 'getItem'>, userId: s
     return clean;
   };
   const minutes = (value: unknown, defaultValue: number) => typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.min(1440, Math.round(value))) : defaultValue;
-  const batchSize = (value: unknown, defaultValue: number) => typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.min(10, Math.round(value))) : defaultValue;
   return {
     ...fallback,
     activeSlotNumber: typeof raw.activeSlotNumber === 'number' && raw.activeSlotNumber >= 1 && raw.activeSlotNumber <= 10 ? Math.round(raw.activeSlotNumber) : 1,
     selectedDraftIds: Array.isArray(raw.selectedDraftIds) ? [...new Set(raw.selectedDraftIds.filter((id: unknown): id is string => typeof id === 'string').map(remap).filter(Boolean))] as string[] : [],
     groupIdsByDraftId: assignments(raw.groupIdsByDraftId), pageIdsByDraftId: assignments(raw.pageIdsByDraftId),
-    postDelayMinutes: minutes(raw.postDelayMinutes, 2), groupsPerBatch: batchSize(raw.groupsPerBatch, 1), loopDelayMinutes: minutes(raw.loopDelayMinutes, 10),
+    postDelayMinutes: minutes(raw.postDelayMinutes, 2), loopDelayMinutes: minutes(raw.loopDelayMinutes, 10),
     antiSpamEnabled: typeof raw.antiSpamEnabled === 'boolean' ? raw.antiSpamEnabled : true,
     loopEnabled: raw.loopEnabled === true, groupSearch: typeof raw.groupSearch === 'string' ? raw.groupSearch : '',
     activeCollectionId: typeof raw.activeCollectionId === 'string' ? raw.activeCollectionId : 'ALL',

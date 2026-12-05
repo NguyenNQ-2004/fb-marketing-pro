@@ -204,30 +204,25 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     : 'U';
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#f5f7fb] text-slate-900">
       {/* Top Header */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/70">
+        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 h-14 flex items-center justify-between gap-3">
           {/* Brand + Nav */}
-          <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-5 min-w-0">
             <Link to="/" className="flex items-center gap-2.5 shrink-0">
-              <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
-                <span className="material-symbols-outlined text-[20px]">send</span>
+              <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
+                <span className="material-symbols-outlined text-[18px]">send</span>
               </div>
-              <div className="leading-tight">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-[15px] tracking-tight text-slate-900">
-                    FB POST PRO
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-[15px] tracking-tight text-slate-900">
+                  FB POST PRO
+                </span>
+                {IS_DEMO_MODE && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase tracking-wide">
+                    DEMO
                   </span>
-                  {IS_DEMO_MODE && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase tracking-wide">
-                      DEMO
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500 hidden xl:block">
-                  Quản lý nội dung &amp; lịch đăng
-                </p>
+                )}
               </div>
             </Link>
 
@@ -240,10 +235,10 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     to={item.to}
                     onClick={(e) => handleNavClick(e, item)}
                     className={() =>
-                      `px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      `px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                         active
-                          ? 'bg-blue-50 text-blue-700'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          ? 'bg-blue-50/90 text-blue-700 ring-1 ring-blue-200/70'
+                          : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                       }`
                     }
                   >
@@ -263,12 +258,12 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 disabled={desktopUpdate?.status === 'checking' || desktopUpdate?.status === 'downloading'}
                 onClick={() => void handleDesktopUpdateClick()}
                 title={desktopUpdate?.message ?? 'Kiểm tra bản cập nhật mới từ GitHub Releases'}
-                className={`h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                className={`h-8 px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                   desktopUpdate?.status === 'downloaded'
                     ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
                     : desktopUpdate?.status === 'available'
                     ? 'border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700'
-                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                    : 'border-slate-200/90 bg-slate-50/80 hover:bg-slate-100 text-slate-700'
                 }`}
               >
                 <span className="material-symbols-outlined text-[16px]">

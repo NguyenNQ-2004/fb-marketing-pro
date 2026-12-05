@@ -9,7 +9,6 @@ export type ExtensionQueueState = {
   taskId: string | null;
   sourceTaskId: string | null;
   nextDueAt: number | null;
-  groupsPerBatch?: number;
   loopEnabled: boolean;
   loopDelayMinutes: number;
   loopRound: number;
@@ -40,7 +39,6 @@ export type ExtensionSyncStatus = {
   facebookProfileName: string | null;
   facebookAccountId: string | null;
   postDelayMinutes: number;
-  groupsPerBatch?: number;
   antiSpamEnabled?: boolean;
   extensionVersion?: string | null;
   queue?: ExtensionQueueState | null;
@@ -215,13 +213,6 @@ export async function setExtensionPostDelay(userId: string, minutes: number): Pr
   await extensionRequest(userId, 'set-post-delay', { minutes });
 }
 
-export async function setExtensionGroupsPerBatch(count: number): Promise<void> {
-  const desktop = getDesktopBridge();
-  if (desktop) {
-    await desktop.setGroupsPerBatch(count);
-  }
-}
-
 export async function setExtensionAntiSpam(userId: string, enabled: boolean): Promise<void> {
   const desktop = getDesktopBridge();
   if (desktop) {
@@ -253,7 +244,7 @@ export async function startExtensionTaskQueue(
   userId: string,
   taskId: string,
   minutes?: number,
-  options?: { loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean; groupsPerBatch?: number }
+  options?: { loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean }
 ): Promise<void> {
   const desktop = getDesktopBridge();
   if (desktop) {
@@ -265,9 +256,6 @@ export async function startExtensionTaskQueue(
         : {}),
       ...(options?.antiSpamEnabled !== undefined
         ? { antiSpamEnabled: options.antiSpamEnabled }
-        : {}),
-      ...(options?.groupsPerBatch !== undefined
-        ? { groupsPerBatch: options.groupsPerBatch }
         : {}),
     });
     return;

@@ -56,13 +56,6 @@ function parseErrorReason(error: unknown): { reason: string; detail?: string } {
   return { reason: 'CONNECTION_LOST', detail: raw.trim() || undefined };
 }
 
-function clampGroupsPerBatch(value: unknown, fallback = 1): number {
-  if (value === null || value === undefined || value === '') return fallback;
-  const num = Number(value);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(1, Math.min(10, Math.round(num)));
-}
-
 function computeDelayMs(minutes: number, antiSpam: boolean, minFactor = 0.85, spanFactor = 0.45): number {
   const baseMs = Math.max(1, minutes) * 60000;
   if (!antiSpam) return baseMs;
@@ -71,9 +64,7 @@ function computeDelayMs(minutes: number, antiSpam: boolean, minFactor = 0.85, sp
 
 export class DesktopBrowserRunner {
   private contexts = new Map<string, BrowserContext>();
-  private launchingContexts = new Map<string, Promise<BrowserContext>>();
   private browserPages = new BrowserPages();
-  private batchStaggerMs = 200;
   private profileWatchers = new Map<string, ReturnType<typeof setInterval>>();
   private queueTimer: ReturnType<typeof setTimeout> | null = null;
   private scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -171,29 +162,12 @@ export class DesktopBrowserRunner {
       facebookProfileName: this.lastProfileSnapshot?.displayName ?? acct?.displayName ?? null,
       facebookAccountId: this.activeAccountId,
       postDelayMinutes: settings.postDelayMinutes,
-      groupsPerBatch: settings.groupsPerBatch,
       antiSpamEnabled: settings.antiSpamEnabled,
       extensionVersion: null,
       queue: settings.queue,
       safetyLock: settings.safetyLock,
-      activeAccountIds: [...new Set([...this.activeAttempts.values()].map(a => this.store.loadWorkspace()?.tasks.find(task => task.id === a.taskId)?.facebookAccountId).filter(Boolean))],
+      activeAccountIds: [...this.activeAttempts.keys()].map(id => this.store.loadWorkspace()?.tasks.find(task => task.id === id)?.facebookAccountId).filter(Boolean),
     };
-  }
-
-  private getAttemptKey(taskId: string, itemId: string, batchSize: number): string {
-    return batchSize > 1 ? `${taskId}:${itemId}` : taskId;
-  }
-
-  private hasActiveAttemptsForTask(taskId: string): boolean {
-    return [...this.activeAttempts.values()].some((attempt) => attempt.taskId === taskId);
-  }
-
-  private hasTaskActiveOrFinalizing(taskId: string): boolean {
-    return (
-      this.hasActiveAttemptsForTask(taskId) ||
-      this.finalizingTasks.has(taskId) ||
-      [...this.finalizingTasks].some((key) => key.startsWith(`${taskId}:`))
-    );
   }
 
   private emitRunnerStatus() {
@@ -211,70 +185,57 @@ export class DesktopBrowserRunner {
         this.contexts.delete(key);
       }
     }
-    const inflight = this.launchingContexts.get(key);
-    if (inflight) return inflight;
 
-    const launchPromise = (async () => {
-      const browserBin = findInstalledBrowser();
-      if (!browserBin) {
-        throw new Error('Không tìm thấy Google Chrome trên máy tính. Vui lòng cài Google Chrome rồi mở lại trình duyệt đăng nhập.');
-      }
+    const browserBin = findInstalledBrowser();
+    if (!browserBin) {
+      throw new Error('Không tìm thấy Google Chrome hoặc Microsoft Edge trên máy tính.');
+    }
 
-      const cfg = accountId ? this.store.getAccountConfigs()[accountId] : undefined;
-      const proxy = cfg?.proxyUrl ? parseProxyInput(cfg.proxyUrl) : null;
-      const profileDir = this.store.getProfileDir(key);
+    const cfg = accountId ? this.store.getAccountConfigs()[accountId] : undefined;
+    const proxy = cfg?.proxyUrl ? parseProxyInput(cfg.proxyUrl) : null;
+    const profileDir = this.store.getProfileDir(key);
 
-      const ctx = await chromium.launchPersistentContext(profileDir, {
-        executablePath: browserBin.executablePath,
-        headless: false,
-        ...(proxy
-          ? {
-              proxy: {
-                server: proxy.server,
-                ...(proxy.username ? { username: proxy.username } : {}),
-                ...(proxy.password ? { password: proxy.password } : {}),
-              },
-            }
-          : {}),
-        viewport: {
-          width: cfg?.viewportWidth ?? 1280,
-          height: cfg?.viewportHeight ?? 800,
-        },
-        args: [
-          '--disable-blink-features=AutomationControlled',
-          '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-          '--no-first-run',
-          '--no-default-browser-check',
-        ],
-      });
+    const ctx = await chromium.launchPersistentContext(profileDir, {
+      executablePath: browserBin.executablePath,
+      headless: false,
+      ...(proxy
+        ? {
+            proxy: {
+              server: proxy.server,
+              ...(proxy.username ? { username: proxy.username } : {}),
+              ...(proxy.password ? { password: proxy.password } : {}),
+            },
+          }
+        : {}),
+      viewport: {
+        width: cfg?.viewportWidth ?? 1280,
+        height: cfg?.viewportHeight ?? 800,
+      },
+      args: [
+        '--disable-blink-features=AutomationControlled',
+        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+        '--no-first-run',
+        '--no-default-browser-check',
+      ],
+    });
 
-      this.browserPages.rememberStartupTab(ctx);
-      const savedCookies = this.store.loadAccountCookies(key);
-      if (savedCookies.length > 0) {
-        const currentCookies = await ctx.cookies('https://www.facebook.com').catch(() => []);
-        if (!currentCookies.some((c) => c.name === 'c_user' && c.value && c.value !== '0')) {
-          await ctx.addCookies(savedCookies).catch(() => {});
-        }
-      }
-
-      ctx.on('close', () => {
-        if (this.contexts.get(key) === ctx) {
-          this.contexts.delete(key);
-        }
-      });
-
-      this.contexts.set(key, ctx);
-      return ctx;
-    })();
-
-    this.launchingContexts.set(key, launchPromise);
-    try {
-      return await launchPromise;
-    } finally {
-      if (this.launchingContexts.get(key) === launchPromise) {
-        this.launchingContexts.delete(key);
+    this.browserPages.rememberStartupTab(ctx);
+    const savedCookies = this.store.loadAccountCookies(key);
+    if (savedCookies.length > 0) {
+      const currentCookies = await ctx.cookies('https://www.facebook.com').catch(() => []);
+      if (!currentCookies.some((c) => c.name === 'c_user' && c.value && c.value !== '0')) {
+        await ctx.addCookies(savedCookies).catch(() => {});
       }
     }
+
+    ctx.on('close', () => {
+      if (this.contexts.get(key) === ctx) {
+        this.contexts.delete(key);
+      }
+    });
+
+    this.contexts.set(key, ctx);
+    return ctx;
   }
 
   private async persistAuthCookies(ctx: BrowserContext, accountId: string | null): Promise<void> {
@@ -361,7 +322,7 @@ export class DesktopBrowserRunner {
 
   async testProxy(accountId: string, overrideProxyUrl?: string | null): Promise<{ ok: boolean; ip?: string; error?: string }> {
     const browserBin = findInstalledBrowser();
-    if (!browserBin) return { ok: false, error: 'Không tìm thấy Google Chrome trên máy tính. Vui lòng cài Google Chrome rồi thử lại.' };
+    if (!browserBin) return { ok: false, error: 'Không tìm thấy Chrome/Edge trên máy.' };
     const cfg = this.store.getAccountConfigs()[accountId];
     const raw = overrideProxyUrl !== undefined ? overrideProxyUrl : cfg?.proxyUrl;
     let parsed;
@@ -611,18 +572,6 @@ export class DesktopBrowserRunner {
     this.emitRunnerStatus();
   }
 
-  async setGroupsPerBatch(count: number): Promise<void> {
-    const safe = clampGroupsPerBatch(count, 1);
-    const cur = this.store.getRunnerSettings();
-    this.store.saveRunnerSettings({
-      groupsPerBatch: safe,
-      ...(cur.queue.active && !cur.queue.parallelTaskIds?.length
-        ? { queue: { ...cur.queue, groupsPerBatch: safe } }
-        : {}),
-    });
-    this.emitRunnerStatus();
-  }
-
   async setAntiSpam(enabled: boolean): Promise<void> {
     this.store.saveRunnerSettings({ antiSpamEnabled: enabled });
     this.emitRunnerStatus();
@@ -680,19 +629,8 @@ export class DesktopBrowserRunner {
   async stopQueue(): Promise<void> {
     this.clearQueueTimer();
     this.cancelActiveAttempts();
-    const settings = this.store.getRunnerSettings();
-    const queue = settings.queue;
-    this.store.saveRunnerSettings({
-      queue: {
-        ...EMPTY_QUEUE,
-        groupsPerBatch: queue.groupsPerBatch ?? settings.groupsPerBatch,
-        parallelTaskIds: queue.parallelTaskIds,
-        taskId: queue.taskId,
-        accountOptions: queue.accountOptions,
-        loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false,
-        loopDelayMinutes: queue.loopDelayMinutes,
-      },
-    });
+    const queue = this.store.getRunnerSettings().queue;
+    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId, accountOptions: queue.accountOptions, loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false, loopDelayMinutes: queue.loopDelayMinutes } });
     this.emitRunnerStatus();
   }
 
@@ -705,7 +643,7 @@ export class DesktopBrowserRunner {
 
   async startQueue(
     taskId: string,
-    options: { minutes?: number; groupsPerBatch?: number; loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean; parallelTaskIds?: string[]; accountOptions?: import('./store').DesktopQueueState['accountOptions'] } = {}
+    options: { minutes?: number; loopEnabled?: boolean; loopDelayMinutes?: number; antiSpamEnabled?: boolean; parallelTaskIds?: string[]; accountOptions?: import('./store').DesktopQueueState['accountOptions'] } = {}
   ): Promise<void> {
     const cur = this.store.getRunnerSettings();
     if (cur.safetyLock?.locked) {
@@ -716,9 +654,6 @@ export class DesktopBrowserRunner {
 
     if (options.minutes !== undefined && Number.isInteger(options.minutes) && options.minutes >= 1 && options.minutes <= 1440) {
       this.store.saveRunnerSettings({ postDelayMinutes: options.minutes });
-    }
-    if (options.groupsPerBatch !== undefined) {
-      this.store.saveRunnerSettings({ groupsPerBatch: clampGroupsPerBatch(options.groupsPerBatch, cur.groupsPerBatch) });
     }
     if (options.antiSpamEnabled !== undefined) {
       this.store.saveRunnerSettings({ antiSpamEnabled: options.antiSpamEnabled });
@@ -780,7 +715,6 @@ export class DesktopBrowserRunner {
       taskId: task.id,
       sourceTaskId: task.id,
       nextDueAt: null,
-      groupsPerBatch: parallelTaskIds?.length ? 1 : clampGroupsPerBatch(options.groupsPerBatch ?? latest.groupsPerBatch, 1),
       loopEnabled,
       loopDelayMinutes,
       loopRound: latest.queue.taskId === task.id ? latest.queue.loopRound : 1,
@@ -798,57 +732,7 @@ export class DesktopBrowserRunner {
     if (!this.store.getRunnerSettings().queue.active || this.shuttingDown) return;
     this.emitRunnerStatus();
     if (parallelTaskIds?.length) this.dispatchAccountQueue();
-    else this.dispatchSingleTaskBatch(task.id);
-  }
-
-  private dispatchSingleTaskBatch(taskId: string): void {
-    if (this.shuttingDown) return;
-    this.clearQueueTimer();
-    const settings = this.store.getRunnerSettings();
-    const qState = settings.queue;
-    if (!qState.active || qState.parallelTaskIds?.length || qState.taskId !== taskId || settings.safetyLock?.locked) return;
-    if (qState.nextDueAt && Date.now() < qState.nextDueAt) {
-      this.scheduleNextTick(qState.nextDueAt);
-      return;
-    }
-    if (this.hasTaskActiveOrFinalizing(taskId)) return;
-
-    const ws = this.store.loadWorkspace();
-    const task = ws?.tasks.find((t) => t.id === taskId && !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(t.status));
-    if (!task) {
-      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, groupsPerBatch: qState.groupsPerBatch ?? settings.groupsPerBatch } });
-      this.emitRunnerStatus();
-      return;
-    }
-
-    const batchSize = clampGroupsPerBatch(qState.groupsPerBatch ?? settings.groupsPerBatch, 1);
-    const pendingItems = task.items
-      .filter((i) => ['PENDING', 'WAITING_CONFIRMATION'].includes(i.status))
-      .slice(0, batchSize);
-    if (!pendingItems.length) {
-      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, groupsPerBatch: batchSize } });
-      this.emitRunnerStatus();
-      return;
-    }
-
-    this.store.saveRunnerSettings({
-      queue: {
-        ...qState,
-        active: true,
-        taskId: task.id,
-        sourceTaskId: task.id,
-        groupsPerBatch: batchSize,
-        nextDueAt: null,
-        waitingNextRound: false,
-      },
-    });
-    this.emitRunnerStatus();
-
-    pendingItems.forEach((item, idx) => {
-      const staggerMs = pendingItems.length > 1 && idx > 0 ? idx * this.batchStaggerMs : 0;
-      const attemptKey = this.getAttemptKey(task.id, item.id, batchSize);
-      void this.executeItem(task.id, item.id, attemptKey, staggerMs);
-    });
+    else void this.executeItem(task.id, candidate.id);
   }
 
   private dispatchAccountQueue(): void {
@@ -946,12 +830,12 @@ export class DesktopBrowserRunner {
       this.dispatchAccountQueue();
       return;
     }
-    if (this.activeAttempt || this.finalizingTasks.size) return;
+    if (this.activeAttempt) return;
 
     if (qState.waitingNextRound) {
       const cloned = await this.cloneTaskForNextRound(qState.sourceTaskId ?? '');
       if (!cloned || !cloned.items.length) {
-        this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, groupsPerBatch: qState.groupsPerBatch ?? settings.groupsPerBatch } });
+        this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE } });
         this.emitRunnerStatus();
         return;
       }
@@ -967,36 +851,19 @@ export class DesktopBrowserRunner {
       };
       this.store.saveRunnerSettings({ queue: nextQueue });
       this.emitRunnerStatus();
-      this.dispatchSingleTaskBatch(cloned.id);
+      void this.executeItem(cloned.id, cloned.items[0].id);
       return;
     }
 
-    if (qState.taskId) {
-      await this.store.runExclusive(async () => {
-        const ws = this.store.loadWorkspace();
-        const task = ws?.tasks.find((t) => t.id === qState.taskId);
-        if (!ws || !task) return;
-        let changed = false;
-        for (const item of task.items) {
-          if (item.status === 'PROCESSING') {
-            item.status = 'NEEDS_REVIEW';
-            item.errorCode = 'INTERRUPTED';
-            item.errorMessage = 'Ứng dụng đã dừng khi đang đăng. Hãy kiểm tra Facebook trước khi thử lại.';
-            changed = true;
-          }
-        }
-        if (changed) {
-          task.status = deriveTaskStatus(task.items, { isPaused: task.status === 'PAUSED', isCancelled: task.status === 'CANCELLED' });
-          this.store.saveWorkspace(ws);
-          this.onEvent({ type: 'workspace-sync', tasks: ws.tasks });
-        }
-      });
-      this.dispatchSingleTaskBatch(qState.taskId);
+    const ws = this.store.loadWorkspace();
+    const task = ws?.tasks.find((t) => t.id === qState.taskId && !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(t.status));
+    const nextItem = task?.items.find((i) => ['PENDING', 'WAITING_CONFIRMATION'].includes(i.status));
+    if (!task || !nextItem) {
+      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE } });
+      this.emitRunnerStatus();
       return;
     }
-
-    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, groupsPerBatch: qState.groupsPerBatch ?? settings.groupsPerBatch } });
-    this.emitRunnerStatus();
+    void this.executeItem(task.id, nextItem.id);
   }
 
   private async cloneTaskForNextRound(sourceTaskId: string, antiSpamOverride?: boolean, roundKey?: string): Promise<PublishingTask | null> {
@@ -1109,40 +976,21 @@ export class DesktopBrowserRunner {
     });
   }
 
-  private async executeItem(
-    taskId: string,
-    itemId: string,
-    attemptKey: string = taskId,
-    startDelayMs = 0
-  ): Promise<void> {
+  private async executeItem(taskId: string, itemId: string): Promise<void> {
     const attempt: { itemId: string; taskId: string; cancelled: boolean; page?: Page; facebookUid?: string } = { itemId, taskId, cancelled: false };
-    if (this.activeAttempts.has(attemptKey)) return;
-    this.activeAttempts.set(attemptKey, attempt);
+    if (this.activeAttempts.has(taskId)) return;
+    this.activeAttempts.set(taskId, attempt);
     let outcome: 'SUBMITTED' | 'NOT_SUBMITTED' | 'UNKNOWN' = 'NOT_SUBMITTED';
     let finalReason = 'CONNECTION_LOST';
     let finalDetail: string | undefined;
     let page: Page | null = null;
     let taskAccountId: string | null = null;
-    let markedProcessing = false;
-    let cancelledBeforeLaunch = false;
 
     try {
-      if (startDelayMs > 0) {
-        const untilMs = Date.now() + startDelayMs;
-        while (!attempt.cancelled && !this.shuttingDown && Date.now() < untilMs) {
-          await new Promise((resolve) => setTimeout(resolve, Math.min(50, Math.max(1, untilMs - Date.now()))));
-        }
-      }
-      if (attempt.cancelled || this.shuttingDown) {
-        cancelledBeforeLaunch = true;
-        return;
-      }
-
       const ws = this.store.loadWorkspace();
       const task = ws?.tasks.find((t) => t.id === taskId);
       const item = task?.items.find((i) => i.id === itemId);
       if (!task || !item || ['PAUSED', 'CANCELLED'].includes(task.status)) {
-        cancelledBeforeLaunch = true;
         return;
       }
       taskAccountId = task.facebookAccountId ?? null;
@@ -1155,7 +1003,6 @@ export class DesktopBrowserRunner {
         }
       }
 
-      markedProcessing = true;
       await this.updateItemState(
         taskId,
         itemId,
@@ -1189,7 +1036,7 @@ export class DesktopBrowserRunner {
         const uid = await this.readCookiesUid(ctx);
         const expectedUid = ws!.accounts.find(account => account.id === taskAccountId)?.facebookUid;
         if (!uid || (expectedUid && uid !== expectedUid)) throw Error('AUTH_REQUIRED:Phiên Facebook không khớp hồ sơ của tác vụ.');
-        if ([...this.activeAttempts.values()].some(other => other.taskId !== taskId && other.facebookUid === uid)) throw Error('AUTH_REQUIRED:Hai hồ sơ đang đăng nhập cùng tài khoản Facebook.');
+        if ([...this.activeAttempts.values()].some(other => other !== attempt && other.facebookUid === uid)) throw Error('AUTH_REQUIRED:Hai hồ sơ đang đăng nhập cùng tài khoản Facebook.');
         attempt.facebookUid = uid;
       }
       page = await this.browserPages.createWorkPage(ctx);
@@ -1228,10 +1075,6 @@ export class DesktopBrowserRunner {
       const parsed = parseErrorReason(error);
       finalReason = parsed.reason;
       finalDetail = parsed.detail;
-      if (!markedProcessing && (attempt.cancelled || finalReason === 'CANCELLED')) {
-        cancelledBeforeLaunch = true;
-        return;
-      }
       const mayHaveSubmitted = finalReason === 'SUBMISSION_SENT' || Boolean(await page?.evaluate(() => (window as any).__fbPostProSubmitted === true).catch(() => false));
       outcome = mayHaveSubmitted ? 'UNKNOWN' : 'NOT_SUBMITTED';
       const isEmergencySafety = finalReason === 'RESTRICTION' || finalReason === 'AUTH_REQUIRED';
@@ -1253,14 +1096,11 @@ export class DesktopBrowserRunner {
         page = null;
       }
     } finally {
-      this.activeAttempts.delete(attemptKey);
-      this.finalizingTasks.add(attemptKey);
-      try {
-        if (!cancelledBeforeLaunch) {
-          await this.handleAttemptFinished(taskId, outcome, finalReason, finalDetail);
-        }
-      } finally {
-        this.finalizingTasks.delete(attemptKey);
+      this.activeAttempts.delete(taskId);
+      this.finalizingTasks.add(taskId);
+      try { await this.handleAttemptFinished(taskId, outcome, finalReason, finalDetail); }
+      finally {
+        this.finalizingTasks.delete(taskId);
         if (this.store.getRunnerSettings().queue.parallelTaskIds?.length) this.dispatchAccountQueue();
       }
     }
@@ -1293,10 +1133,8 @@ export class DesktopBrowserRunner {
       return;
     }
 
-    const batchSize = qState.parallelTaskIds?.length ? 1 : clampGroupsPerBatch(qState.groupsPerBatch ?? settings.groupsPerBatch, 1);
     const nextFailures = outcome === 'SUBMITTED' ? 0 : qState.consecutiveFailures + 1;
-    const baseThreshold = reason === 'COMPOSER_UNAVAILABLE' ? 6 : 3;
-    const threshold = batchSize > 1 ? Math.max(baseThreshold, batchSize) : baseThreshold;
+    const threshold = reason === 'COMPOSER_UNAVAILABLE' ? 6 : 3;
     if (nextFailures >= threshold) {
       this.cancelActiveAttempts();
       const lock: DesktopSafetyLock = {
@@ -1308,7 +1146,7 @@ export class DesktopBrowserRunner {
       };
       this.store.saveRunnerSettings({
         safetyLock: lock,
-        queue: { ...EMPTY_QUEUE, groupsPerBatch: batchSize, parallelTaskIds: qState.parallelTaskIds, taskId, lastLoopError: lock.message },
+        queue: { ...EMPTY_QUEUE, parallelTaskIds: qState.parallelTaskIds, taskId, lastLoopError: lock.message },
       });
       this.emitRunnerStatus();
       return;
@@ -1321,16 +1159,6 @@ export class DesktopBrowserRunner {
       this.dispatchAccountQueue();
       return;
     }
-
-    // If other tabs from the same cluster are still posting, let them finish before resting.
-    if (this.hasActiveAttemptsForTask(taskId)) {
-      this.store.saveRunnerSettings({
-        queue: { ...qState, consecutiveFailures: nextFailures },
-      });
-      this.emitRunnerStatus();
-      return;
-    }
-
     const task = ws?.tasks.find((t) => t.id === taskId && !['PAUSED', 'CANCELLED'].includes(t.status));
     const nextItem = task?.items.find((i) => ['PENDING', 'WAITING_CONFIRMATION'].includes(i.status));
     if (task && nextItem) {
@@ -1341,7 +1169,6 @@ export class DesktopBrowserRunner {
           active: true,
           taskId: task.id,
           sourceTaskId: task.id,
-          groupsPerBatch: batchSize,
           nextDueAt,
           waitingNextRound: false,
           consecutiveFailures: nextFailures,
@@ -1353,7 +1180,7 @@ export class DesktopBrowserRunner {
     }
 
     if (!qState.loopEnabled || !task || ['PAUSED', 'CANCELLED'].includes(task.status)) {
-      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, groupsPerBatch: batchSize } });
+      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE } });
       this.emitRunnerStatus();
       return;
     }
@@ -1361,7 +1188,7 @@ export class DesktopBrowserRunner {
     const anySubmitted = task.items.some((i) => ['NEEDS_REVIEW', 'SUCCESS'].includes(i.status));
     if (!anySubmitted) {
       this.store.saveRunnerSettings({
-        queue: { ...EMPTY_QUEUE, groupsPerBatch: batchSize, lastLoopError: 'Tất cả mục trong vòng vừa rồi đều lỗi nên đã tự dừng chế độ lặp.' },
+        queue: { ...EMPTY_QUEUE, lastLoopError: 'Tất cả mục trong vòng vừa rồi đều lỗi nên đã tự dừng chế độ lặp.' },
       });
       this.emitRunnerStatus();
       return;

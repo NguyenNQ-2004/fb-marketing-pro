@@ -231,7 +231,7 @@ export const DashboardPage: React.FC = () => {
         ].map((card) => (
           <div
             key={card.label}
-            className="bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3"
+            className="bg-white rounded-2xl border border-slate-200/85 shadow-2xs p-4 flex items-center justify-between gap-3"
           >
             <div>
               <p className="text-xs font-medium text-slate-500">{card.label}</p>
@@ -247,7 +247,7 @@ export const DashboardPage: React.FC = () => {
       {/* Main Content: Task Table + Dynamic Calendar */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* LEFT: Filterable Tasks List */}
-        <section className="xl:col-span-8 bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <section className="xl:col-span-8 bg-white rounded-2xl border border-slate-200/85 shadow-2xs overflow-hidden">
           <div className="p-4 border-b border-slate-100 space-y-3">
             {/* Filter Controls */}
             <div className="flex flex-wrap items-center gap-2.5">
@@ -321,12 +321,12 @@ export const DashboardPage: React.FC = () => {
               </div>
             )}
 
-            {/* Status Filter Chips covering all 10 canonical TaskStatus values */}
+            {/* Status Filter Chips (show active + non-zero statuses for cleaner bar) */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               <button
                 type="button"
                 onClick={() => setStatusFilter('ALL')}
-                className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
                   statusFilter === 'ALL'
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -338,12 +338,13 @@ export const DashboardPage: React.FC = () => {
                 const meta = TASK_STATUS_META[st];
                 const count = statusCounts[st] ?? 0;
                 const active = statusFilter === st;
+                if (count === 0 && !active) return null;
                 return (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setStatusFilter(st)}
-                    className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                    className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
                       active
                         ? 'bg-blue-600 text-white border-blue-600'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -503,7 +504,7 @@ export const DashboardPage: React.FC = () => {
         </section>
 
         {/* RIGHT: Dynamic Current-Month Calendar */}
-        <aside className="xl:col-span-4 bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <aside className="xl:col-span-4 bg-white rounded-2xl border border-slate-200/85 shadow-2xs p-4 space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
