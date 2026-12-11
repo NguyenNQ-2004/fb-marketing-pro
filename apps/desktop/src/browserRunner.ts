@@ -630,7 +630,7 @@ export class DesktopBrowserRunner {
     this.clearQueueTimer();
     this.cancelActiveAttempts();
     const queue = this.store.getRunnerSettings().queue;
-    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId, accountOptions: queue.accountOptions, loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false, loopDelayMinutes: queue.loopDelayMinutes } });
+    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId, accountOptions: queue.accountOptions, accountCursor: queue.accountCursor, nextDueAt: queue.nextDueAt ?? (this.activeAttempts.size ? Date.now() + computeDelayMs(this.store.getRunnerSettings().postDelayMinutes, false) : null), loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false, loopDelayMinutes: queue.loopDelayMinutes } });
     this.emitRunnerStatus();
   }
 
@@ -674,7 +674,7 @@ export class DesktopBrowserRunner {
     }
     if (parallelTaskIds?.length) {
       if (parallelTaskIds.length < 2 || parallelTaskIds.length > 10 || new Set(parallelTaskIds).size !== parallelTaskIds.length || !parallelTaskIds.includes(taskId)) {
-        throw new Error('Chọn từ 2 đến 10 tài khoản khác nhau cho lượt đăng song song.');
+        throw new Error('Chọn từ 2 đến 10 tài khoản khác nhau cho lượt đăng luân phiên.');
       }
       const accountIds = new Set<string>();
       const facebookUids = new Set<string>();
@@ -683,14 +683,14 @@ export class DesktopBrowserRunner {
         const account = ws!.accounts.find(candidate => candidate.id === member?.facebookAccountId);
         if (!member || member.userId !== task.userId || member.executionMode !== 'MANUAL_GROUP' || member.scheduledAt ||
           !account || account.userId !== task.userId || account.connectionType !== 'MANUAL_PROFILE' || account.status === 'DISCONNECTED' || accountIds.has(account.id)) {
-          throw new Error('Mỗi tác vụ đăng song song phải thuộc một hồ sơ Facebook riêng đang kết nối.');
+          throw new Error('Mỗi tác vụ đăng luân phiên phải thuộc một hồ sơ Facebook riêng đang kết nối.');
         }
         accountIds.add(account.id);
         if (account.facebookUid && facebookUids.has(account.facebookUid)) throw new Error('Hai hồ sơ đang dùng cùng tài khoản Facebook. Hãy chọn các tài khoản khác nhau.');
         if (account.facebookUid) facebookUids.add(account.facebookUid);
         for (const item of member.items) {
           const group = ws!.groups.find(candidate => candidate.id === item.groupId);
-          if (!group || group.facebookAccountId !== account.id) throw new Error('Nhóm đăng song song phải thuộc đúng hồ sơ đã chọn.');
+          if (!group || group.facebookAccountId !== account.id) throw new Error('Nhóm đăng luân phiên phải thuộc đúng hồ sơ đã chọn.');
           if (!normalizeFacebookGroupUrl(group.groupUrl)) throw new Error('Đường dẫn nhóm không hợp lệ.');
         }
       }
@@ -709,12 +709,14 @@ export class DesktopBrowserRunner {
         ? options.loopDelayMinutes
         : latest.queue.loopDelayMinutes;
 
+    const continuingBatch = !!parallelTaskIds?.length && parallelTaskIds.length === cur.queue.parallelTaskIds?.length &&
+      parallelTaskIds.every((id, index) => id === cur.queue.parallelTaskIds?.[index]);
     const nextQueue: DesktopQueueState = {
       active: true,
       userId: task.userId,
       taskId: task.id,
       sourceTaskId: task.id,
-      nextDueAt: null,
+      nextDueAt: continuingBatch ? Math.max(cur.queue.nextDueAt ?? 0, ...Object.values(cur.queue.accountNextDueAt ?? {})) || null : null,
       loopEnabled,
       loopDelayMinutes,
       loopRound: latest.queue.taskId === task.id ? latest.queue.loopRound : 1,
@@ -724,7 +726,7 @@ export class DesktopBrowserRunner {
       networkRetries: 0,
       parallelTaskIds,
       accountNextDueAt: {},
-      accountCursor: undefined,
+      accountCursor: continuingBatch ? cur.queue.accountCursor : undefined,
       accountOptions,
     };
     this.store.saveRunnerSettings({ queue: nextQueue });
@@ -743,36 +745,42 @@ export class DesktopBrowserRunner {
     if (!queue.active || !queue.parallelTaskIds?.length || settings.safetyLock?.locked) return;
     const workspace = this.store.loadWorkspace();
     const ids = queue.parallelTaskIds;
+    // Finish closing/saving the previous attempt before starting another account.
+    if (this.activeAttempts.size || this.finalizingTasks.size) return;
     if (queue.waitingNextRound) {
       if (queue.nextDueAt) this.scheduleNextTick(queue.nextDueAt);
       return;
     }
-    const start = queue.accountCursor ? ids.indexOf(queue.accountCursor) + 1 : 0;
-    for (let offset = 0; offset < ids.length && this.activeAttempts.size < 2; offset++) {
-      const task = workspace?.tasks.find(candidate => candidate.id === ids[(start + offset) % ids.length]);
-      if (!task || this.activeAttempts.has(task.id) || this.finalizingTasks.has(task.id) || ['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status)) continue;
-      if ((queue.accountNextDueAt?.[task.id] ?? 0) > Date.now()) continue;
-      const item = task.items.find(candidate => ['PENDING', 'WAITING_CONFIRMATION'].includes(candidate.status));
-      if (!item) continue;
-      queue = { ...queue, taskId: task.id, sourceTaskId: task.id, accountCursor: task.id, nextDueAt: null };
-      this.store.saveRunnerSettings({ queue });
-      void this.executeItem(task.id, item.id);
-    }
     const pending = (workspace?.tasks ?? []).filter(task => ids.includes(task.id) &&
       !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
-      !this.activeAttempts.has(task.id) && !this.finalizingTasks.has(task.id) && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
-    if (!pending.length && !this.activeAttempts.size && !this.finalizingTasks.size) {
+      task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
+    if (!pending.length) {
       const sources = ids.map(id => workspace?.tasks.find(task => task.id === id));
       const canRepeat = queue.loopEnabled && sources.every(task => task && !['PAUSED', 'CANCELLED'].includes(task.status) && task.items.some(item => ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status)));
       if (canRepeat) {
-        const nextDueAt = Date.now() + computeDelayMs(queue.loopDelayMinutes, false);
+        const nextDueAt = Math.max(queue.nextDueAt ?? 0, Date.now() + computeDelayMs(queue.loopDelayMinutes, false));
         this.store.saveRunnerSettings({ queue: { ...queue, waitingNextRound: true, taskId: null, nextDueAt, loopRound: queue.loopRound + 1 } });
         this.scheduleNextTick(nextDueAt);
       } else this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: ids } });
-    } else if (pending.length && this.activeAttempts.size < 2) {
-      const nextDueAt = Math.min(...pending.map(task => queue.accountNextDueAt?.[task.id] ?? 0));
-      this.store.saveRunnerSettings({ queue: { ...queue, nextDueAt } });
-      this.scheduleNextTick(nextDueAt);
+    } else {
+      // One shared gap starts when the previous group attempt has fully finished.
+      // Also respect persisted delays from versions that used per-account cooldowns.
+      const nextDueAt = Math.max(queue.nextDueAt ?? 0, ...Object.values(queue.accountNextDueAt ?? {}));
+      if (nextDueAt > Date.now()) {
+        this.store.saveRunnerSettings({ queue: { ...queue, nextDueAt } });
+        this.scheduleNextTick(nextDueAt);
+      } else {
+        const start = queue.accountCursor ? ids.indexOf(queue.accountCursor) + 1 : 0;
+        for (let offset = 0; offset < ids.length; offset++) {
+          const task = pending.find(candidate => candidate.id === ids[(start + offset) % ids.length]);
+          const item = task?.items.find(candidate => ['PENDING', 'WAITING_CONFIRMATION'].includes(candidate.status));
+          if (!task || !item) continue;
+          queue = { ...queue, taskId: task.id, sourceTaskId: task.id, accountCursor: task.id, nextDueAt: null, accountNextDueAt: {} };
+          this.store.saveRunnerSettings({ queue });
+          void this.executeItem(task.id, item.id);
+          break;
+        }
+      }
     }
     this.emitRunnerStatus();
   }
@@ -999,7 +1007,7 @@ export class DesktopBrowserRunner {
         const account = ws!.accounts.find(candidate => candidate.id === taskAccountId);
         const group = ws!.groups.find(candidate => candidate.id === item.groupId);
         if (!account || account.status === 'DISCONNECTED' || !group || group.facebookAccountId !== account.id) {
-          throw Error('AUTH_REQUIRED:Hồ sơ hoặc nhóm đã thay đổi. Hãy kiểm tra lại lượt đăng song song.');
+          throw Error('AUTH_REQUIRED:Hồ sơ hoặc nhóm đã thay đổi. Hãy kiểm tra lại lượt đăng luân phiên.');
         }
       }
 
@@ -1155,7 +1163,7 @@ export class DesktopBrowserRunner {
     const ws = this.store.loadWorkspace();
     if (qState.parallelTaskIds?.length) {
       const dueAt = Date.now() + computeDelayMs(settings.postDelayMinutes, false);
-      this.store.saveRunnerSettings({ queue: { ...qState, accountNextDueAt: { ...qState.accountNextDueAt, [taskId]: dueAt }, consecutiveFailures: nextFailures } });
+      this.store.saveRunnerSettings({ queue: { ...qState, nextDueAt: dueAt, accountNextDueAt: {}, consecutiveFailures: nextFailures } });
       this.dispatchAccountQueue();
       return;
     }

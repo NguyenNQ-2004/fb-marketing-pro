@@ -14,7 +14,7 @@ async function until(predicate: () => boolean) {
   throw Error('Timed out waiting for the simulated runner');
 }
 
-function fixture() {
+function fixture(closePage?: () => Promise<void>) {
   const directory = mkdtempSync(path.join(tmpdir(), 'fb-parallel-test-'));
   const store = new DesktopStore(directory);
   const taskIds = ['A', 'B', 'C'];
@@ -38,7 +38,7 @@ function fixture() {
     newPage: async () => {
       let url = 'about:blank';
       return {
-        goto: async (next: string) => { url = next; }, waitForTimeout: async () => {}, close: async () => {},
+        goto: async (next: string) => { url = next; }, waitForTimeout: async () => {}, close: async () => { await closePage?.(); },
         evaluate: async (fn: Function, args: any) => {
           if (fn.name !== 'runFacebookGroupPostInPage') return false;
           return new Promise((resolve, reject) => calls.push({ account, url, args, finish: () => resolve({ submitted: true, settled: true }), fail: message => reject(Error(message)) }));
@@ -80,67 +80,127 @@ test('posting stops browsing first, and browsing cannot start during posting', a
   } finally { f.runner.browsing = original; await f.cleanup(); }
 });
 
-test('runs only two accounts, keeps payloads isolated, and fills a freed slot fairly', async () => {
+async function idle(f: ReturnType<typeof fixture>) {
+  await until(() => f.runner.activeAttempts.size === 0 && f.runner.finalizingTasks.size === 0);
+}
+
+async function advanceGap(f: ReturnType<typeof fixture>) {
+  f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, nextDueAt: Date.now() - 1, accountNextDueAt: {} } });
+  await f.runner.resumeQueueIfDue();
+}
+
+test('posts A1, B1, C1, A2, B2, C2 one at a time with a full shared five-minute gap', async () => {
   const f = fixture();
   try {
-    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds, minutes: 1, antiSpamEnabled: false });
-    await until(() => f.calls.length === 2);
-    expect(f.calls.map(call => call.account)).toEqual(['A', 'B']);
-    expect(f.runner.activeAttempts.size).toBe(2);
-    for (const call of f.calls) {
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds, minutes: 5, antiSpamEnabled: false });
+    for (let index = 0; index < 6; index++) {
+      await until(() => f.calls.length === index + 1);
+      expect(f.runner.activeAttempts.size).toBe(1);
+      const call = f.calls[index];
+      expect(call.account).toBe(['A', 'B', 'C'][index % 3]);
       expect(call.args.text).toBe(`${call.account} content`);
       expect(call.args.media[0].name).toBe(`${call.account}.jpg`);
       expect(Buffer.from(call.args.media[0].base64, 'base64').toString()).toBe(`image-${call.account}`);
+      // Even a dispatch request while this post is unfinished cannot start B/C.
+      f.runner.dispatchAccountQueue();
+      expect(f.calls.length).toBe(index + 1);
+      const finishedAt = Date.now();
+      call.finish();
+      await idle(f);
+      expect(f.calls.length).toBe(index + 1);
+      if (index < 5) {
+        expect(f.store.getRunnerSettings().queue.nextDueAt!).toBeGreaterThanOrEqual(finishedAt + 300000);
+        f.runner.dispatchAccountQueue();
+        expect(f.calls.length).toBe(index + 1);
+        await advanceGap(f);
+      }
     }
-    f.calls[0].finish();
-    await until(() => f.calls.length === 3);
-    expect(f.calls[2].account).toBe('C');
-    expect(f.runner.activeAttempts.size).toBe(2);
-    const due = f.store.getRunnerSettings().queue.accountNextDueAt!;
-    expect(due.A).toBeGreaterThan(Date.now());
-    f.calls[1].finish(); f.calls[2].finish();
-    await until(() => f.runner.activeAttempts.size === 0);
-    expect(f.calls.length).toBe(3); // Each account is cooling down, not posting again immediately.
-    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, nextDueAt: null, accountNextDueAt: {} } });
-    await f.runner.resumeQueueIfDue();
-    await until(() => f.calls.length === 5);
-    f.calls[3].finish();
-    await until(() => f.calls.length === 6);
-    expect(f.calls[5].account).toBe('C');
-    f.calls[4].finish(); f.calls[5].finish();
     await until(() => !f.store.getRunnerSettings().queue.active);
     expect(f.store.loadWorkspace()!.tasks.flatMap(task => task.items).every(item => item.status === 'NEEDS_REVIEW')).toBe(true);
     expect(new Set(f.calls.map(call => call.url)).size).toBe(6);
   } finally { await f.cleanup(); }
 });
 
-test('stop cancels both accounts and resume does not resend finished groups', async () => {
+test('does not count the gap or start another account until the previous tab finishes closing', async () => {
+  let closing = false;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = fixture(async () => { closing = true; await gate; });
+  try {
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds, minutes: 5 });
+    await until(() => f.calls.length === 1);
+    f.calls[0].finish();
+    await until(() => closing);
+    f.runner.dispatchAccountQueue();
+    expect(f.calls.length).toBe(1);
+    expect(f.runner.activeAttempts.size).toBe(1);
+    const closedAt = Date.now();
+    release();
+    await idle(f);
+    expect(f.store.getRunnerSettings().queue.nextDueAt!).toBeGreaterThanOrEqual(closedAt + 300000);
+  } finally { release(); await f.cleanup(); }
+});
+
+test('a saved shared gap survives stop/resume and skips to the next account', async () => {
   const f = fixture();
   try {
-    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds });
-    await until(() => f.calls.length === 2);
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds, minutes: 5 });
+    await until(() => f.calls.length === 1);
+    f.calls[0].finish();
+    await idle(f);
+    const deadline = f.store.getRunnerSettings().queue.nextDueAt;
     await f.runner.stopQueue();
-    expect([...f.runner.activeAttempts.values()].every((attempt: any) => attempt.cancelled)).toBe(true);
-    f.calls[0].finish(); f.calls[1].finish();
-    await until(() => f.runner.activeAttempts.size === 0);
-    expect(f.calls.length).toBe(2);
-    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds });
-    await until(() => f.calls.length === 4);
-    expect(f.calls[2].url).toEndWith('/6502');
-    expect(f.calls[3].url).toEndWith('/6602');
+    expect(new DesktopStore(f.store.baseDir).getRunnerSettings().queue.nextDueAt).toBe(deadline);
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds, minutes: 5 });
+    await f.runner.resumeQueueIfDue();
+    expect(f.calls.length).toBe(1);
+    expect(f.store.getRunnerSettings().queue.nextDueAt).toBe(deadline);
+    await advanceGap(f);
+    await until(() => f.calls.length === 2);
+    expect(f.calls[1].account).toBe('B');
   } finally { await f.cleanup(); }
 });
 
-test('a login/restriction warning stops the whole batch without dispatching a third account', async () => {
+test('respects old per-account cooldowns when recovering a saved batch', async () => {
+  const f = fixture();
+  try {
+    const deadline = Date.now() + 300000;
+    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, active: true, parallelTaskIds: f.taskIds, accountCursor: 'A', nextDueAt: null, accountNextDueAt: { A: deadline - 10000, B: deadline } } });
+    f.runner.dispatchAccountQueue();
+    expect(f.calls.length).toBe(0);
+    expect(f.store.getRunnerSettings().queue.nextDueAt).toBe(deadline);
+  } finally { await f.cleanup(); }
+});
+
+test('stop cancels the active account and resume keeps both cursor and shared gap', async () => {
   const f = fixture();
   try {
     await f.runner.startQueue('A', { parallelTaskIds: f.taskIds });
+    await until(() => f.calls.length === 1);
+    await f.runner.stopQueue();
+    expect([...f.runner.activeAttempts.values()].every((attempt: any) => attempt.cancelled)).toBe(true);
+    f.calls[0].finish();
+    await idle(f);
+    expect(f.calls.length).toBe(1);
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds });
+    expect(f.calls.length).toBe(1);
+    expect(f.store.getRunnerSettings().queue.nextDueAt!).toBeGreaterThan(Date.now());
+    await advanceGap(f);
     await until(() => f.calls.length === 2);
+    expect(f.calls[1].account).toBe('B');
+    expect(f.calls[1].url).toEndWith('/6601');
+  } finally { await f.cleanup(); }
+});
+
+test('a login/restriction warning stops the batch without starting the next account', async () => {
+  const f = fixture();
+  try {
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds });
+    await until(() => f.calls.length === 1);
     f.calls[0].fail('AUTH_REQUIRED:Simulated login warning');
     await until(() => Boolean(f.store.getRunnerSettings().safetyLock?.locked));
     expect(f.store.getRunnerSettings().queue.active).toBe(false);
-    expect(f.calls.length).toBe(2);
-    expect(f.runner.activeAttempts.get('B').cancelled).toBe(true);
+    expect(f.calls.length).toBe(1);
   } finally { await f.cleanup(); }
 });
 
@@ -152,7 +212,7 @@ test('restart recovery marks interrupted items for review and resumes only untou
     f.store.saveWorkspace(workspace);
     f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, active: true, parallelTaskIds: f.taskIds, taskId: 'A' } });
     await f.runner.resumeQueueIfDue();
-    await until(() => f.calls.length === 2);
+    await until(() => f.calls.length === 1);
     expect(f.store.loadWorkspace()!.tasks[0].items[0].status).toBe('NEEDS_REVIEW');
     expect(f.calls[0].url).toEndWith('/6502');
   } finally { await f.cleanup(); }
@@ -162,12 +222,12 @@ test('a stopped submission with an uncertain result remains reviewable instead o
   const f = fixture();
   try {
     await f.runner.startQueue('A', { parallelTaskIds: f.taskIds });
-    await until(() => f.calls.length === 2);
+    await until(() => f.calls.length === 1);
     await f.runner.stopQueue();
     f.calls[0].fail('SUBMISSION_SENT:Clicked Post before stopping');
     await until(() => !f.runner.activeAttempts.has('A'));
     expect(f.store.loadWorkspace()!.tasks[0].items[0].status).toBe('NEEDS_REVIEW');
-    expect(f.calls.length).toBe(2);
+    expect(f.calls.length).toBe(1);
   } finally { await f.cleanup(); }
 });
 
@@ -196,26 +256,29 @@ test('waits for every profile to finish before resting and restarting the whole 
     workspace.tasks[0].items = workspace.tasks[0].items.slice(0, 1);
     f.store.saveWorkspace(workspace);
     await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'], minutes: 3, antiSpamEnabled: false, loopEnabled: true, loopDelayMinutes: 2 });
-    await until(() => f.calls.length === 2);
+    await until(() => f.calls.length === 1);
     f.calls[0].finish();
-    await until(() => !f.runner.activeAttempts.has('A') && !f.runner.finalizingTasks.has('A'));
-    expect(f.calls.length).toBe(2); // A waits for B, and never starts its own new round.
+    await idle(f);
+    expect(f.calls.length).toBe(1); // A is finished and must not start its own new round.
     expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
+    expect(f.store.getRunnerSettings().queue.nextDueAt! - Date.now()).toBeGreaterThan(175000);
+    await advanceGap(f);
+    await until(() => f.calls.length === 2);
+    expect(f.calls[1].account).toBe('B');
     f.calls[1].finish();
-    await until(() => f.runner.activeAttempts.size === 0 && f.runner.finalizingTasks.size === 0);
-    expect(f.store.getRunnerSettings().queue.accountNextDueAt!.B - Date.now()).toBeGreaterThan(175000);
-    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, nextDueAt: null, accountNextDueAt: {} } });
-    await f.runner.resumeQueueIfDue();
+    await idle(f);
+    expect(f.store.getRunnerSettings().queue.nextDueAt! - Date.now()).toBeGreaterThan(175000);
+    await advanceGap(f);
     await until(() => f.calls.length === 3);
     expect(f.calls[2].account).toBe('B');
     f.calls[2].finish();
     await until(() => f.store.getRunnerSettings().queue.waitingNextRound);
     expect(f.store.getRunnerSettings().queue.loopRound).toBe(2);
     expect(f.store.loadWorkspace()!.tasks.length).toBe(3); // No next-round posts created during the first round.
-    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, nextDueAt: Date.now() - 1 } });
-    await f.runner.resumeQueueIfDue();
-    await until(() => f.calls.length === 5);
-    expect(f.calls.slice(3).map(call => call.account)).toEqual(['A', 'B']);
+    expect(f.store.getRunnerSettings().queue.nextDueAt! - Date.now()).toBeGreaterThan(175000); // A short loop rest never bypasses the shared posting gap.
+    await advanceGap(f);
+    await until(() => f.calls.length === 4);
+    expect(f.calls[3].account).toBe('A');
     expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
     expect(f.store.loadWorkspace()!.tasks.length).toBe(5);
   } finally { await f.cleanup(); }
@@ -244,6 +307,10 @@ test('different Facebook accounts can post their separate content/images to the 
     workspace.tasks[1].items[0].destinationUrlSnapshot = first.groupUrl;
     f.store.saveWorkspace(workspace);
     await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'] });
+    await until(() => f.calls.length === 1);
+    f.calls[0].finish();
+    await idle(f);
+    await advanceGap(f);
     await until(() => f.calls.length === 2);
     expect(f.calls[0].url).toBe(f.calls[1].url);
     expect(f.calls[0].args.text).toBe('A content');

@@ -73,8 +73,8 @@ test('main-page profile presets survive switching/reload and run together with c
     assert.equal(await page.locator('#post-delay-input').inputValue(), '9');
     await page.getByRole('button', { name: 'Đăng nhiều TK', exact: true }).click();
     assert.equal(await page.getByRole('dialog').count(), 0);
-    await page.getByRole('checkbox', { name: 'Chạy song song: Tài khoản A', exact: true }).check();
-    await page.getByRole('checkbox', { name: 'Chạy song song: Tài khoản B', exact: true }).check();
+    await page.getByRole('checkbox', { name: 'Đăng luân phiên: Tài khoản A', exact: true }).check();
+    await page.getByRole('checkbox', { name: 'Đăng luân phiên: Tài khoản B', exact: true }).check();
     await page.getByRole('spinbutton', { name: 'Giãn cách chung', exact: true }).fill('3');
     await page.getByRole('checkbox', { name: 'Lặp lại khi tất cả TK đã xong', exact: true }).check();
     await page.getByRole('spinbutton', { name: 'Nghỉ chung giữa hai vòng', exact: true }).fill('4');
