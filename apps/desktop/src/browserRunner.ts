@@ -124,6 +124,7 @@ export class DesktopBrowserRunner {
   });
   private activeAttempts = new Map<string, { itemId: string; taskId: string; cancelled: boolean; page?: Page; facebookUid?: string }>();
   private finalizingTasks = new Set<string>();
+  private accountRoundPreparation: Promise<void> | null = null;
   private get activeAttempt() { return this.activeAttempts.values().next().value ?? null; }
   private activeAccountId: string | null = null;
   private lastProfileSnapshot: (IdentityPageResult & { accountId: string }) | null = null;
@@ -630,7 +631,7 @@ export class DesktopBrowserRunner {
     this.clearQueueTimer();
     this.cancelActiveAttempts();
     const queue = this.store.getRunnerSettings().queue;
-    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId, accountOptions: queue.accountOptions, accountCursor: queue.accountCursor, nextDueAt: queue.nextDueAt ?? (this.activeAttempts.size ? Date.now() + computeDelayMs(this.store.getRunnerSettings().postDelayMinutes, false) : null), loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false, loopDelayMinutes: queue.loopDelayMinutes } });
+    this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: queue.parallelTaskIds, taskId: queue.taskId, accountOptions: queue.accountOptions, accountCursor: queue.accountCursor, accountRounds: queue.accountRounds, nextDueAt: queue.nextDueAt ?? (this.activeAttempts.size ? Date.now() + computeDelayMs(this.store.getRunnerSettings().postDelayMinutes, false) : null), loopEnabled: queue.parallelTaskIds?.length ? queue.loopEnabled : false, loopDelayMinutes: queue.loopDelayMinutes } });
     this.emitRunnerStatus();
   }
 
@@ -649,7 +650,7 @@ export class DesktopBrowserRunner {
     if (cur.safetyLock?.locked) {
       throw new Error(`Đang bật khóa an toàn chống spam: ${cur.safetyLock.message}`);
     }
-    if (this.activeAttempt || this.finalizingTasks.size) throw new Error('Một lượt đăng đang chạy hoặc đang hoàn tất. Hãy chờ dừng xong.');
+    if (this.activeAttempt || this.finalizingTasks.size || this.accountRoundPreparation) throw new Error('Một lượt đăng đang chạy hoặc đang hoàn tất. Hãy chờ dừng xong.');
     if (cur.queue.active && cur.queue.taskId !== taskId) throw new Error('Hãy dừng hàng đợi đang chạy trước khi bắt đầu lượt khác.');
 
     if (options.minutes !== undefined && Number.isInteger(options.minutes) && options.minutes >= 1 && options.minutes <= 1440) {
@@ -697,7 +698,8 @@ export class DesktopBrowserRunner {
     }
     if (['PAUSED', 'CANCELLED', 'SCHEDULED'].includes(task.status)) throw new Error('Tác vụ đang dừng hoặc chờ lịch. Hãy tiếp tục tác vụ trước.');
     const candidate = task.items.find((i) => ['PENDING', 'WAITING_CONFIRMATION'].includes(i.status));
-    if (!candidate) {
+    const canRepeatBatch = parallelTaskIds?.length && (options.loopEnabled ?? cur.queue.loopEnabled) && task.items.some(item => ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status));
+    if (!candidate && !canRepeatBatch) {
       throw new Error('Không có mục nào đang chờ thực thi cho tác vụ này.');
     }
 
@@ -727,6 +729,7 @@ export class DesktopBrowserRunner {
       parallelTaskIds,
       accountNextDueAt: {},
       accountCursor: continuingBatch ? cur.queue.accountCursor : undefined,
+      accountRounds: continuingBatch ? cur.queue.accountRounds : undefined,
       accountOptions,
     };
     this.store.saveRunnerSettings({ queue: nextQueue });
@@ -734,7 +737,7 @@ export class DesktopBrowserRunner {
     if (!this.store.getRunnerSettings().queue.active || this.shuttingDown) return;
     this.emitRunnerStatus();
     if (parallelTaskIds?.length) this.dispatchAccountQueue();
-    else void this.executeItem(task.id, candidate.id);
+    else if (candidate) void this.executeItem(task.id, candidate.id);
   }
 
   private dispatchAccountQueue(): void {
@@ -746,22 +749,17 @@ export class DesktopBrowserRunner {
     const workspace = this.store.loadWorkspace();
     const ids = queue.parallelTaskIds;
     // Finish closing/saving the previous attempt before starting another account.
-    if (this.activeAttempts.size || this.finalizingTasks.size) return;
+    if (this.activeAttempts.size || this.finalizingTasks.size || this.accountRoundPreparation) return;
     if (queue.waitingNextRound) {
       if (queue.nextDueAt) this.scheduleNextTick(queue.nextDueAt);
       return;
     }
     const pending = (workspace?.tasks ?? []).filter(task => ids.includes(task.id) &&
-      !['PAUSED', 'CANCELLED', 'COMPLETED', 'FAILED', 'SCHEDULED'].includes(task.status) &&
-      task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
+      !['PAUSED', 'CANCELLED', 'SCHEDULED'].includes(task.status) &&
+      (task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)) ||
+        (queue.loopEnabled && task.items.some(item => ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status)))));
     if (!pending.length) {
-      const sources = ids.map(id => workspace?.tasks.find(task => task.id === id));
-      const canRepeat = queue.loopEnabled && sources.every(task => task && !['PAUSED', 'CANCELLED'].includes(task.status) && task.items.some(item => ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status)));
-      if (canRepeat) {
-        const nextDueAt = Math.max(queue.nextDueAt ?? 0, Date.now() + computeDelayMs(queue.loopDelayMinutes, false));
-        this.store.saveRunnerSettings({ queue: { ...queue, waitingNextRound: true, taskId: null, nextDueAt, loopRound: queue.loopRound + 1 } });
-        this.scheduleNextTick(nextDueAt);
-      } else this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: ids } });
+      this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: ids, accountRounds: queue.accountRounds } });
     } else {
       // One shared gap starts when the previous group attempt has fully finished.
       // Also respect persisted delays from versions that used per-account cooldowns.
@@ -774,7 +772,12 @@ export class DesktopBrowserRunner {
         for (let offset = 0; offset < ids.length; offset++) {
           const task = pending.find(candidate => candidate.id === ids[(start + offset) % ids.length]);
           const item = task?.items.find(candidate => ['PENDING', 'WAITING_CONFIRMATION'].includes(candidate.status));
-          if (!task || !item) continue;
+          if (!task) continue;
+          if (!item) {
+            // Restart only this profile in its existing slot; other profiles keep their progress.
+            this.prepareAccountRound(task.id);
+            break;
+          }
           queue = { ...queue, taskId: task.id, sourceTaskId: task.id, accountCursor: task.id, nextDueAt: null, accountNextDueAt: {} };
           this.store.saveRunnerSettings({ queue });
           void this.executeItem(task.id, item.id);
@@ -783,6 +786,45 @@ export class DesktopBrowserRunner {
       }
     }
     this.emitRunnerStatus();
+  }
+
+  private prepareAccountRound(taskId: string): void {
+    if (this.accountRoundPreparation) return;
+    const preparation = (async () => {
+      const before = this.store.getRunnerSettings().queue;
+      const cloned = await this.cloneTaskForNextRound(taskId, before.accountOptions?.[taskId]?.antiSpamEnabled, `account-round-${taskId}`);
+      const latest = this.store.getRunnerSettings().queue;
+      if (!latest.active || !latest.loopEnabled || !latest.parallelTaskIds?.includes(taskId) || this.shuttingDown) return;
+      if (!cloned) {
+        this.store.saveRunnerSettings({ queue: { ...latest, active: false, lastLoopError: 'Không tạo được vòng tiếp theo cho hồ sơ. Hãy kiểm tra lại nhóm.' } });
+        return;
+      }
+      const rounds = { ...latest.accountRounds };
+      const round = (rounds[taskId] ?? 1) + 1;
+      delete rounds[taskId];
+      rounds[cloned.id] = round;
+      const accountOptions = { ...latest.accountOptions };
+      if (accountOptions[taskId]) accountOptions[cloned.id] = accountOptions[taskId];
+      delete accountOptions[taskId];
+      this.store.saveRunnerSettings({ queue: {
+        ...latest, parallelTaskIds: latest.parallelTaskIds.map(id => id === taskId ? cloned.id : id),
+        taskId: latest.taskId === taskId ? cloned.id : latest.taskId,
+        sourceTaskId: latest.sourceTaskId === taskId ? cloned.id : latest.sourceTaskId,
+        accountCursor: latest.accountCursor === taskId ? cloned.id : latest.accountCursor,
+        accountOptions, accountRounds: rounds, loopRound: Math.max(latest.loopRound, round), waitingNextRound: false,
+      } });
+    })().catch(() => {
+      const latest = this.store.getRunnerSettings().queue;
+      if (latest.active && latest.parallelTaskIds?.includes(taskId)) {
+        this.store.saveRunnerSettings({ queue: { ...latest, active: false, lastLoopError: 'Không chuẩn bị được lượt lặp của hồ sơ. Hãy thử tiếp tục lại.' } });
+      }
+    });
+    this.accountRoundPreparation = preparation;
+    void preparation.finally(() => {
+      if (this.accountRoundPreparation === preparation) this.accountRoundPreparation = null;
+      this.emitRunnerStatus();
+      this.dispatchAccountQueue();
+    });
   }
 
   private async resumeQueueIfDue(): Promise<void> {
@@ -801,20 +843,8 @@ export class DesktopBrowserRunner {
     }
     if (qState.parallelTaskIds?.length) {
       if (qState.waitingNextRound) {
-        const nextTasks: PublishingTask[] = [];
-        for (const id of qState.parallelTaskIds) {
-          const cloned = await this.cloneTaskForNextRound(id, qState.accountOptions?.[id]?.antiSpamEnabled, `parallel-round-${id}-${qState.loopRound}`);
-          if (!cloned) {
-            this.store.saveRunnerSettings({ queue: { ...EMPTY_QUEUE, parallelTaskIds: qState.parallelTaskIds, lastLoopError: 'Không thể tạo đủ tác vụ cho vòng mới. Hãy kiểm tra các hồ sơ và nhóm.' } });
-            this.emitRunnerStatus(); return;
-          }
-          nextTasks.push(cloned);
-        }
-        const latest = this.store.getRunnerSettings().queue;
-        if (!latest.active || !latest.waitingNextRound || latest.loopRound !== qState.loopRound) return;
-        this.store.saveRunnerSettings({ queue: { ...latest, parallelTaskIds: nextTasks.map(task => task.id), taskId: nextTasks[0].id, sourceTaskId: nextTasks[0].id, waitingNextRound: false, nextDueAt: null, accountNextDueAt: {}, accountCursor: undefined,
-          accountOptions: Object.fromEntries(nextTasks.flatMap((task, index) => qState.accountOptions?.[qState.parallelTaskIds![index]] ? [[task.id, qState.accountOptions[qState.parallelTaskIds![index]]]] : [])) } });
-        this.dispatchAccountQueue(); return;
+        // Migrate an old synchronized round into independent per-profile repeats.
+        this.store.saveRunnerSettings({ queue: { ...qState, waitingNextRound: false, nextDueAt: null } });
       }
       await this.store.runExclusive(async () => {
         const workspace = this.store.loadWorkspace();
@@ -1259,6 +1289,7 @@ export class DesktopBrowserRunner {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    await this.accountRoundPreparation;
     await this.browsing.stopAll();
     this.cancelActiveAttempts();
     if (this.startupTimer) clearTimeout(this.startupTimer);

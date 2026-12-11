@@ -16,6 +16,7 @@ export type ExtensionQueueState = {
   lastLoopError: string | null;
   networkRetries?: number;
   parallelTaskIds?: string[];
+  accountRounds?: Record<string, number>;
   accountOptions?: Record<string, { minutes: number; antiSpamEnabled: boolean; loopEnabled: boolean; loopDelayMinutes: number }>;
 };
 

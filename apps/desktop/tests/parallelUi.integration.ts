@@ -76,8 +76,8 @@ test('main-page profile presets survive switching/reload and run together with c
     await page.getByRole('checkbox', { name: 'Đăng luân phiên: Tài khoản A', exact: true }).check();
     await page.getByRole('checkbox', { name: 'Đăng luân phiên: Tài khoản B', exact: true }).check();
     await page.getByRole('spinbutton', { name: 'Giãn cách chung', exact: true }).fill('3');
-    await page.getByRole('checkbox', { name: 'Lặp lại khi tất cả TK đã xong', exact: true }).check();
-    await page.getByRole('spinbutton', { name: 'Nghỉ chung giữa hai vòng', exact: true }).fill('4');
+    await page.getByRole('checkbox', { name: 'Tự lặp từng TK khi hết nhóm', exact: true }).check();
+    assert.equal(await page.getByRole('spinbutton', { name: 'Nghỉ chung giữa hai vòng', exact: true }).count(), 0);
     await page.getByRole('button', { name: 'Dừng hàng đợi hiện tại', exact: true }).click();
     await page.screenshot({ path: path.resolve(testDir, '../release/parallel-ui-test.png'), fullPage: true });
     stage = 'starting from saved presets and retrying without duplicate tasks';
@@ -96,7 +96,7 @@ test('main-page profile presets survive switching/reload and run together with c
     }
     assert.equal(result.options.minutes, 3);
     assert.equal(result.options.loopEnabled, true);
-    assert.equal(result.options.loopDelayMinutes, 4);
+    assert.ok(result.options.loopDelayMinutes >= 1); // Kept for older clients; multi-profile repeats use the shared gap.
     assert.equal(result.configs.A.composerSettings.postDelayMinutes, 7);
     assert.equal(result.configs.B.composerSettings.postDelayMinutes, 9);
     assert.deepEqual(errors, []);

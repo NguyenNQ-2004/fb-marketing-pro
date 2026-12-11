@@ -28,6 +28,7 @@ export interface DesktopQueueState {
   parallelTaskIds?: string[];
   accountNextDueAt?: Record<string, number>;
   accountCursor?: string;
+  accountRounds?: Record<string, number>;
 }
 
 export interface DesktopSafetyLock {

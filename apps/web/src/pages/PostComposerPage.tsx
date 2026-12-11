@@ -287,7 +287,7 @@ export const PostComposerPage: React.FC = () => {
       await desktop.startQueue(taskIds[0], { parallelTaskIds: taskIds, accountOptions, minutes: multiDelayMinutes, loopEnabled: multiLoopEnabled, loopDelayMinutes: multiLoopDelayMinutes });
       parallelBatch.current = null;
       setLiveTaskId(taskIds[0]); setDismissedTaskId(null); setSyncStatus(await desktop.getRunnerStatus());
-      addToast('success', 'Đã bắt đầu đăng nhiều TK', 'Dùng bài, ảnh/video và nhóm đã lưu riêng; giãn cách và vòng lặp áp dụng chung cho đợt này.');
+      addToast('success', 'Đã bắt đầu đăng nhiều TK', 'Dùng bài, ảnh/video và nhóm riêng; giãn cách áp dụng chung, từng hồ sơ tự quay vòng khi bật lặp.');
     } catch (cause) { addToast('warning', 'Chưa bắt đầu đợt luân phiên', (cause as Error).message); }
     finally { setParallelStartBusy(false); }
   };
@@ -1331,7 +1331,8 @@ export const PostComposerPage: React.FC = () => {
           if (!result.ok) throw Error(result.error);
         }
         const pending = parallelTasks.filter(task => task.status !== 'CANCELLED' && task.items.some(item => ['PENDING', 'WAITING_CONFIRMATION'].includes(item.status)));
-        const next = pending.find(task => task.id === liveQueueState?.taskId) ?? pending[0];
+        const next = pending.find(task => task.id === liveQueueState?.taskId) ?? pending[0] ??
+          (multiLoopEnabled ? parallelTasks.find(task => !['PAUSED', 'CANCELLED'].includes(task.status) && task.items.some(item => ['NEEDS_REVIEW', 'SUCCESS'].includes(item.status))) : undefined);
         if (!next) throw Error('Không còn nhóm đang chờ trong lượt đăng luân phiên.');
         await desktop.startQueue(next.id, { parallelTaskIds: liveQueueState?.parallelTaskIds, minutes: multiDelayMinutes, loopEnabled: multiLoopEnabled, loopDelayMinutes: multiLoopDelayMinutes });
       }
@@ -1629,14 +1630,14 @@ export const PostComposerPage: React.FC = () => {
     <div className="space-y-4">
       {IS_DESKTOP_APP && parallelTasks.length > 0 && <section className="border border-blue-200 bg-blue-50 rounded-xl p-4 space-y-3" aria-label="Tiến trình đăng luân phiên">
         <div className="flex flex-wrap justify-between items-center gap-3">
-          <div><p className="font-bold text-sm text-blue-950">Đăng nhiều TK · Luân phiên từng tài khoản · Vòng {liveQueueState?.loopRound ?? 1}</p>
-            <p className="text-xs mt-1 text-blue-800">Đã xử lý {parallelItems.length - parallelRemaining}/{parallelItems.length} nhóm · {liveQueueState?.waitingNextRound ? 'Tất cả hồ sơ đã xong · Đang nghỉ chung, chờ vòng tiếp theo' : liveQueueState?.active ? liveQueueState.nextDueAt && liveQueueState.nextDueAt > Date.now() ? 'Đang nghỉ giãn cách trước tài khoản tiếp theo' : 'Đang chạy' : parallelItems.some(item => item.status === 'PROCESSING') ? 'Đang dừng…' : parallelRemaining ? 'Đã dừng' : 'Đã kết thúc'}</p></div>
-          <button type="button" disabled={taskActionBusy || (!liveQueueState?.active && (!parallelRemaining || parallelItems.some(item => item.status === 'PROCESSING')))} onClick={() => void handleParallelControl()} className="px-3 py-2 rounded-lg bg-white border border-blue-200 text-sm font-semibold disabled:opacity-40">{liveQueueState?.active ? 'Dừng tất cả tài khoản' : 'Tiếp tục đăng luân phiên'}</button>
+          <div><p className="font-bold text-sm text-blue-950">Đăng nhiều TK · Luân phiên từng tài khoản</p>
+            <p className="text-xs mt-1 text-blue-800">Đã xử lý {parallelItems.length - parallelRemaining}/{parallelItems.length} nhóm · {liveQueueState?.waitingNextRound ? 'Đang chờ lượt tiếp theo' : liveQueueState?.active ? liveQueueState.nextDueAt && liveQueueState.nextDueAt > Date.now() ? 'Đang nghỉ giãn cách trước tài khoản tiếp theo' : 'Đang chạy' : parallelItems.some(item => item.status === 'PROCESSING') ? 'Đang dừng…' : parallelRemaining ? 'Đã dừng' : 'Đã kết thúc'}</p></div>
+          <button type="button" disabled={taskActionBusy || (!liveQueueState?.active && ((!parallelRemaining && !multiLoopEnabled) || parallelItems.some(item => item.status === 'PROCESSING')))} onClick={() => void handleParallelControl()} className="px-3 py-2 rounded-lg bg-white border border-blue-200 text-sm font-semibold disabled:opacity-40">{liveQueueState?.active ? 'Dừng tất cả tài khoản' : 'Tiếp tục đăng luân phiên'}</button>
         </div>
         <div className="grid sm:grid-cols-2 gap-2">{parallelTasks.map(task => {
           const processing = task.items.find(item => item.status === 'PROCESSING');
           const remaining = task.items.filter(item => ['PENDING', 'WAITING_CONFIRMATION', 'PROCESSING'].includes(item.status)).length;
-          return <div key={task.id} className="rounded-lg bg-white p-3 text-xs"><p className="font-semibold">{accounts.find(account => account.id === task.facebookAccountId)?.displayName ?? 'Hồ sơ đã xóa'}</p><p className="mt-1 text-slate-600">{processing ? `Đang đăng: ${processing.destinationNameSnapshot}` : remaining ? `Còn ${remaining} nhóm · ${liveQueueState?.active ? 'Chờ lượt / giãn cách' : 'Đã dừng'}` : liveQueueState?.active ? 'Đã xong vòng này · Chờ các hồ sơ còn lại / chờ vòng mới' : 'Đã xử lý hết nhóm'}</p></div>;
+          return <div key={task.id} className="rounded-lg bg-white p-3 text-xs"><p className="font-semibold">{accounts.find(account => account.id === task.facebookAccountId)?.displayName ?? 'Hồ sơ đã xóa'} · Vòng {liveQueueState?.accountRounds?.[task.id] ?? 1}</p><p className="mt-1 text-slate-600">{processing ? `Đang đăng: ${processing.destinationNameSnapshot}` : remaining ? `Còn ${remaining} nhóm · ${liveQueueState?.active ? 'Chờ lượt / giãn cách' : 'Đã dừng'}` : liveQueueState?.active && liveQueueState.loopEnabled ? 'Hết nhóm vòng này · Đến lượt sẽ quay lại nhóm đầu' : 'Đã xử lý hết nhóm'}</p></div>;
         })}</div>
       </section>}
       {/* Guest Welcome Strip (Main screen showcase; login modal opens when using tools) */}
@@ -2269,8 +2270,7 @@ export const PostComposerPage: React.FC = () => {
               </div>
               <div className="flex flex-wrap gap-3 items-end text-xs">
                 <label className="space-y-1 font-medium text-slate-700">Chờ sau mỗi nhóm trước tài khoản tiếp theo (phút)<input aria-label="Giãn cách chung" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiDelayMinutes} onChange={event => setMultiDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border border-slate-200 rounded-xl p-2 bg-white" /></label>
-                <label className="flex gap-2 items-center py-2 font-medium text-slate-700"><input type="checkbox" disabled={parallelStartBusy} checked={multiLoopEnabled} onChange={event => setMultiLoopEnabled(event.target.checked)} />Lặp lại khi tất cả TK đã xong</label>
-                {multiLoopEnabled && <label className="space-y-1 font-medium text-slate-700">Nghỉ chung giữa hai vòng (phút)<input aria-label="Nghỉ chung giữa hai vòng" type="number" min={1} max={1440} disabled={parallelStartBusy} value={multiLoopDelayMinutes} onChange={event => setMultiLoopDelayMinutes(Math.max(1, Math.min(1440, Math.round(Number(event.target.value)) || 1)))} className="block w-24 border border-slate-200 rounded-xl p-2 bg-white" /></label>}
+                <label className="flex gap-2 items-center py-2 font-medium text-slate-700"><input type="checkbox" disabled={parallelStartBusy} checked={multiLoopEnabled} onChange={event => setMultiLoopEnabled(event.target.checked)} />Tự lặp từng TK khi hết nhóm</label>
               </div>
               <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5">{preparedProfiles.map(profile => <div key={profile.account.id} className={`rounded-xl border p-3 text-xs transition-colors ${profile.account.id === selectedAccountId ? 'border-blue-300 bg-blue-50/70' : 'border-slate-200 bg-slate-50/40'}`}>
                 <label className="flex items-center gap-2 font-semibold text-slate-900"><input type="checkbox" aria-label={`Đăng luân phiên: ${profile.account.displayName}`} disabled={parallelStartBusy || (!parallelAccountIds.includes(profile.account.id) && parallelAccountIds.length >= 10)} checked={parallelAccountIds.includes(profile.account.id)} onChange={() => { parallelSelectionTouched.current = true; setParallelAccountIds(previous => previous.includes(profile.account.id) ? previous.filter(id => id !== profile.account.id) : [...previous, profile.account.id]); }} />{profile.account.displayName}</label>
@@ -2278,7 +2278,7 @@ export const PostComposerPage: React.FC = () => {
                 <button type="button" disabled={parallelStartBusy} className="mt-2 text-blue-700 font-semibold hover:underline" onClick={() => { handleAccountChange(profile.account.id); setTargetType('GROUP'); }}>Chỉnh hồ sơ này</button>
               </div>)}</div>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <p className="text-xs text-slate-500">Đã chọn {parallelAccountIds.length} hồ sơ · Mỗi lúc 1 tài khoản đăng 1 nhóm, nghỉ {multiDelayMinutes} phút rồi chuyển tài khoản. Hết danh sách sẽ quay lại hồ sơ còn nhóm; tất cả xong mới nghỉ vòng.</p>
+                <p className="text-xs text-slate-500">Đã chọn {parallelAccountIds.length} hồ sơ · Mỗi lúc 1 tài khoản đăng 1 nhóm, nghỉ {multiDelayMinutes} phút rồi chuyển tài khoản. {multiLoopEnabled ? 'Từng hồ sơ hết nhóm sẽ quay lại nhóm đầu ở lượt kế tiếp, không chờ các hồ sơ khác xong.' : 'Hồ sơ hết nhóm sẽ được bỏ qua; tất cả xong thì dừng.'}</p>
                 <div className="flex items-center gap-2">
                   {parallelBatch.current?.ids.size ? <button type="button" disabled={parallelStartBusy} className="text-xs text-amber-800 underline" onClick={() => { parallelBatch.current = null; addToast('info', 'Đã bỏ đợt đang chuẩn bị', 'Các tác vụ đã lưu vẫn ở Tổng quan; chưa được khởi chạy.'); }}>Bỏ đợt đang chuẩn bị ({parallelBatch.current.ids.size} tác vụ đã lưu)</button> : null}
                   <button type="button" disabled={parallelStartBusy || (IS_DESKTOP_APP && hydratedProfile !== profileScope)} onClick={() => void handleStartPreparedParallel()} className="rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 font-semibold text-xs disabled:opacity-50">{parallelStartBusy ? 'Đang chuẩn bị…' : parallelBatch.current?.ids.size ? 'Tiếp tục đợt đã lưu' : 'Bắt đầu đăng nhiều TK'}</button>

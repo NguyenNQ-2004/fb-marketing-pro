@@ -249,38 +249,113 @@ test('rejects duplicate Facebook identities and preserves the ordinary single-ac
   } finally { await f.cleanup(); }
 });
 
-test('waits for every profile to finish before resting and restarting the whole next round', async () => {
+test('A repeats its first group in its own slot while B and C continue their unfinished lists', async () => {
   const f = fixture();
   try {
     const workspace = f.store.loadWorkspace()!;
     workspace.tasks[0].items = workspace.tasks[0].items.slice(0, 1);
     f.store.saveWorkspace(workspace);
-    await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'], minutes: 3, antiSpamEnabled: false, loopEnabled: true, loopDelayMinutes: 2 });
+    await f.runner.startQueue('A', { parallelTaskIds: f.taskIds, minutes: 5, antiSpamEnabled: false, loopEnabled: true, loopDelayMinutes: 30 });
+    for (let index = 0; index < 9; index++) {
+      await until(() => f.calls.length === index + 1);
+      expect(f.calls[index].account).toBe(['A', 'B', 'C'][index % 3]);
+      expect(f.runner.activeAttempts.size).toBe(1);
+      if (index === 3) {
+        // Only A has restarted. B and C retain both their task IDs and group progress.
+        const queue = f.store.getRunnerSettings().queue;
+        expect(queue.parallelTaskIds![1]).toBe('B');
+        expect(queue.parallelTaskIds![2]).toBe('C');
+        expect(queue.accountRounds![queue.parallelTaskIds![0]]).toBe(2);
+        expect(f.calls[3].url).toBe(f.calls[0].url);
+        expect(f.calls[3].args.media).toEqual(f.calls[0].args.media);
+      }
+      f.calls[index].finish();
+      await idle(f);
+      expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
+      const wait = f.store.getRunnerSettings().queue.nextDueAt! - Date.now();
+      expect(wait).toBeGreaterThan(295000);
+      expect(wait).toBeLessThanOrEqual(300000); // Ignore obsolete 30-minute shared-round rest.
+      if (index < 8) await advanceGap(f);
+    }
+    expect(f.calls.filter(call => call.account === 'A').map(call => call.url)).toEqual([f.calls[0].url, f.calls[0].url, f.calls[0].url]);
+    expect(f.calls[4].url).toEndWith('/6602');
+    expect(f.calls[5].url).toEndWith('/6702');
+    expect(f.calls[7].url).toEndWith('/6601');
+    expect(f.calls[8].url).toEndWith('/6701');
+    expect(f.store.getRunnerSettings().queue.active).toBe(true);
+  } finally { await f.cleanup(); }
+});
+
+test('turning repeat off finishes the remaining lists without restarting an exhausted profile', async () => {
+  const f = fixture();
+  try {
+    const workspace = f.store.loadWorkspace()!;
+    workspace.tasks[0].items = workspace.tasks[0].items.slice(0, 1);
+    f.store.saveWorkspace(workspace);
+    await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'], minutes: 5, loopEnabled: true });
     await until(() => f.calls.length === 1);
-    f.calls[0].finish();
-    await idle(f);
-    expect(f.calls.length).toBe(1); // A is finished and must not start its own new round.
-    expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
-    expect(f.store.getRunnerSettings().queue.nextDueAt! - Date.now()).toBeGreaterThan(175000);
-    await advanceGap(f);
+    f.calls[0].finish(); await idle(f);
+    await f.runner.setLoopConfig(false, 30);
+    for (let index = 1; index < 3; index++) {
+      await advanceGap(f);
+      await until(() => f.calls.length === index + 1);
+      expect(f.calls[index].account).toBe('B');
+      f.calls[index].finish(); await idle(f);
+    }
+    expect(f.store.getRunnerSettings().queue.active).toBe(false);
+    expect(f.store.loadWorkspace()!.tasks.length).toBe(3);
+  } finally { await f.cleanup(); }
+});
+
+test('stopping during repeat preparation cannot post or create duplicate rounds on resume', async () => {
+  const f = fixture();
+  let release!: () => void;
+  let preparing = false;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const clone = f.runner.cloneTaskForNextRound.bind(f.runner);
+  f.runner.cloneTaskForNextRound = async (...args: any[]) => { preparing = true; await gate; return clone(...args); };
+  try {
+    const workspace = f.store.loadWorkspace()!;
+    workspace.tasks[0].items = workspace.tasks[0].items.slice(0, 1);
+    workspace.tasks[1].items = workspace.tasks[1].items.slice(0, 1);
+    f.store.saveWorkspace(workspace);
+    await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'], minutes: 5, loopEnabled: true });
+    await until(() => f.calls.length === 1);
+    f.calls[0].finish(); await idle(f); await advanceGap(f);
     await until(() => f.calls.length === 2);
-    expect(f.calls[1].account).toBe('B');
-    f.calls[1].finish();
-    await idle(f);
-    expect(f.store.getRunnerSettings().queue.nextDueAt! - Date.now()).toBeGreaterThan(175000);
-    await advanceGap(f);
+    f.calls[1].finish(); await idle(f); await advanceGap(f);
+    await until(() => preparing);
+    f.runner.dispatchAccountQueue(); f.runner.dispatchAccountQueue();
+    await f.runner.stopQueue(); release();
+    await until(() => !f.runner.accountRoundPreparation);
+    expect(f.calls.length).toBe(2);
+    expect(f.store.getRunnerSettings().queue.parallelTaskIds).toEqual(['A', 'B']);
+    await f.runner.startQueue('A', { parallelTaskIds: ['A', 'B'], loopEnabled: true });
     await until(() => f.calls.length === 3);
-    expect(f.calls[2].account).toBe('B');
-    f.calls[2].finish();
-    await until(() => f.store.getRunnerSettings().queue.waitingNextRound);
-    expect(f.store.getRunnerSettings().queue.loopRound).toBe(2);
-    expect(f.store.loadWorkspace()!.tasks.length).toBe(3); // No next-round posts created during the first round.
-    expect(f.store.getRunnerSettings().queue.nextDueAt! - Date.now()).toBeGreaterThan(175000); // A short loop rest never bypasses the shared posting gap.
-    await advanceGap(f);
-    await until(() => f.calls.length === 4);
-    expect(f.calls[3].account).toBe('A');
-    expect(f.store.getRunnerSettings().queue.waitingNextRound).toBe(false);
-    expect(f.store.loadWorkspace()!.tasks.length).toBe(5);
+    expect(f.calls[2].account).toBe('A');
+    expect(f.store.loadWorkspace()!.tasks.filter(task => task.idempotencyKey === 'account-round-A').length).toBe(1);
+  } finally { release(); await f.cleanup(); }
+});
+
+test('a saved old synchronized round resumes by cloning only the next profile', async () => {
+  const f = fixture();
+  try {
+    const workspace = f.store.loadWorkspace()!;
+    for (const task of workspace.tasks) {
+      task.status = 'NEEDS_REVIEW';
+      for (const item of task.items) item.status = 'NEEDS_REVIEW';
+    }
+    f.store.saveWorkspace(workspace);
+    f.store.saveRunnerSettings({ queue: { ...f.store.getRunnerSettings().queue, active: true, loopEnabled: true, parallelTaskIds: f.taskIds, accountCursor: 'C', waitingNextRound: true, nextDueAt: Date.now() - 1 } });
+    await f.runner.resumeQueueIfDue();
+    await until(() => f.calls.length === 1);
+    expect(f.calls[0].account).toBe('A');
+    const queue = f.store.getRunnerSettings().queue;
+    expect(queue.waitingNextRound).toBe(false);
+    expect(queue.parallelTaskIds![1]).toBe('B');
+    expect(queue.parallelTaskIds![2]).toBe('C');
+    expect(f.store.loadWorkspace()!.tasks.length).toBe(4);
+    expect(new DesktopStore(f.store.baseDir).getRunnerSettings().queue.accountRounds).toEqual(queue.accountRounds);
   } finally { await f.cleanup(); }
 });
 
